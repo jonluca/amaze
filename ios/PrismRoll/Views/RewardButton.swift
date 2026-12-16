@@ -3,24 +3,43 @@ import SwiftUI
 struct RewardButton: View {
     @EnvironmentObject private var store: GameStore
     @EnvironmentObject private var ads: AdService
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let kind: GameplayReward
     let title: String
     let icon: String
     var body: some View {
         if isAvailable {
             Button(action: watch) {
-                VStack(spacing: 4) {
-                    HStack(spacing: 6) {
-                        if isPreparingHint { ProgressView().controlSize(.small) }
-                        Label(isIntroductoryHint ? "Free hint" : title, systemImage: icon)
+                HStack(spacing: 10) {
+                    if isPreparingHint {
+                        ProgressView().controlSize(.small)
+                    } else if dynamicTypeSize < .xxLarge {
+                        Image(systemName: kind == .hint ? "lightbulb.fill" : icon)
+                            .font(.title3.bold())
+                            .foregroundStyle(isIntroductoryHint ? Palette.background : kind == .hint ? Palette.gold : Palette.cyan)
                     }
-                    .font(.subheadline.weight(.semibold))
-                    Text(isPreparingHint ? "Finding best move" : isIntroductoryHint ? "First 5 levels" : "Watch ad")
-                        .font(.caption).foregroundStyle(Palette.ink.opacity(0.8))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(isIntroductoryHint ? "Free hint" : title)
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        if isPreparingHint {
+                            Text("Finding best move")
+                        } else if isIntroductoryHint {
+                            Text("First 5 levels")
+                        } else {
+                            Label("Watch ad", systemImage: "play.rectangle.fill")
+                        }
+                    }
+                    .font(.caption.weight(.medium))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity, minHeight: 36)
+                .frame(maxWidth: .infinity, minHeight: 38)
+                .foregroundStyle(isIntroductoryHint ? Palette.background : Palette.ink)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.roundedRectangle(radius: 17))
+            .tint(isIntroductoryHint ? Palette.violet : Palette.mint)
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 230)
             .controlSize(.regular)
             .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || store.isRewardPending || isPreparingHint)
             .accessibilityLabel(isIntroductoryHint ? "Free hint, first five Classic levels" : "\(kind == .hint ? "Show hint" : kind.title), Watch ad")

@@ -39,7 +39,7 @@ struct RootView: View {
 
     private var tabsWithGameplayInput: some View {
         TabView(selection: $tab) {
-            navigationPage("Prism Roll") {
+            navigationPage("Prism Roll", isPlay: true) {
                 PlayView(isActive: playSceneActive, onRestart: requestRestart,
                          onCompletionReady: completedLevel) { ready, runID in
                     guard runID == store.runID else { return }
@@ -415,23 +415,47 @@ struct RootView: View {
         ads.interstitialsDisabled = purchases.removesAds
         ads.prepare()
     }
-    private func navigationPage<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func navigationPage<Content: View>(_ title: String, isPlay: Bool = false, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             content()
+                .scrollContentBackground(.hidden)
+                .background {
+                    if !isPlay {
+                        MazeBackdrop(theme: store.theme, subdued: true).ignoresSafeArea()
+                    }
+                }
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    if isPlay && !dynamicTypeSize.isAccessibilitySize {
+                        ToolbarItem(placement: .principal) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "cube.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(Palette.cyan, Palette.violet, Color(hex: "7765E8"))
+                                    .accessibilityHidden(true)
+                                Text(title)
+                                    .font(.system(.headline, design: .rounded, weight: .heavy))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            .foregroundStyle(Palette.ink)
+                        }
+                    }
                     if !dynamicTypeSize.isAccessibilitySize {
                         ToolbarItem(placement: .topBarLeading) {
+                            let streak = store.currentStreak
                             Button { tab = "challenges" } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "flame.fill")
-                                    Text("\(store.currentStreak)").monospacedDigit()
+                                        .foregroundStyle(Palette.accent.gradient)
+                                    Text("\(streak)").monospacedDigit()
                                 }
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("Daily streak, \(store.currentStreak) days")
+                                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                                .foregroundStyle(Palette.ink)
                             }
-                            .accessibilityLabel("Daily streak, \(store.currentStreak) days")
+                            .accessibilityLabel(streak == 1 ? "Daily streak, 1 day" : "Daily streak, \(streak) days")
                             .accessibilityIdentifier("dailyStreak")
                         }
                     }
@@ -447,6 +471,7 @@ struct RootView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { settingsOpen = true } label: {
                             Label("Settings", systemImage: "gearshape")
+                                .foregroundStyle(Palette.ink)
                         }
                         .accessibilityLabel("Settings")
                     }

@@ -18,6 +18,7 @@
 		04EB2196A6223218FF1062C0 /* SwipeSample.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDCAECD83566567559CF0509 /* SwipeSample.swift */; };
 		06CA996D9DF22560A2C4EA4B /* GameMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D31ACB3EF16380940EE29A3 /* GameMode.swift */; };
 		079F0B66C35807BEA9E586E2 /* CoinPack.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDAA6A141351E7D5C5C38C17 /* CoinPack.swift */; };
+		08BD2C188FEE147671C57289 /* CardButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD582AD343AB0B63DD9D3B30 /* CardButtonStyle.swift */; };
 		08EEB56934D17B4D7FAC53C6 /* SharedChallengeSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91E4A7BD14F8EF0CB0DF4DF /* SharedChallengeSessionTests.swift */; };
 		0A89738E925495C58C11182C /* MazeRoutePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC7BC32248D8E569D6C22B6 /* MazeRoutePlanner.swift */; };
 		0ABD304435569654B6357FE5 /* PerfectSolveAwardUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F9B23770A07AFFA42C8D504 /* PerfectSolveAwardUITests.swift */; };
@@ -556,6 +557,7 @@
 		BB3AED4E9D2F9398E4F83173 /* DiagnosticErrorDomain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticErrorDomain.swift; sourceTree = "<group>"; };
 		BCAC327080D5CFF4E640FB8D /* GameCenterService+Reporting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GameCenterService+Reporting.swift"; sourceTree = "<group>"; };
 		BD3E2FEBC7642410A92BAC03 /* CoinShopView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoinShopView.swift; sourceTree = "<group>"; };
+		BD582AD343AB0B63DD9D3B30 /* CardButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardButtonStyle.swift; sourceTree = "<group>"; };
 		BDAA3A13612A9376AEB70513 /* MazeBoardBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MazeBoardBuilder.swift; sourceTree = "<group>"; };
 		BE221C21C94CDCBB5BCCC4B4 /* GameCenterAchievement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameCenterAchievement.swift; sourceTree = "<group>"; };
 		BE4BF1ED6F322D8DD2C67718 /* MazeTopology.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MazeTopology.swift; sourceTree = "<group>"; };
@@ -1002,6 +1004,7 @@
 		D4FD32535355E80DA81313B6 /* Style */ = {
 			isa = PBXGroup;
 			children = (
+				BD582AD343AB0B63DD9D3B30 /* CardButtonStyle.swift */,
 				1D01EB274072A721CCF7DF83 /* Color+hex.swift */,
 				E6FCFF0CEA196B323A8EDA58 /* Palette.swift */,
 			);
@@ -1436,6 +1439,7 @@
 				EDAC988E19CED10CDE8E9941 /* BallTrailTexture+Exotic.swift in Sources */,
 				75D31A1D0C669BF439CF3CD2 /* BallTrailTexture.swift in Sources */,
 				436B493548AEF14B9432EBB2 /* BoardTheme.swift in Sources */,
+				08BD2C188FEE147671C57289 /* CardButtonStyle.swift in Sources */,
 				87FFF7CD73F86EDB31D519B0 /* ChallengeBoardPreview.swift in Sources */,
 				82E1C705BCB321EC7A7E8B19 /* ChallengeLink.swift in Sources */,
 				54274B93124706D0C554D124 /* ChallengeLinkError.swift in Sources */,
@@ -1714,7 +1718,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 19;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = F35YQQ5672;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1728,7 +1732,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				OTHER_LDFLAGS = (
@@ -1813,7 +1817,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 18;
+				CURRENT_PROJECT_VERSION = 19;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = F35YQQ5672;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1833,7 +1837,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.1.2;
+				MARKETING_VERSION = 1.1.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

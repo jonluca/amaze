@@ -14,7 +14,9 @@ struct CompletionView: View {
                     .shadow(color: Palette.gold.opacity(0.20), radius: 15)
             }
             VStack(spacing: 7) {
-                Text(title).font(.title2.bold()).accessibilityIdentifier("completionTitle")
+                Text(title).font(.system(.title, design: .rounded, weight: .heavy))
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("completionTitle")
                 Text(subtitle).font(.subheadline).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
             }
             if store.isDuel {
@@ -54,6 +56,9 @@ struct CompletionView: View {
             Text(title).frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
+        .tint(Palette.violet)
+        .foregroundStyle(Palette.background)
+        .font(.headline)
         .controlSize(.large)
         .disabled(ads.isPresenting || store.isRewardPending)
     }

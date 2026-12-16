@@ -48,8 +48,8 @@ final class CoinLayoutMigrationTests: XCTestCase {
     }
 
     private func completedRun(number: Int) -> MazeRun {
-        let cells = Set((0..<4).flatMap { row in
-            (0..<4).compactMap { column in
+        let cells = Set((0..<4).flatMap { row -> [GridCell] in
+            (0..<4).compactMap { column -> GridCell? in
                 row == 0 || row == 3 || column == 0 || column == 3
                     ? GridCell(row: row, column: column) : nil
             }

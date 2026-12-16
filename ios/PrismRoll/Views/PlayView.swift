@@ -39,9 +39,9 @@ struct PlayView: View {
                         .accessibilityIdentifier("accessiblePlayControls")
                     }
                 } else {
-                    VStack(spacing: compact ? 10 : 16) {
+                    VStack(spacing: compact ? 10 : 14) {
                         modeControls.padding(.horizontal, 20)
-                        headline(compact: compact).padding(.horizontal, 20)
+                        headline(compact: compact).padding(.horizontal, 24)
                         board(runID: renderRunID, inputID: renderInputID)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minHeight: 130)
@@ -139,6 +139,7 @@ struct PlayView: View {
             VStack(spacing: 12) { rewardButtons }
         } else {
             HStack(spacing: 12) { rewardButtons }
+                .frame(maxWidth: 460)
         }
     }
 
@@ -161,11 +162,12 @@ struct PlayView: View {
                             instruction: store.hint != nil || store.isHintPending || store.blockedDirection != nil ? hintText : nil,
                             onDismiss: store.dismissTutorial)
         } else {
-            Label(hintText, systemImage: store.hint != nil ? "sparkles" : store.blockedDirection != nil ? "arrow.triangle.turn.up.right.diamond" : "hand.draw")
-            .font(.caption)
-            .foregroundStyle(store.hint == nil ? Palette.ink.opacity(0.8) : Palette.gold)
-            .multilineTextAlignment(.center)
-            .accessibilityIdentifier("playInstructions")
+            Label(hintText, systemImage: instructionIcon)
+                .font(.system(.subheadline, design: .rounded, weight: store.hint == nil ? .medium : .bold))
+                .foregroundStyle(store.hint == nil ? Palette.ink.opacity(0.88) : Palette.gold)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("playInstructions")
         }
     }
 
@@ -212,6 +214,12 @@ struct PlayView: View {
         if !store.isDuel { onCompletionReady(runID) }
     }
 
+    private var instructionIcon: String {
+        if let hint = store.hint { return "arrow.\(hint.rawValue).circle.fill" }
+        if store.isHintPending { return "hourglass" }
+        return store.blockedDirection == nil ? "hand.draw" : "arrow.triangle.turn.up.right.diamond"
+    }
+
     private var hintText: String {
         if let hint = store.hint { return "Swipe \(hint.rawValue)" }
         if store.isHintPending { return "Finding the shortest route…" }
@@ -228,75 +236,92 @@ struct PlayView: View {
     }
 
     private func headline(compact: Bool) -> some View {
-        let layout = dynamicTypeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        let stacked = dynamicTypeSize >= .xxLarge
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             VStack(alignment: .leading, spacing: 4) {
                 if store.isDuel {
                     Label("Live Duel", systemImage: "person.2")
-                        .font(.caption).foregroundStyle(Palette.violet)
+                        .font(.subheadline.bold()).foregroundStyle(Palette.violet)
                 } else if store.isTimeRush {
                     Text("Maze \(store.timeRushMazeNumber) of \(store.timeRushMazeCount)")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.cyan)
+                        .font(.subheadline.bold()).foregroundStyle(Palette.cyan)
                         .accessibilityIdentifier("timeRushStage")
                 } else if !store.run.level.coinCells.isEmpty {
-                    Label("Coin Rush", systemImage: "circle.inset.filled")
-                        .font(.caption).foregroundStyle(Palette.gold)
+                    HStack(spacing: 5) {
+                        CoinBadge.coin(diameter: 17)
+                        Text("Coin Rush · \(store.run.collectedCoinCells.count)/\(store.run.level.coinCells.count)")
+                            .font(.subheadline.bold()).foregroundStyle(Palette.gold)
+                            .accessibilityLabel("Coin Rush, \(store.run.collectedCoinCells.count) of \(store.run.level.coinCells.count) coins collected")
+                    }
                 }
                 Text(store.isDuel ? "Race to paint" : store.isDaily ? "Today’s maze" : (store.isTimeRush ? "Round \(store.run.level.number)" : "Level \(store.run.level.number)"))
-                    .font(compact ? .title2.bold() : .title.bold())
+                    .font(.system(compact || store.isDaily ? .title : .largeTitle, design: .rounded, weight: .heavy))
+                    .lineLimit(stacked ? nil : 2)
+                    .minimumScaleFactor(stacked ? 1 : 0.82)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("levelTitle")
                 runSummary
             }
-            if dynamicTypeSize < .xxLarge { Spacer(minLength: 0) }
-            if store.clock != nil {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(store.timerText)
-                        .font(.title2.weight(.semibold)).monospacedDigit()
-                        .accessibilityIdentifier("timeRemaining")
-                    Text(store.clock?.hasStarted == true ? store.clockRunning ? "Seconds left" : "Paused" : "Ready")
-                        .font(.caption)
-                }
-                .foregroundStyle((store.clock?.remainingSeconds ?? 0) <= 10 ? Palette.accent : Palette.cyan)
-            } else if let remaining = store.run.remainingMoves {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(remaining)").font(.title2.weight(.semibold)).monospacedDigit()
-                    Text("Moves left").font(.caption)
-                }
-                .foregroundStyle(remaining < 4 ? Palette.accent : Palette.cyan)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(remaining) moves left")
-                .accessibilityIdentifier("movesRemaining")
-            }
+            if !stacked { Spacer(minLength: 0) }
             if !store.isDuel {
-                Button(action: onRestart) {
-                    Label(store.isTimeRush ? "Restart round" : "Restart level", systemImage: "arrow.counterclockwise")
-                        .frame(minWidth: 24, minHeight: 32)
+                HStack(spacing: 12) {
+                    if let clock = store.clock {
+                        let status = clock.hasStarted ? (store.clockRunning ? "Time left" : "Paused") : "Ready"
+                        budget(label: status, urgent: clock.remainingSeconds <= 10) {
+                            Text(store.timerText).accessibilityIdentifier("timeRemaining")
+                        }
+                    } else if let remaining = store.run.remainingMoves {
+                        budget(label: "Moves left", urgent: remaining < 4) { Text(remaining.formatted()) }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(remaining) moves left")
+                            .accessibilityIdentifier("movesRemaining")
+                    }
+                    Button(action: onRestart) {
+                        Label(store.isTimeRush ? "Restart round" : "Restart level", systemImage: "arrow.counterclockwise")
+                            .font(.headline)
+                            .frame(minWidth: 24, minHeight: 32)
+                    }
+                    .accessibilityLabel(store.isTimeRush ? "Restart round" : "Restart level")
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
                 }
-                .accessibilityLabel(store.isTimeRush ? "Restart round" : "Restart level")
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
             }
         }
+        .fontDesign(.rounded)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func budget(label: String, urgent: Bool, @ViewBuilder value: () -> some View) -> some View {
+        let tint = urgent ? Palette.accent : Palette.cyan
+        return VStack(spacing: 1) {
+            value().font(.title2.bold()).monospacedDigit()
+            Text(label).font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     private var runSummary: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if !store.run.level.coinCells.isEmpty && !store.isDuel {
-                Label("\(store.run.collectedCoinCells.count)/\(store.run.level.coinCells.count)", systemImage: "circle.inset.filled")
-                    .foregroundStyle(Palette.gold)
-            } else {
-                Text(store.run.moves == 1 ? "1 move" : "\(store.run.moves) moves")
-                    .accessibilityIdentifier("moveCount")
-            }
+        let layout = dynamicTypeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Text(store.run.moves == 1 ? "1 move" : "\(store.run.moves) moves")
+                .monospacedDigit()
+                .accessibilityIdentifier("moveCount")
             if store.mode == .endless && !store.isDaily && !store.isDuel {
                 PerfectMoveCount(level: store.run.level, runID: store.runID,
                                  knownMinimum: store.progress.optimalMoves(for: store.run.level))
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Palette.ink.opacity(0.89))
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var opponentBar: some View {

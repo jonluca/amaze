@@ -3,7 +3,7 @@ import SwiftUI
 struct JourneyView: View {
     @EnvironmentObject private var store: GameStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .body) private var levelIconWidth: CGFloat = 22
+    @ScaledMetric(relativeTo: .body) private var tileWidth: CGFloat = 74
     @State private var pageStart: Int?
     @State private var jumpOpen = false
     @State private var jumpNumber = ""
@@ -12,41 +12,35 @@ struct JourneyView: View {
 
     var body: some View {
         ScrollViewReader { scroll in
-            List {
-                Section {
-                    Text("Every level. Your personal best.")
-                        .font(.headline).accessibilityIdentifier("journeyHeading")
-                    LabeledContent(store.mode == .timed ? "Rounds solved" : "Levels solved",
-                                   value: store.progress.completedLevelCount(in: store.mode).formatted())
-                    legendLayout {
-                        Label("Solved", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(Palette.cyan)
-                        Label("Optimal", systemImage: "crown.fill")
-                            .foregroundStyle(Palette.gold)
-                    }
-                    .font(.subheadline)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Checkmark: solved. Crown: solved in the fewest possible moves.")
-                    .accessibilityIdentifier("journeyLegend")
-                }
-                Section("Game mode") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
                     ModePicker()
-                        .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
-                }
-                Section {
+                    progressSummary
                     browseControls.id("journeyBrowse")
-                    ForEach(visibleLevels, id: \.self) { number in
+                    let levels = visibleLevels
+                    let unlocked = store.currentUnlockedLevel
+                    ForEach(levels.prefix { $0 <= unlocked }, id: \.self) { number in
                         levelRow(number)
                     }
-                } header: {
-                    Label(pathTitle, systemImage: modeIcon)
-                } footer: {
+                    let locked = levels.filter { $0 > unlocked }
+                    if !locked.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8)], spacing: 8) {
+                            ForEach(locked, id: \.self) { number in
+                                lockedTile(number)
+                            }
+                        }
+                    }
                     Text(store.mode == .timed
-                         ? "A crown means you have solved all five mazes optimally and completed the round. Replay any unlocked round; unfinished rounds resume where you left off. Completion coins are awarded once per round."
-                         : "A crown marks the fewest possible moves. Replay any unlocked level to improve your best. Completion and bonus-board coins are awarded once; progress is saved separately for each mode.")
+                         ? "Earn a crown by solving all five mazes in the fewest moves. Unfinished rounds resume where you left off. Each round pays coins once."
+                         : "Earn a crown by solving a level in the fewest moves. Replay to improve your best. Each level pays coins once, and each mode saves separately.")
+                        .font(.footnote)
+                        .foregroundStyle(Palette.secondary)
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
             }
-            .listStyle(.insetGrouped)
             .onChange(of: pageStart) { _, _ in scroll.scrollTo("journeyBrowse", anchor: .top) }
             .onChange(of: store.mode) { _, _ in pageStart = nil }
         }
@@ -64,6 +58,33 @@ struct JourneyView: View {
         } message: {
             Text("Enter any positive number. Solve earlier \(store.mode == .timed ? "rounds" : "levels") to unlock later ones.")
         }
+    }
+
+    private var progressSummary: some View {
+        let mode = store.mode
+        let progress = store.progress
+        let solved = progress.completedLevelNumbers(in: mode)
+        let optimal = solved.lazy.filter { progress.hasOptimalCompletion(number: $0, mode: mode) }.count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: modeIcon).foregroundStyle(Palette.violet)
+                Text(pathTitle)
+                    .accessibilityIdentifier("journeyHeading")
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .font(.system(.title2, design: .rounded, weight: .bold))
+            legendLayout {
+                Label("\(solved.count) solved", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Palette.cyan)
+                Label("\(optimal) optimal", systemImage: "crown.fill")
+                    .foregroundStyle(Palette.gold)
+            }
+            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(solved.count) solved. \(optimal) solved in the fewest possible moves.")
+            .accessibilityIdentifier("journeyLegend")
+        }
+        .padding(.top, 4)
     }
 
     private var pathTitle: String {
@@ -97,7 +118,7 @@ struct JourneyView: View {
     private var browseControls: some View {
         browseLayout {
             Text("\(store.mode == .timed ? "Rounds" : "Levels") \(currentPageStart)–\(visibleLevels.last ?? currentPageStart)")
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.system(.headline, design: .rounded, weight: .bold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("journeyRange")
             if dynamicTypeSize < .xxLarge { Spacer(minLength: 4) }
@@ -135,6 +156,7 @@ struct JourneyView: View {
                 .accessibilityIdentifier("journeyLater")
             }
             .buttonStyle(.borderless)
+            .background(Palette.paper, in: Capsule())
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
     }
@@ -151,26 +173,54 @@ struct JourneyView: View {
             : AnyLayout(HStackLayout(spacing: 20))
     }
 
+    private func play(_ number: Int) {
+        guard number <= store.currentUnlockedLevel else { return }
+        store.openLevel(number)
+        onPlay()
+    }
+
+    private func lockedTile(_ number: Int) -> some View {
+        let title = "\(store.mode == .timed ? "Round" : "Level") \(number)"
+        return Button { play(number) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "lock.fill").font(.caption)
+                Text(number.formatted())
+                    .font(.system(.body, design: .rounded, weight: .bold))
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(Palette.secondary)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(Palette.paper, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(CardButtonStyle())
+        .disabled(true)
+        .accessibilityLabel("\(title), locked, not solved")
+        .accessibilityHint("Solve earlier \(store.mode == .timed ? "rounds" : "levels") to unlock")
+        .accessibilityIdentifier("journeyLevel_\(number)")
+    }
+
     private func levelRow(_ number: Int) -> some View {
-        let unlocked = number <= store.currentUnlockedLevel
         let current = number == store.currentUnlockedLevel
         let solved = store.progress.hasCompleted(number: number, mode: store.mode)
         let optimal = store.progress.hasOptimalCompletion(number: number, mode: store.mode)
         let bestMoves = store.progress.bestMoves(number: number, mode: store.mode)
         let title = "\(store.mode == .timed ? "Round" : "Level") \(number)"
-        let resumable = number == store.run.level.number && !store.isDaily && !store.isDuel
-            && !store.hasEnded && (store.run.moves > 0 || (store.isTimeRush && (store.timeRushMazeNumber > 1 || store.isAwaitingTimeRushMaze)))
+        let active = number == store.run.level.number && !store.isDaily && !store.isDuel
+        let resumable = active && !store.hasEnded && (store.run.moves > 0 || (store.isTimeRush && (store.timeRushMazeNumber > 1 || store.isAwaitingTimeRushMaze)))
         return VStack(alignment: .leading, spacing: 4) {
-            Button {
-                store.openLevel(number)
-                onPlay()
-            } label: {
+            Button { play(number) } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: solved ? "checkmark.circle.fill" : unlocked ? "play.circle.fill" : "lock")
-                        .foregroundStyle(solved ? Palette.cyan : unlocked ? Palette.violet : .secondary)
-                        .frame(width: levelIconWidth)
+                    if active && !dynamicTypeSize.isAccessibilitySize {
+                        ChallengeBoardPreview(level: store.run.level)
+                            .frame(width: 52, height: 52)
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: solved ? "checkmark.circle.fill" : "play.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(solved ? Palette.cyan : Palette.violet)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(title)
+                        Text(title).font(.system(.headline, design: .rounded, weight: .bold))
                         if let bestMoves {
                             Text("Best: \(bestMoves) \(bestMoves == 1 ? "move" : "moves")")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -179,7 +229,7 @@ struct JourneyView: View {
                         }
                         if dynamicTypeSize >= .xxLarge, current || resumable {
                             Text(resumable ? "Continue" : "Play")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                                .font(.subheadline.bold()).foregroundStyle(Palette.violet)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -189,14 +239,15 @@ struct JourneyView: View {
                             .foregroundStyle(Palette.gold)
                     }
                     if dynamicTypeSize < .xxLarge, current || resumable {
-                        Text(resumable ? "Continue" : "Play").font(.subheadline).foregroundStyle(.secondary)
+                        playLabel(resumable: resumable)
                     }
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .disabled(!unlocked)
-            .buttonStyle(.borderless)
-            .accessibilityLabel("\(title), \(unlocked ? "unlocked" : "locked"), \(optimal ? "solved optimally" : solved ? "solved" : "not solved")\(bestMoves.map { ", best \($0) \($0 == 1 ? "move" : "moves")" } ?? "")")
-            .accessibilityHint(unlocked ? resumable ? "Continue your saved run" : solved ? "Replay to improve your best" : "Play this \(store.mode == .timed ? "round" : "level")" : "Solve earlier \(store.mode == .timed ? "rounds" : "levels") to unlock")
+            .buttonStyle(CardButtonStyle())
+            .accessibilityLabel("\(title), unlocked, \(optimal ? "solved optimally" : solved ? "solved" : "not solved")\(bestMoves.map { ", best \($0) \($0 == 1 ? "move" : "moves")" } ?? "")")
+            .accessibilityHint(resumable ? "Continue your saved run" : solved ? "Replay to improve your best" : "Play this \(store.mode == .timed ? "round" : "level")")
             .accessibilityIdentifier("journeyLevel_\(number)")
             if solved && store.mode != .timed {
                 ChallengeShareButton(onPresentationChanged: onSharePresentationChanged) {
@@ -210,5 +261,21 @@ struct JourneyView: View {
                 CompletionBonusButton(number: number, mode: store.mode)
             }
         }
+        .padding(14)
+        .background(Palette.paper, in: RoundedRectangle(cornerRadius: 20))
+        .overlay {
+            if current || resumable {
+                RoundedRectangle(cornerRadius: 20).strokeBorder(Palette.violet.opacity(0.6))
+            }
+        }
+    }
+
+    private func playLabel(resumable: Bool) -> some View {
+        Label(resumable ? "Continue" : "Play", systemImage: "play.fill")
+            .font(.system(.subheadline, design: .rounded, weight: .bold))
+            .foregroundStyle(Palette.background)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Palette.violet, in: Capsule())
     }
 }

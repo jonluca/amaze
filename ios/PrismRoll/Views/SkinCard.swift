@@ -7,46 +7,75 @@ struct SkinCard: View {
     let coinBalance: Int
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         Button(action: action) {
             cardLayout {
                 BallPreview(skin: skin)
-                    .frame(width: dynamicTypeSize.isAccessibilitySize ? 52 : 76,
-                           height: dynamicTypeSize.isAccessibilitySize ? 52 : 76)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(skin.name).font(.headline).foregroundStyle(Color.primary)
-                    Label(skin.rarity.name, systemImage: skin.rarity.symbol)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color(hex: skin.rarity.hex))
-                    Text(selected ? "Equipped" : owned ? "Tap to equip" : "Unlock · \(skin.price.formatted()) coins")
-                        .font(.subheadline).foregroundStyle(Color.secondary)
-                    if !owned, coinsNeeded > 0 {
-                        Text("\(coinsNeeded.formatted()) more coins needed")
-                            .font(.caption).foregroundStyle(Color.secondary)
+                    .frame(width: previewSize, height: previewSize)
+                    .background {
+                        let radius = previewSize * 0.62
+                        RadialGradient(colors: [Color(hex: skin.accentHex).opacity(0.32), .clear],
+                                       center: .center, startRadius: 0, endRadius: radius)
+                            .frame(width: radius * 2, height: radius * 2)
                     }
+                    .accessibilityHidden(true)
+                VStack(alignment: isRow ? .leading : .center, spacing: 5) {
+                    Text(skin.name)
+                        .font(.system(dynamicTypeSize > .large ? .headline : .subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(Palette.ink)
+                    status
                 }
+                .multilineTextAlignment(isRow ? .leading : .center)
                 .fixedSize(horizontal: false, vertical: true)
-                if !dynamicTypeSize.isAccessibilitySize {
-                    Spacer(minLength: 8)
-                    Image(systemName: selected ? "checkmark.circle.fill" : owned ? "circle" : "lock.fill")
-                        .foregroundStyle(selected ? Palette.violet : owned ? Palette.secondary : Palette.gold)
-                }
             }
+            .padding(.vertical, 12)
+            .padding(.horizontal, dynamicTypeSize > .large ? 14 : 5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isRow ? .leading : .center)
+            .background(selected ? Palette.violet.opacity(0.2) : Color.clear)
+            .background(Palette.paper)
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(selected ? Palette.violet : Color.white.opacity(0.1), lineWidth: selected ? 2 : 1)
+            }
+            .contentShape(shape)
         }
+        .buttonStyle(CardButtonStyle())
         .disabled(!owned && coinsNeeded > 0)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(selected ? "This ball is equipped" : owned ? "Equip this ball for free" : coinsNeeded == 0 ? "Shows confirmation before spending coins" : "Earn coins by finishing levels or claiming challenges")
         .accessibilityIdentifier("skin_\(skin.id)")
     }
 
+    @ViewBuilder
+    private var status: some View {
+        if owned {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .font(.body).foregroundStyle(Palette.violet)
+            Text(selected ? "Equipped" : "Equip")
+                .font(.caption.bold()).foregroundStyle(Palette.ink)
+        } else {
+            CoinBadge(amount: skin.price)
+            if coinsNeeded == 0 {
+                Text("Unlock").font(.caption.bold()).foregroundStyle(Palette.cyan)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.fill")
+                    Text(coinBalance > 0 ? "\(coinsNeeded.formatted()) more" : "Locked")
+                }
+                .font(.caption.weight(.medium)).foregroundStyle(Palette.ink.opacity(0.8))
+            }
+        }
+    }
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 28, style: .continuous) }
+    private var previewSize: CGFloat { horizontalSizeClass == .regular ? 112 : 82 }
     private var coinsNeeded: Int { max(0, skin.price - max(0, coinBalance)) }
+    private var isRow: Bool { dynamicTypeSize > .large && !dynamicTypeSize.isAccessibilitySize }
 
     private var cardLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            : AnyLayout(HStackLayout(spacing: 16))
+        isRow ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 4))
     }
 
     private var accessibilityLabel: String {

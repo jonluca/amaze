@@ -9,7 +9,7 @@ settings:
     SWIFT_VERSION: '5.0'
     TARGETED_DEVICE_FAMILY: '1,2'
     MARKETING_VERSION: '1.1.3'
-    CURRENT_PROJECT_VERSION: '19'
+    CURRENT_PROJECT_VERSION: '20'
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: F35YQQ5672
     OTHER_LDFLAGS: ['$(inherited)', '-ObjC']
@@ -30,7 +30,7 @@ packages:
     path: Packages/PrismOptimizer
   GoogleMobileAds:
     url: https://github.com/googleads/swift-package-manager-google-mobile-ads.git
-    exactVersion: 13.9.0
+    exactVersion: 13.10.0
   UserMessagingPlatform:
     url: https://github.com/googleads/swift-package-manager-google-user-messaging-platform.git
     exactVersion: 3.1.0

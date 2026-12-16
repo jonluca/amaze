@@ -41,7 +41,7 @@ The [reference audit](FEATURE_AUDIT.md) distinguishes official current features,
 
 ## Open and run
 
-Open `PrismRoll.xcodeproj`, select the **PrismRoll** scheme and an iPhone/iPad simulator, then Run. Dependencies are pinned in `Package.resolved`, including Google Mobile Ads 13.9.0, User Messaging Platform 3.1.0, Firebase 12.19.2, and SnapshotTesting 1.19.5 for tests. Deployment target is iOS 17.
+Open `PrismRoll.xcodeproj`, select the **PrismRoll** scheme and an iPhone/iPad simulator, then Run. Dependencies are pinned in `Package.resolved`, including Google Mobile Ads 13.10.0, User Messaging Platform 3.1.0, Firebase 12.19.2, and SnapshotTesting 1.19.5 for tests. Deployment target is iOS 17.
 
 For a physical device, choose your development team in Signing & Capabilities. The project contains the Prism Roll bundle and team identifiers; a separate publisher needs its own signing, App Store, and advertising configuration. Version **1.1.0 (15)** has a verified production archive built on GitHub with Xcode **26.6 (17F113)** and the **iOS 26.5 SDK**, followed by local distribution signing and export. Apple processed it as **VALID** and **APP_STORE_ELIGIBLE**. Upload, processing, and review status are tracked in [VALIDATION.md](VALIDATION.md#build-15-app-store-review).
 

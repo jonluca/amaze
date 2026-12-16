@@ -14,6 +14,7 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         let defaults = makeDefaults()
         let transport = RecordingPurchaseAnalyticsTransport()
         let analytics = makeAnalytics(defaults, transport)
+        analytics.setEnabled(false)
         let first = try await buyTransaction()
         analytics.recordVerifiedPurchase(first)
         XCTAssertTrue(transport.actions.isEmpty)
@@ -91,8 +92,7 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
                 runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false),
                 dateProvider: { historicalPurchase.purchaseDate.addingTimeInterval(60) }
             )
-            if alreadyEnabled { analytics.configure() }
-            else { analytics.setEnabled(true) }
+            analytics.configure()
             analytics.recordVerifiedPurchase(historicalPurchase)
             XCTAssertTrue(transport.transactions.isEmpty)
         }
@@ -149,7 +149,9 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         defer { session.clearTransactions(); session.resetToDefaultState() }
         let transport = RecordingPurchaseAnalyticsTransport()
         let analytics = makeAnalytics(makeDefaults(), transport)
-        analytics.setEnabled(true)
+        analytics.configure()
+        // Create the fixture before simulating cancellation and a pending Ask to Buy request.
+        let transaction = try await buyTransaction()
         let purchases = PurchaseService(purchaseAnalytics: analytics)
         await purchases.load()
         try await session.setSimulatedError(.generic(.userCancelled), forAPI: .purchase)
@@ -157,8 +159,6 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         try await session.setSimulatedError(nil, forAPI: .purchase)
         session.askToBuyEnabled = true
         await purchases.purchase()
-        session.askToBuyEnabled = false
-        let transaction = try await buyTransaction()
         let outcome = await purchases.receiveCoinPurchase(.unverified(transaction, .invalidSignature))
         XCTAssertEqual(outcome, .unverified)
         XCTAssertTrue(transport.transactions.isEmpty)
@@ -191,6 +191,8 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         guard case .success(.verified(let transaction)) = try await product.purchase() else {
             throw CocoaError(.validationMissingMandatoryProperty)
         }
+        // Otherwise StoreKit can return the same unfinished consumable on the next purchase.
+        await transaction.finish()
         return transaction
     }
 }

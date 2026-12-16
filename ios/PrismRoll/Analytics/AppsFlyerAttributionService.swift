@@ -7,7 +7,7 @@ final class AppsFlyerAttributionService: ObservableObject, InstallAttributionCon
         defaults: .standard, configuration: AppsFlyerConfiguration(bundle: .main),
         transport: AppsFlyerAttributionTransport(), runtime: .current
     )
-    static let consentDefaultsKey = "prismroll.analytics.appsflyer.enabled.v1"
+    static let consentDefaultsKey = SharingPreference.installAttribution.rawValue
 
     @Published private(set) var isEnabled: Bool
     let isAvailable: Bool
@@ -25,7 +25,7 @@ final class AppsFlyerAttributionService: ObservableObject, InstallAttributionCon
         self.configuration = configuration
         self.transport = transport
         self.runtime = runtime
-        isEnabled = defaults.bool(forKey: Self.consentDefaultsKey)
+        isEnabled = SharingPreference.installAttribution.isEnabled(in: defaults)
         isAvailable = configuration != nil
     }
 

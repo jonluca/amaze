@@ -95,14 +95,14 @@ struct SettingsView: View {
                     ))
                     .disabled(!diagnostics.isAvailable)
                     .accessibilityIdentifier("diagnosticsToggle")
-                    Text("Send saved and future crash reports and selected save or purchase errors to our self-hosted GlitchTip service. Reports contain crash stacks and app and device versions, without installation identifiers, player details, or analytics events. Sharing is optional and separate from usage analytics. Turning it off stops new error recording and future report authorization; reports already authorized may still be sent.")
+                    Text("Crash reporting is on by default. GlitchTip receives crash stacks, app and device versions, and selected save and purchase errors. Reports exclude installation identifiers, player details, and analytics events. Turning this off stops new reports. Reports already queued for delivery may still be sent.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Share usage analytics", isOn: Binding(
                         get: { analytics.isEnabled }, set: analytics.setEnabled
                     ))
                     .disabled(!analytics.isAvailable)
                     .accessibilityIdentifier("analyticsToggle")
-                    Text("Help improve Prism Roll by sharing gameplay, feature use, and purchase activity with Google Analytics. No name, email, Game Center identity, or advertising identifier is sent by analytics. You can turn this off at any time.")
+                    Text("Usage analytics is on by default. Prism Roll shares gameplay, feature use, and purchase activity with Google Analytics while this setting is on. Analytics does not receive your name, email, Game Center identity, or advertising identifier.")
                         .font(.caption).foregroundStyle(.secondary)
                     if attribution.isAvailable {
                         Toggle("Share install attribution", isOn: Binding(
@@ -110,7 +110,7 @@ struct SettingsView: View {
                         ))
                         .disabled(!analytics.isEnabled && !attribution.isEnabled)
                         .accessibilityIdentifier("attributionToggle")
-                        Text("Share install and app-session information, campaign attribution, app and device information, IP address, and an installation identifier with AppsFlyer to understand how people find Prism Roll. AppsFlyer advertising and vendor identifiers, personalized advertising, and sharing with advertising partners are disabled. This also requires Share usage analytics; turning either choice off stops new AppsFlyer measurement.")
+                        Text("Install attribution is on by default. AppsFlyer receives install and session details, campaign attribution, app and device information, IP address, and an installation identifier. Advertising and vendor identifiers, personalized ads, and sharing with ad partners are disabled. Turning off this setting or usage analytics stops new AppsFlyer measurement.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     NavigationLink {
@@ -127,9 +127,10 @@ struct SettingsView: View {
                     }
                     Text("Maze saves, coins, and collection stay on this device. Game Center syncs achievements and scores when signed in. Ads may appear between levels; reward videos are always optional.")
                         .font(.subheadline)
-                    if ads.privacyOptionsRequired {
+                    if ads.privacyForm != nil {
                         Button("Manage ad privacy", action: ads.presentPrivacyOptions)
-                            .disabled(ads.isPresenting || ads.isPrivacyFormPresenting)
+                            .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || ads.isUpdatingConsent)
+                            .accessibilityIdentifier("manageAdPrivacy")
                     }
                     Text(ads.statusMessage).font(.caption).foregroundStyle(.secondary)
                 }

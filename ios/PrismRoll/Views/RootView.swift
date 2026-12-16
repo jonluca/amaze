@@ -3,7 +3,7 @@ import Combine
 import StoreKit
 
 struct RootView: View {
-    @ObservedObject private var analytics = AnalyticsService.shared
+    private let analytics = AnalyticsService.shared
     @EnvironmentObject private var store: GameStore
     @EnvironmentObject private var ads: AdService
     @EnvironmentObject private var duel: DuelService
@@ -24,7 +24,6 @@ struct RootView: View {
     @State private var settingsPresented = false
     @State private var coinShopPresented = false
     @State private var challengeShareOpen = false
-    @State private var analyticsChoicePresented = false
     @State private var restartPromptOpen = false
     @State private var restartRunID: UUID?
     @State private var readyRunID: UUID?
@@ -115,16 +114,6 @@ struct RootView: View {
         .onOpenURL(perform: receiveChallenge)
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             if let url = activity.webpageURL { receiveChallenge(url) }
-        }
-        .sheet(isPresented: analyticsChoiceBinding, onDismiss: {
-            analyticsChoicePresented = false
-            syncModalState()
-            prepareAds()
-        }) {
-            AnalyticsConsentView().onAppear {
-                analyticsChoicePresented = true
-                syncModalState()
-            }
         }
         .alert("Prism Roll", isPresented: noticeBinding) {
             Button("Got it", role: .cancel) { store.notice = nil }
@@ -217,7 +206,6 @@ struct RootView: View {
             syncModalState()
             analytics.screen(open ? "coin_shop" : (tab == "journey" ? "levels" : tab))
         }
-        .onChange(of: analytics.hasMadeChoice) { _, _ in syncModalState() }
         .onChange(of: restartPromptOpen) { _, _ in syncModalState() }
         .onChange(of: sharedChallenge) { _, _ in
             syncModalState()
@@ -243,7 +231,6 @@ struct RootView: View {
         }
         .onChange(of: ads.isPresenting) { _, _ in syncModalState() }
         .onChange(of: ads.isPrivacyFormPresenting) { _, _ in syncModalState() }
-        .onChange(of: ads.isUpdatingConsent) { _, _ in syncModalState() }
         .onChange(of: store.notice) { _, _ in syncModalState() }
         .onChange(of: store.progress.soundEnabled) { _, enabled in ads.setSoundEnabled(enabled) }
         .onChange(of: purchases.removesAds) { _, removed in ads.interstitialsDisabled = removed }
@@ -254,10 +241,6 @@ struct RootView: View {
                 if store.run.isComplete { duel.submitCompletion() }
             }
         }
-    }
-
-    private var analyticsChoiceBinding: Binding<Bool> {
-        Binding<Bool>(get: { needsAnalyticsChoice }, set: { _ in })
     }
 
     private var noticeBinding: Binding<Bool> {
@@ -272,11 +255,7 @@ struct RootView: View {
     private var playSceneActive: Bool {
         tab == "play" && scenePhase == .active && !settingsOpen && !coinShopOpen && !restartPromptOpen && !duel.isMatching
             && sharedChallenge == nil && !gameCenterIsPresenting
-            && !ads.isPresenting && !ads.isPrivacyFormPresenting && store.notice == nil && !needsAnalyticsChoice && !analyticsChoicePresented
-    }
-
-    private var needsAnalyticsChoice: Bool {
-        analytics.isAvailable && !analytics.hasMadeChoice && !isUITesting
+            && !ads.isPresenting && !ads.isPrivacyFormPresenting && store.notice == nil
     }
 
     private var gameCenterIsPresenting: Bool {
@@ -337,7 +316,7 @@ struct RootView: View {
         updateGameCenterPresentationGate()
         store.setActivity(modal: settingsOpen || coinShopOpen || restartPromptOpen || duel.isMatching
                           || ads.isPresenting || ads.isPrivacyFormPresenting || store.notice != nil
-                          || needsAnalyticsChoice || analyticsChoicePresented || sharedChallenge != nil
+                          || sharedChallenge != nil
                           || settingsPresented || coinShopPresented || challengeShareOpen || gameCenterIsPresenting)
         gameActivities.setPlaying(playSceneActive)
         gameActivities.setContext(mode: store.mode, isDaily: store.isDaily, isDuel: store.isDuel)
@@ -353,9 +332,8 @@ struct RootView: View {
         scenePhase == .active && !settingsOpen && !coinShopOpen && !restartPromptOpen
             && !settingsPresented && !coinShopPresented && !challengeShareOpen
             && !duel.isMatching && !store.isDuel && !store.isRewardPending
-            && !ads.isPresenting && !ads.isPrivacyFormPresenting && !ads.isUpdatingConsent
-            && store.notice == nil && !needsAnalyticsChoice && !analyticsChoicePresented
-            && sharedChallenge == nil && !gameCenterIsPresenting
+            && !ads.isPresenting && !ads.isPrivacyFormPresenting
+            && store.notice == nil && sharedChallenge == nil && !gameCenterIsPresenting
     }
 
     private func updateGameCenterPresentationGate() {
@@ -392,8 +370,8 @@ struct RootView: View {
         guard let pending = pendingSharedChallenge, sharedChallenge == nil, scenePhase == .active,
               !settingsOpen, !coinShopOpen, !restartPromptOpen, !duel.isMatching, !store.isDuel,
               !settingsPresented, !coinShopPresented, !challengeShareOpen, !gameCenterIsPresenting,
-              !ads.isPresenting, !ads.isPrivacyFormPresenting, !ads.isUpdatingConsent, !store.isRewardPending,
-              store.notice == nil, !needsAnalyticsChoice, !analyticsChoicePresented else { return }
+              !ads.isPresenting, !ads.isPrivacyFormPresenting, !store.isRewardPending,
+              store.notice == nil else { return }
         pendingSharedChallenge = nil
         sharedChallenge = pending
     }
@@ -402,15 +380,14 @@ struct RootView: View {
     private func requestReviewAtRest() {
         guard scenePhase == .active, !settingsOpen, !coinShopOpen, sharedChallenge == nil,
               !settingsPresented, !coinShopPresented, !challengeShareOpen, !gameCenterIsPresenting, !gameCenterOpen,
-              !ads.isPresenting, !ads.isPrivacyFormPresenting, !ads.isUpdatingConsent, !duel.isMatching,
-              !needsAnalyticsChoice, !analyticsChoicePresented, store.notice == nil,
-              !isUITesting,
+              !ads.isPresenting, !ads.isPrivacyFormPresenting, !duel.isMatching,
+              store.notice == nil, !isUITesting,
               reviewPrompts.consumeRequest(completedLevels: store.progress.completedLevels) else { return }
         analytics.record("review_prompt_requested", parameters: [:])
         requestReview()
     }
     private func prepareAds() {
-        guard !needsAnalyticsChoice, !analyticsChoicePresented, sharedChallenge == nil, !gameCenterIsPresenting else { return }
+        guard sharedChallenge == nil, !gameCenterIsPresenting else { return }
         ads.setSoundEnabled(store.progress.soundEnabled)
         ads.interstitialsDisabled = purchases.removesAds
         ads.prepare()

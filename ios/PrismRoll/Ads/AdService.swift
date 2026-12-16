@@ -1,7 +1,6 @@
 import Combine
 import GoogleMobileAds
 import UIKit
-import UserMessagingPlatform
 
 @MainActor
 final class AdService: NSObject, ObservableObject {
@@ -40,10 +39,9 @@ final class AdService: NSObject, ObservableObject {
 
     @Published private(set) var rewardedAvailability: RewardedAdAvailability = .loading
     @Published private(set) var isPresenting = false
-    @Published private(set) var privacyOptionsRequired = false
+    @Published private(set) var privacyForm: AdPrivacy.Form?
     @Published private(set) var statusMessage = "Preparing optional ads…"
     @Published private(set) var isPrivacyFormPresenting = false
-    /// Includes the consent-info request, before UMP knows whether a sheet is required.
     @Published private(set) var isUpdatingConsent = false
     @Published var interstitialsDisabled = false {
         didSet {
@@ -55,6 +53,7 @@ final class AdService: NSObject, ObservableObject {
     }
 
     private let configuration: AdConfiguration?
+    private let privacy: AdPrivacy
     private let now: () -> Date
     private let analytics: any AnalyticsRecording
     private var consentTask: Task<Void, Never>?
@@ -74,8 +73,9 @@ final class AdService: NSObject, ObservableObject {
     private var frequency = InterstitialFrequencyPolicy()
 
     init(configuration: AdConfiguration? = .current, now: @escaping () -> Date = Date.init,
-         analytics: (any AnalyticsRecording)? = nil) {
+         analytics: (any AnalyticsRecording)? = nil, privacy: AdPrivacy = .google) {
         self.configuration = configuration
+        self.privacy = privacy
         self.now = now
         self.analytics = analytics ?? AnalyticsService.shared
         super.init()
@@ -83,6 +83,10 @@ final class AdService: NSObject, ObservableObject {
     }
 
     var canShowRewarded: Bool { rewardedAvailability == .ready && rewardedAd?.isFresh == true }
+
+    private var canRequestAds: Bool {
+        !isPrivacyFormPresenting && privacy.currentForm() != .consent && privacy.canRequestAds()
+    }
 
     func setSoundEnabled(_ enabled: Bool) {
         MobileAds.shared.isApplicationMuted = !enabled
@@ -113,21 +117,14 @@ final class AdService: NSObject, ObservableObject {
                 updateRewardedAvailability()
             }
             do {
-                try await ConsentInformation.shared.requestConsentInfoUpdate(with: RequestParameters())
-                privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
-                // UMP presents only when required, and resolves after the form closes.
-                isPrivacyFormPresenting = true
-                try await ConsentForm.loadAndPresentIfRequired(from: nil)
-                isPrivacyFormPresenting = false
+                try await privacy.refresh()
                 didUpdateConsent = true
-                startAdsIfAllowed()
             } catch {
-                isPrivacyFormPresenting = false
-                privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
-                statusMessage = "Ads are unavailable right now. You can keep playing."
                 // UMP may retain a valid prior choice after a transient network error.
-                startAdsIfAllowed()
+                didUpdateConsent = false
             }
+            privacyForm = privacy.currentForm()
+            startAdsIfAllowed()
         }
         updateRewardedAvailability()
     }
@@ -137,8 +134,7 @@ final class AdService: NSObject, ObservableObject {
                          onReward: @escaping () -> Void, onDismiss: @escaping () -> Void = {}) {
         recordAdEvent("ad_requested", rewarded: true, placement: placement)
         discardExpiredAds()
-        guard configuration != nil, !isPresenting, !isPrivacyFormPresenting,
-              ConsentInformation.shared.canRequestAds,
+        guard configuration != nil, !isPresenting, canRequestAds,
               let loaded = rewardedAd else {
             statusMessage = "No video is available right now. You can keep playing."
             recordAdEvent("ad_failed", rewarded: true, placement: placement, failure: .unavailable)
@@ -183,8 +179,7 @@ final class AdService: NSObject, ObservableObject {
         discardExpiredAds()
         // Frequency suppression and No Ads are not failed ad requests.
         if isEligible { recordAdEvent("ad_requested", rewarded: false) }
-        guard isEligible, !isPrivacyFormPresenting,
-              ConsentInformation.shared.canRequestAds,
+        guard isEligible, canRequestAds,
               let loaded = interstitialAd else {
             if isEligible { recordAdEvent("ad_failed", rewarded: false, failure: .unavailable) }
             onDismiss()
@@ -209,8 +204,9 @@ final class AdService: NSObject, ObservableObject {
         loaded.ad.present(from: nil)
     }
 
+    /// Only the player's Manage ad privacy action in Settings opens a Google form.
     func presentPrivacyOptions() {
-        guard privacyOptionsRequired, !isPresenting, !isPrivacyFormPresenting,
+        guard let privacyForm, !isPresenting, !isPrivacyFormPresenting,
               consentTask == nil else { return }
         isPrivacyFormPresenting = true
         invalidateLoadedAds()
@@ -218,14 +214,20 @@ final class AdService: NSObject, ObservableObject {
             guard let self else { return }
             defer { consentTask = nil; updateRewardedAvailability() }
             do {
-                try await ConsentForm.presentPrivacyOptionsForm(from: nil)
+                try await privacy.present(privacyForm)
             } catch {
+                finishPrivacyForm()
                 statusMessage = "Privacy options could not open. Please try again later."
+                return
             }
-            isPrivacyFormPresenting = false
-            privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
-            startAdsIfAllowed()
+            finishPrivacyForm()
         }
+    }
+
+    private func finishPrivacyForm() {
+        isPrivacyFormPresenting = false
+        privacyForm = privacy.currentForm()
+        startAdsIfAllowed()
     }
 
     func recordPresentationShown(_ ad: any FullScreenPresentingAd) {
@@ -293,9 +295,11 @@ final class AdService: NSObject, ObservableObject {
     }
 
     private func startAdsIfAllowed() {
-        guard ConsentInformation.shared.canRequestAds, !isPrivacyFormPresenting else {
+        guard canRequestAds else {
             invalidateLoadedAds()
-            statusMessage = "Ads are off. You can keep playing."
+            statusMessage = privacyForm == .consent
+                ? "Ads and reward videos are off until you review your ad privacy choices."
+                : "Ads are off. You can keep playing."
             return
         }
         if !didStartSDK {
@@ -309,13 +313,13 @@ final class AdService: NSObject, ObservableObject {
 
     private func loadRewarded() {
         guard let configuration, rewardedAd == nil, rewardedTask == nil,
-              rewardedRetry.canAttempt(at: now()), ConsentInformation.shared.canRequestAds else { return }
+              rewardedRetry.canAttempt(at: now()), canRequestAds else { return }
         let revision = consentRevision
         rewardedTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 rewardedTask = nil
-                if revision != consentRevision, !isPrivacyFormPresenting, ConsentInformation.shared.canRequestAds {
+                if revision != consentRevision, canRequestAds {
                     loadRewarded()
                 }
                 updateRewardedAvailability()
@@ -323,7 +327,7 @@ final class AdService: NSObject, ObservableObject {
             do {
                 let ad = try await RewardedAd.load(with: configuration.rewardedUnitID, request: AdConfiguration.makeRequest())
                 guard !Task.isCancelled, revision == consentRevision,
-                      ConsentInformation.shared.canRequestAds else { return }
+                      canRequestAds else { return }
                 ad.fullScreenContentDelegate = self
                 ad.paidEventHandler = makePaidEventHandler(rewarded: true)
                 rewardedAd = LoadedAd(ad: ad)
@@ -340,20 +344,20 @@ final class AdService: NSObject, ObservableObject {
 
     private func loadInterstitial() {
         guard !interstitialsDisabled, let configuration, interstitialAd == nil, interstitialTask == nil,
-              interstitialRetry.canAttempt(at: now()), ConsentInformation.shared.canRequestAds else { return }
+              interstitialRetry.canAttempt(at: now()), canRequestAds else { return }
         let revision = consentRevision
         interstitialTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 interstitialTask = nil
-                if revision != consentRevision, !isPrivacyFormPresenting, ConsentInformation.shared.canRequestAds {
+                if revision != consentRevision, canRequestAds {
                     loadInterstitial()
                 }
             }
             do {
                 let ad = try await InterstitialAd.load(with: configuration.interstitialUnitID, request: AdConfiguration.makeRequest())
                 guard !Task.isCancelled, !interstitialsDisabled, revision == consentRevision,
-                      ConsentInformation.shared.canRequestAds else { return }
+                      canRequestAds else { return }
                 ad.fullScreenContentDelegate = self
                 ad.paidEventHandler = makePaidEventHandler(rewarded: false)
                 interstitialAd = LoadedAd(ad: ad)
@@ -390,7 +394,7 @@ final class AdService: NSObject, ObservableObject {
         let availability: RewardedAdAvailability
         if configuration == nil || isPresenting || isPrivacyFormPresenting {
             availability = .unavailable
-        } else if rewardedAd?.isFresh == true && ConsentInformation.shared.canRequestAds {
+        } else if rewardedAd?.isFresh == true && canRequestAds {
             availability = .ready
         } else if rewardedTask != nil || consentTask != nil {
             availability = .loading

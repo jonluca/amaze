@@ -5,12 +5,11 @@ import StoreKit
 @MainActor
 final class AnalyticsService: ObservableObject, AnalyticsRecording, PurchaseAnalyticsRecording {
     static let shared = AnalyticsService()
-    static let consentDefaultsKey = "prismroll.analytics.enabled"
+    static let consentDefaultsKey = SharingPreference.usageAnalytics.rawValue
     private static let handledPurchaseDefaultsKey = "prismroll.analytics.handledPurchases.v1"
     private static let purchasePeriodDefaultsKey = "prismroll.analytics.purchasePeriodStart.v1"
 
     @Published private(set) var isEnabled: Bool
-    @Published private(set) var hasMadeChoice: Bool
     @Published private(set) var isAvailable: Bool
 
     private let defaults: UserDefaults
@@ -37,8 +36,7 @@ final class AnalyticsService: ObservableObject, AnalyticsRecording, PurchaseAnal
         self.runtime = runtime
         self.attribution = attribution
         self.dateProvider = dateProvider
-        hasMadeChoice = defaults.object(forKey: Self.consentDefaultsKey) != nil
-        isEnabled = defaults.bool(forKey: Self.consentDefaultsKey)
+        isEnabled = SharingPreference.usageAnalytics.isEnabled(in: defaults)
         isAvailable = transport.isAvailable
         purchaseRevenuePolicy = PurchaseRevenuePolicy(
             handledTransactionIDs: Set(defaults.stringArray(forKey: Self.handledPurchaseDefaultsKey) ?? [])
@@ -46,16 +44,15 @@ final class AnalyticsService: ObservableObject, AnalyticsRecording, PurchaseAnal
         purchasePeriodStart = defaults.object(forKey: Self.purchasePeriodDefaultsKey) as? Date
     }
 
-    /// Called during app startup. The SDK starts only for a saved, explicit opt-in.
+    /// Usage analytics starts enabled unless the player previously turned it off.
     func configure() {
         applyChoice()
     }
 
-    /// Consent lives outside the game save, so resetting progress does not change it.
+    /// The setting lives outside the game save, so resetting progress does not change it.
     func setEnabled(_ enabled: Bool) {
         if enabled, !isEnabled { startPurchasePeriod() }
         defaults.set(enabled, forKey: Self.consentDefaultsKey)
-        hasMadeChoice = true
         isEnabled = enabled
         applyChoice()
     }
@@ -102,16 +99,15 @@ final class AnalyticsService: ObservableObject, AnalyticsRecording, PurchaseAnal
     }
 
     private func applyChoice() {
-        // The separate attribution choice never overrides usage consent or a failed
+        // The separate attribution choice never overrides the usage setting or a failed
         // Analytics configuration. Every early return also reconciles its gate.
         defer { attribution?.setUsageAnalyticsEnabled(isEnabled && isCollecting) }
-        // UI tests and ordinary debug runs cannot initialize the SDK, even after opt-in.
+        // UI tests and ordinary debug runs cannot initialize the SDK.
         guard runtime.allowsCollection, isAvailable else { return }
 
         if isEnabled {
             guard !isCollecting else { return }
-            // Existing analytics opt-ins migrate prospectively; never report their
-            // historical purchases or fresh-install restores as new revenue.
+            // Never report historical purchases or fresh-install restores as new revenue.
             if purchasePeriodStart == nil { startPurchasePeriod() }
             if !isConfigured {
                 guard transport.configure() else {

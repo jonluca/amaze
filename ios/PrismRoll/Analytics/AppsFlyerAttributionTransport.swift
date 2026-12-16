@@ -11,7 +11,7 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
     #endif
 
     func initialize(configuration: AppsFlyerConfiguration, sessionReady: @escaping @MainActor () -> Void) {
-        // Even shared() is deferred until both affirmative choices and runtime gates pass.
+        // Defer shared() until both settings and the runtime allow measurement.
         let sdk = AppsFlyerLib.shared()
         self.sdk = sdk
         recordDiagnostic("initialize_requested")
@@ -76,7 +76,7 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
         sdk.enableTCFDataCollection(false)
         sdk.setSharingFilterForPartners(["all"])
         sdk.setConsentData(AppsFlyerConsent(
-            // This field means advertising-data use, not the app's analytics opt-in.
+            // This field controls advertising-data use independently of usage analytics.
             isUserSubjectToGDPR: nil, hasConsentForDataUsage: false,
             hasConsentForAdsPersonalization: false, hasConsentForAdStorage: false
         ))

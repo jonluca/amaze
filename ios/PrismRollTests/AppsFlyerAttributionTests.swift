@@ -16,25 +16,38 @@ final class AppsFlyerAttributionTests: XCTestCase {
         }
     }
 
-    func testOldGoogleConsentDoesNotEnableNewProvider() {
+    func testUsageOptOutBlocksDefaultAttributionUntilUsageIsReenabled() {
         let defaults = makeDefaults()
-        defaults.set(true, forKey: AnalyticsService.consentDefaultsKey)
+        defaults.set(false, forKey: AnalyticsService.consentDefaultsKey)
         let recorder = RecordingInstallAttributionTransport()
-        let service = makeService(recorder, defaults: defaults)
-        service.setUsageAnalyticsEnabled(true)
-        XCTAssertFalse(service.isEnabled)
+        let attribution = makeService(recorder, defaults: defaults)
+        let analytics = AnalyticsService(
+            defaults: defaults, transport: RecordingPurchaseAnalyticsTransport(),
+            runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false),
+            attribution: attribution
+        )
+        analytics.configure()
+        XCTAssertTrue(attribution.isEnabled)
         XCTAssertTrue(recorder.actions.isEmpty)
+        analytics.setEnabled(true)
+        recorder.signalReady()
+        XCTAssertEqual(recorder.actions, ["initialize", "start"])
+        XCTAssertNil(defaults.object(forKey: AppsFlyerAttributionService.consentDefaultsKey))
     }
 
-    func testBothAffirmativeChoicesAreRequiredInEitherOrder() {
+    func testSavedAttributionOptOutRequiresReenablingAndActiveUsageAnalyticsInEitherOrder() {
         for attributionFirst in [false, true] {
+            let defaults = makeDefaults()
+            defaults.set(false, forKey: AppsFlyerAttributionService.consentDefaultsKey)
             let recorder = RecordingInstallAttributionTransport()
-            let service = makeService(recorder)
+            let service = makeService(recorder, defaults: defaults)
+            XCTAssertFalse(service.isEnabled)
             if attributionFirst { service.setEnabled(true) }
             else { service.setUsageAnalyticsEnabled(true) }
             XCTAssertTrue(recorder.actions.isEmpty)
             if attributionFirst { service.setUsageAnalyticsEnabled(true) }
             else { service.setEnabled(true) }
+            XCTAssertEqual(defaults.object(forKey: AppsFlyerAttributionService.consentDefaultsKey) as? Bool, true)
             XCTAssertEqual(recorder.actions, ["initialize"])
             recorder.signalReady()
             XCTAssertEqual(recorder.actions, ["initialize", "start"])
@@ -81,7 +94,7 @@ final class AppsFlyerAttributionTests: XCTestCase {
         XCTAssertEqual(recorder.actions, ["initialize", "stop"])
     }
 
-    func testSavedAttributionChoiceStillNeedsUsageChoiceOnNewLaunch() {
+    func testSavedAttributionChoiceStillNeedsActiveUsageAnalyticsOnNewLaunch() {
         let defaults = makeDefaults()
         defaults.set(true, forKey: AppsFlyerAttributionService.consentDefaultsKey)
         let recorder = RecordingInstallAttributionTransport()
@@ -117,21 +130,21 @@ final class AppsFlyerAttributionTests: XCTestCase {
         }
     }
 
-    func testAnalyticsMasterChoiceCoordinatesAttributionAndRemainsIndependentOfMissingKey() {
+    func testAttributionDefaultsOnWithoutSavingAChoiceAndNeedsAValidKey() {
         for configuration in [nil, AppsFlyerConfiguration(developerKey: "unit-test-only-not-an-account-key")] {
+            let defaults = makeDefaults()
             let recorder = RecordingInstallAttributionTransport()
-            let attribution = makeService(recorder, configuration: configuration)
+            let attribution = makeService(recorder, defaults: defaults, configuration: configuration)
             let firebase = RecordingPurchaseAnalyticsTransport()
             let analytics = AnalyticsService(
-                defaults: makeDefaults(), transport: firebase,
+                defaults: defaults, transport: firebase,
                 runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false),
                 attribution: attribution
             )
-            attribution.setEnabled(true)
             analytics.configure()
-            XCTAssertTrue(recorder.actions.isEmpty)
-            analytics.setEnabled(true)
             XCTAssertTrue(firebase.actions.contains("collection:true"))
+            XCTAssertTrue(attribution.isEnabled)
+            XCTAssertNil(defaults.object(forKey: AppsFlyerAttributionService.consentDefaultsKey))
             XCTAssertEqual(recorder.actions, configuration == nil ? [] : ["initialize"])
             analytics.setEnabled(false)
             recorder.signalReady()

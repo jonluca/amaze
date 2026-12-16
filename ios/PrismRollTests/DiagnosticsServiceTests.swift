@@ -9,45 +9,72 @@ final class DiagnosticsServiceTests: XCTestCase {
         XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "FIREBASE_ANALYTICS_COLLECTION_ENABLED") as? Bool, false)
     }
 
-    func testAnalyticsConsentDoesNotOptIntoDiagnostics() {
+    func testUsageAnalyticsCannotOverrideSavedDiagnosticsOptOut() {
         withDefaults { defaults in
             defaults.set(true, forKey: AnalyticsService.consentDefaultsKey)
+            defaults.set(false, forKey: DiagnosticsService.consentDefaultsKey)
             let transport = RecordingTransport()
             let service = makeService(defaults: defaults, transport: transport)
             service.configure()
             service.record(error: CocoaError(.fileWriteOutOfSpace), operation: .progressSave)
-            XCTAssertFalse(service.hasMadeChoice)
             XCTAssertFalse(service.isEnabled)
-            service.setEnabled(false)
-            XCTAssertTrue(service.hasMadeChoice)
             XCTAssertTrue(transport.actions.isEmpty)
             XCTAssertTrue(transport.failures.isEmpty)
             XCTAssertTrue(defaults.bool(forKey: AnalyticsService.consentDefaultsKey))
         }
     }
 
-    func testNewConsentExplicitlyAuthorizesPreviouslySavedReportsOncePerLaunch() {
+    func testLegacyCrashOptOutPersistsUntilThePlayerChangesTheCurrentSetting() {
         withDefaults { defaults in
+            defaults.set(false, forKey: "prismroll.diagnostics.enabled")
             let transport = RecordingTransport()
-            // Analytics may have initialized Firebase and cached a local report
-            // before diagnostics consent. The explicit choice covers that report.
-            transport.pendingReportCount = 1
             let service = makeService(defaults: defaults, transport: transport)
             service.configure()
-            XCTAssertEqual(transport.uploadedReportCount, 0)
+            XCTAssertFalse(service.isEnabled)
+            XCTAssertTrue(transport.actions.isEmpty)
+            XCTAssertNil(defaults.object(forKey: DiagnosticsService.consentDefaultsKey))
+
             service.setEnabled(true)
+            XCTAssertEqual(transport.actions, ["configure", "send"])
+            let nextTransport = RecordingTransport()
+            let nextLaunch = makeService(defaults: defaults, transport: nextTransport)
+            nextLaunch.configure()
+            XCTAssertTrue(nextLaunch.isEnabled)
+            XCTAssertEqual(nextTransport.actions, ["configure", "send"])
+        }
+    }
+
+    func testCurrentCrashOptOutTakesPriorityOverLegacyEnabledSetting() {
+        withDefaults { defaults in
+            defaults.set(true, forKey: "prismroll.diagnostics.enabled")
+            defaults.set(false, forKey: DiagnosticsService.consentDefaultsKey)
+            let transport = RecordingTransport()
+            let service = makeService(defaults: defaults, transport: transport)
             service.configure()
-            service.setEnabled(true)
+            XCTAssertFalse(service.isEnabled)
+            XCTAssertTrue(transport.actions.isEmpty)
+        }
+    }
+
+    func testDiagnosticsDefaultsOnWithoutSavingAChoiceAndSendsPendingReportsOncePerLaunch() {
+        withDefaults { defaults in
+            let transport = RecordingTransport()
+            transport.pendingReportCount = 1
+            let service = makeService(defaults: defaults, transport: transport)
+            XCTAssertTrue(service.isEnabled)
+            XCTAssertTrue(transport.actions.isEmpty)
+            service.configure()
+            service.configure()
             service.record(error: CocoaError(.fileWriteOutOfSpace), operation: .progressSave)
             XCTAssertEqual(transport.actions, ["configure", "send"])
             XCTAssertEqual(transport.uploadedReportCount, 1)
             XCTAssertEqual(transport.failures.count, 1)
+            XCTAssertNil(defaults.object(forKey: DiagnosticsService.consentDefaultsKey))
             XCTAssertNil(defaults.object(forKey: AnalyticsService.consentDefaultsKey))
 
             let nextTransport = RecordingTransport()
             let nextLaunch = makeService(defaults: defaults, transport: nextTransport)
             XCTAssertTrue(nextLaunch.isEnabled)
-            XCTAssertTrue(nextLaunch.hasMadeChoice)
             XCTAssertTrue(nextTransport.actions.isEmpty)
             nextLaunch.configure()
             nextLaunch.configure()
@@ -57,12 +84,12 @@ final class DiagnosticsServiceTests: XCTestCase {
 
     func testRevocationStopsFutureAuthorizationWithoutClaimingToRecallAuthorizedReports() {
         withDefaults { defaults in
-            defaults.set(true, forKey: DiagnosticsService.consentDefaultsKey)
             let transport = RecordingTransport()
             transport.pendingReportCount = 1
             let service = makeService(defaults: defaults, transport: transport)
             service.configure()
             service.setEnabled(false)
+            XCTAssertEqual(defaults.object(forKey: DiagnosticsService.consentDefaultsKey) as? Bool, false)
             service.record(error: CocoaError(.fileWriteOutOfSpace), operation: .progressSave)
             service.configure()
             XCTAssertEqual(transport.actions, ["configure", "send"])
@@ -71,9 +98,11 @@ final class DiagnosticsServiceTests: XCTestCase {
 
             let nextTransport = RecordingTransport()
             let nextLaunch = makeService(defaults: defaults, transport: nextTransport)
+            XCTAssertFalse(nextLaunch.isEnabled)
             nextLaunch.configure()
             XCTAssertTrue(nextTransport.actions.isEmpty)
             nextLaunch.setEnabled(true)
+            XCTAssertEqual(defaults.object(forKey: DiagnosticsService.consentDefaultsKey) as? Bool, true)
             nextLaunch.configure()
             XCTAssertEqual(nextTransport.actions, ["configure", "send"])
         }
@@ -121,8 +150,9 @@ final class DiagnosticsServiceTests: XCTestCase {
         }
     }
 
-    func testDiagnosticsDebugFlagStillRequiresSeparateConsent() {
+    func testDiagnosticsDebugFlagRespectsSavedOptOut() {
         withDefaults { defaults in
+            defaults.set(false, forKey: DiagnosticsService.consentDefaultsKey)
             let runtime = DiagnosticsRuntime(arguments: ["--diagnostics-debug"], environment: [:], isDebugBuild: true)
             let transport = RecordingTransport()
             let service = DiagnosticsService(defaults: defaults, transport: transport, runtime: runtime)
@@ -199,7 +229,7 @@ final class DiagnosticsServiceTests: XCTestCase {
 
         func configure() -> Bool { actions.append("configure"); return configureSucceeds }
         func sendPendingReports() {
-            // Match Crashlytics: one shared pending-report action per launch.
+            // The service should authorize pending reports only once per launch.
             XCTAssertFalse(hasResolvedReportAction, "A second SDK report action has no effect")
             guard !hasResolvedReportAction else { return }
             hasResolvedReportAction = true

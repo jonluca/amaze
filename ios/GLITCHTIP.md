@@ -4,7 +4,7 @@ The app reports native crashes to the **prism-roll** project in the private [Gli
 
 The SDK retains crash stacks, release/build identity and app/device versions. Client filtering removes exception text, request details, breadcrumbs, extra fields and installation identifiers; collector filtering provides a second layer. Performance tracing, replay, logs, automatic sessions and network instrumentation are disabled. Events expire after 30 days. Ordinary Debug builds do not send reports.
 
-Prism Roll requires a fresh, separate opt-in in Settings. The earlier Firebase consent does not authorize GlitchTip, and Firebase crash reports are not imported. Firebase usage analytics remains independent.
+Crash reporting is on by default. Players can turn it off in **Settings → Privacy & ads → Share saved and future crash reports**. Earlier crash-reporting opt-outs are preserved. Prism Roll does not import Firebase crash reports. Usage analytics remains independent.
 
 ## Release symbols
 

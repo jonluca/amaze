@@ -6,32 +6,29 @@ import XCTest
 
 @MainActor
 final class AnalyticsServiceTests: XCTestCase {
-    func testFirstLaunchAndDecliningConsentNeverInitializeAnalytics() {
+    func testFirstLaunchStartsUsageAnalyticsByDefault() {
         withDefaults { defaults in
             let transport = RecordingTransport()
             let service = makeService(defaults: defaults, transport: transport)
 
-            XCTAssertFalse(service.hasMadeChoice)
-            XCTAssertFalse(service.isEnabled)
+            XCTAssertTrue(service.isEnabled)
             XCTAssertTrue(service.isAvailable)
+            XCTAssertTrue(transport.actions.isEmpty)
             service.configure()
             service.record("level_start", parameters: ["level": 1])
-            service.setEnabled(false)
-            service.screen("home")
 
-            XCTAssertTrue(service.hasMadeChoice)
-            XCTAssertFalse(service.isEnabled)
-            XCTAssertTrue(transport.actions.isEmpty)
-            XCTAssertTrue(transport.events.isEmpty)
-            XCTAssertEqual(defaults.object(forKey: AnalyticsService.consentDefaultsKey) as? Bool, false)
+            XCTAssertEqual(transport.actions, ["configure", "consent:true", "collection:true"])
+            XCTAssertEqual(transport.events.map(\.name), ["level_start"])
         }
     }
 
     func testOptInStartsAnalyticsOnceAndRecordsStructuredEvents() {
         withDefaults { defaults in
+            defaults.set(false, forKey: AnalyticsService.consentDefaultsKey)
             let transport = RecordingTransport()
             let service = makeService(defaults: defaults, transport: transport)
             service.configure()
+            XCTAssertTrue(transport.actions.isEmpty)
             service.setEnabled(true)
             service.configure()
             service.setEnabled(true)
@@ -58,19 +55,21 @@ final class AnalyticsServiceTests: XCTestCase {
 
             let transport = RecordingTransport()
             let restored = makeService(defaults: defaults, transport: transport)
-            XCTAssertTrue(restored.hasMadeChoice)
+            XCTAssertEqual(defaults.object(forKey: AnalyticsService.consentDefaultsKey) as? Bool, true)
             XCTAssertTrue(restored.isEnabled)
             XCTAssertTrue(transport.actions.isEmpty)
             restored.configure()
             XCTAssertEqual(transport.actions, ["configure", "consent:true", "collection:true"])
 
             restored.setEnabled(false)
+            XCTAssertEqual(defaults.object(forKey: AnalyticsService.consentDefaultsKey) as? Bool, false)
             let declinedTransport = RecordingTransport()
             let declined = makeService(defaults: defaults, transport: declinedTransport)
             declined.configure()
-            XCTAssertTrue(declined.hasMadeChoice)
+            declined.screen("home")
             XCTAssertFalse(declined.isEnabled)
             XCTAssertTrue(declinedTransport.actions.isEmpty)
+            XCTAssertTrue(declinedTransport.events.isEmpty)
         }
     }
 
@@ -78,7 +77,7 @@ final class AnalyticsServiceTests: XCTestCase {
         withDefaults { defaults in
             let transport = RecordingTransport()
             let service = makeService(defaults: defaults, transport: transport)
-            service.setEnabled(true)
+            service.configure()
             service.record("level_start")
             service.setEnabled(false)
             service.record("level_end")
@@ -154,6 +153,7 @@ final class AnalyticsServiceTests: XCTestCase {
         await withDefaults { defaults in
             let transport = RecordingTransport()
             let service = makeService(defaults: defaults, transport: transport)
+            service.setEnabled(false)
             let ads = AdService(configuration: nil, analytics: service)
             let rewarded = ads.makePaidEventHandler(rewarded: true)
             let interstitial = ads.makePaidEventHandler(rewarded: false)
@@ -219,6 +219,7 @@ final class AnalyticsServiceTests: XCTestCase {
         await withDefaults { defaults in
             let transport = RecordingTransport()
             let service = makeService(defaults: defaults, transport: transport)
+            service.setEnabled(false)
             let ads = AdService(configuration: nil, analytics: service)
             let beforeConsent = ads.makePaidEventHandler(rewarded: true)
             let value = PaidValue(amount: "0.005", currency: "USD", precision: .estimated)
@@ -248,6 +249,7 @@ final class AnalyticsServiceTests: XCTestCase {
             let transport = RecordingTransport()
             let service = AnalyticsService(defaults: defaults, transport: transport,
                 runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false))
+            service.setEnabled(false)
             let ads = AdService(configuration: nil, analytics: service)
             let value = PaidValue(amount: "0.005", currency: "USD", precision: .estimated)
             let beforeConsent = ads.makePaidEventHandler(rewarded: true)
@@ -288,9 +290,9 @@ final class AnalyticsServiceTests: XCTestCase {
 
     private func assertSuppressed(_ runtime: AnalyticsRuntime) {
         withDefaults { defaults in
-            defaults.set(true, forKey: AnalyticsService.consentDefaultsKey)
             let transport = RecordingTransport()
             let service = AnalyticsService(defaults: defaults, transport: transport, runtime: runtime)
+            XCTAssertTrue(service.isEnabled)
             service.configure()
             service.record("level_start")
             service.setEnabled(false)

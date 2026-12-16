@@ -122,6 +122,7 @@
 		5FE4D8EDB3D06B960D9A0F82 /* MazeCompletionBeat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0CA5E1D439E9079559D384 /* MazeCompletionBeat.swift */; };
 		6006697E8745DA4841A57CA6 /* LevelBrowserUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CCD5910E1408EF32390B7CB /* LevelBrowserUITests.swift */; };
 		600F2142094F36423EB5CE4D /* MazeOptimality.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB4F1A74465EA5AF6F4F38E0 /* MazeOptimality.swift */; };
+		60D3388BB1CB53DA14052767 /* SharingPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AD11CB3638D5F0C4F45BCB2 /* SharingPreference.swift */; };
 		63C662CBDF0E1E06DF2F01DD /* MazeMotionUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6DD6DC5F674D6E922F92B05 /* MazeMotionUpdate.swift */; };
 		64511E81A5353CB01A3B804B /* DiagnosticFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED7B18B6369DA901145AB113 /* DiagnosticFailureTests.swift */; };
 		64B6F01DA71576DC5C7179AA /* PurchaseRevenuePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8E4835937666706899919C /* PurchaseRevenuePolicy.swift */; };
@@ -305,9 +306,9 @@
 		F80CB15F857A61183C65A03C /* AutoAdvanceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D906ED922AFE021DE3C28347 /* AutoAdvanceUITests.swift */; };
 		F870BE070529F2D8A3D8DEAA /* MoveDirection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 623C2AE5FE26F90FCFE8FAF7 /* MoveDirection.swift */; };
 		F8D08ECE5C007D8BE1964C88 /* CoinBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7788D864E2415E2CF2C2B809 /* CoinBadge.swift */; };
+		F9F4BD5969715E973487A88D /* AdPrivacy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C17BD36907D5E4DCB0746E6 /* AdPrivacy.swift */; };
 		FB13F4E5B111294D8F1D625B /* GameplayReward.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4CC24D7279AC45A23420A23 /* GameplayReward.swift */; };
 		FC55A15461CE00C488F735E8 /* BallPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFFBC8055C89BF1A3FA36357 /* BallPreview.swift */; };
-		FC670EFC8A557B22D21F8FD8 /* AnalyticsConsentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5865AC47642AFD2624DEBD /* AnalyticsConsentView.swift */; };
 		FC985B51C2225DE21A03FB26 /* GoogleUserMessagingPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = 1833D866BAFAF8572C8AC11C /* GoogleUserMessagingPlatform */; };
 		FCA4186A13D4333EEA0F7A89 /* RecordingGameAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42972AE7A1D3DA80E3B9926 /* RecordingGameAnalytics.swift */; };
 		FD812ADB4D49DD998603234C /* DiagnosticsTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDC83A717B51216FC5F691AA /* DiagnosticsTransport.swift */; };
@@ -345,6 +346,7 @@
 		085FC8050FCE1FC586EB70B3 /* HapticEngineWorkerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticEngineWorkerTests.swift; sourceTree = "<group>"; };
 		090FD7FB0CBF081ADD210B08 /* MazeEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MazeEngineTests.swift; sourceTree = "<group>"; };
 		0A0E0ABABB9BF70CFFC1ADB5 /* MazeOptimalityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MazeOptimalityTests.swift; sourceTree = "<group>"; };
+		0AD11CB3638D5F0C4F45BCB2 /* SharingPreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingPreference.swift; sourceTree = "<group>"; };
 		0BC05154E77CA00A4EBF5A33 /* DailyRewardsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyRewardsTests.swift; sourceTree = "<group>"; };
 		0D90915A14FCDF4674EFA58C /* GameCenterActivityDestination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameCenterActivityDestination.swift; sourceTree = "<group>"; };
 		0D96CF2009364A10B7EBBB35 /* DiagnosticsServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsServiceTests.swift; sourceTree = "<group>"; };
@@ -527,6 +529,7 @@
 		98D1A7F6096F8B2806A06AB3 /* MazeRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MazeRenderingTests.swift; sourceTree = "<group>"; };
 		9AB5473C546E2C5D519F56F9 /* MazeCoinBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MazeCoinBuilder.swift; sourceTree = "<group>"; };
 		9AC449CD4FA7FA20E1404D87 /* ExactBoardProgressTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExactBoardProgressTests.swift; sourceTree = "<group>"; };
+		9C17BD36907D5E4DCB0746E6 /* AdPrivacy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdPrivacy.swift; sourceTree = "<group>"; };
 		9C9748755046A3A4B6AF84DC /* TimeRushSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeRushSessionTests.swift; sourceTree = "<group>"; };
 		9DB23A37CA8B94956852B040 /* GlitchTipDiagnosticsTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlitchTipDiagnosticsTransport.swift; sourceTree = "<group>"; };
 		9EDB890ED0183C1BDEEF10E2 /* InterstitialFrequencyPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InterstitialFrequencyPolicy.swift; sourceTree = "<group>"; };
@@ -580,7 +583,6 @@
 		CB9410635D4F7209037FDB36 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		CBFCEDD1FF1B9D3E30C88B45 /* PurchaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PurchaseService.swift; sourceTree = "<group>"; };
 		CC3F7ECB8F98ED546387E302 /* InstallAttributionConsentUpdating.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallAttributionConsentUpdating.swift; sourceTree = "<group>"; };
-		CC5865AC47642AFD2624DEBD /* AnalyticsConsentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyticsConsentView.swift; sourceTree = "<group>"; };
 		CC719189B4B29B4FCEA3EE06 /* SwipeDirectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwipeDirectionTests.swift; sourceTree = "<group>"; };
 		CD53CBD7D4CB231F55494420 /* CoinPurchase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoinPurchase.swift; sourceTree = "<group>"; };
 		CFE7739D6021FB7F3F9DEEBB /* MazeBallImpactTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MazeBallImpactTests.swift; sourceTree = "<group>"; };
@@ -699,6 +701,7 @@
 				98C1AB1990965F1474DB4349 /* PrismRollApp.swift */,
 				5AB7A26C42CCF0E941746162 /* ProgressPersistence.swift */,
 				51C165A4D72A3490C0932665 /* SharedChallengeSession.swift */,
+				0AD11CB3638D5F0C4F45BCB2 /* SharingPreference.swift */,
 				B1B2C27C098774E86ED42193 /* TimedRunState.swift */,
 				7529DFC5C1DFF670319975F1 /* TimeRushSession.swift */,
 			);
@@ -1017,6 +1020,7 @@
 				CA1858CAA922CAE54ABA1004 /* AdConfiguration.swift */,
 				D80577F46B2C677771D4425A /* AdLoadRetryPolicy.swift */,
 				D5670E436B92A338BB592F9F /* AdPresentation.swift */,
+				9C17BD36907D5E4DCB0746E6 /* AdPrivacy.swift */,
 				E7BFDA4BC428499CB182939B /* AdService.swift */,
 				27D87BB5D70F7B211C7F2C91 /* AdService+FullScreenContentDelegate.swift */,
 				9EDB890ED0183C1BDEEF10E2 /* InterstitialFrequencyPolicy.swift */,
@@ -1110,7 +1114,6 @@
 		F3FEB219D66176ED0589407E /* Views */ = {
 			isa = PBXGroup;
 			children = (
-				CC5865AC47642AFD2624DEBD /* AnalyticsConsentView.swift */,
 				DFFBC8055C89BF1A3FA36357 /* BallPreview.swift */,
 				51490F8CC40CD31BD00498D4 /* ChallengeBoardPreview.swift */,
 				01534E174070B9591954DB01 /* ChallengeShareButton.swift */,
@@ -1418,9 +1421,9 @@
 				7B6F41B19FE4DDC8654BB7F3 /* AdConfiguration.swift in Sources */,
 				94CBBB056AEDB57906145813 /* AdLoadRetryPolicy.swift in Sources */,
 				3F0C480172671C23BA08E021 /* AdPresentation.swift in Sources */,
+				F9F4BD5969715E973487A88D /* AdPrivacy.swift in Sources */,
 				0424891E65BF9EE9287E785B /* AdService+FullScreenContentDelegate.swift in Sources */,
 				F4F125B3779C44D456DBBF41 /* AdService.swift in Sources */,
-				FC670EFC8A557B22D21F8FD8 /* AnalyticsConsentView.swift in Sources */,
 				425D001772AAC03DFDA569E8 /* AnalyticsRecording.swift in Sources */,
 				9B2D3EE48DA747631475985E /* AnalyticsRuntime.swift in Sources */,
 				DEEC713C06AEC3D33E49F44F /* AnalyticsService.swift in Sources */,
@@ -1595,6 +1598,7 @@
 				C9C4B9BB6B765CFB6E36DEB8 /* SharedChallenge.swift in Sources */,
 				598B0F1E7F4A5CAD711E6728 /* SharedChallengeSession.swift in Sources */,
 				C6E2072A1F328E833770E7C8 /* SharedChallengeView.swift in Sources */,
+				60D3388BB1CB53DA14052767 /* SharingPreference.swift in Sources */,
 				DB24FAEE756AA65070749573 /* SkinCard.swift in Sources */,
 				04EB2196A6223218FF1062C0 /* SwipeSample.swift in Sources */,
 				4109EF0858C153F110AC90A8 /* SwipeSequence.swift in Sources */,
@@ -1718,7 +1722,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = F35YQQ5672;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1817,7 +1821,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 20;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = F35YQQ5672;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1976,7 +1980,7 @@
 			repositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads.git";
 			requirement = {
 				kind = exactVersion;
-				version = 13.9.0;
+				version = 13.10.0;
 			};
 		};
 		FB2CAB20609E0C60E283B3EA /* XCRemoteSwiftPackageReference "AppsFlyerFramework-Strict" */ = {

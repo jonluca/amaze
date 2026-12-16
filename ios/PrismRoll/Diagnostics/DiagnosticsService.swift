@@ -4,11 +4,10 @@ import Foundation
 @MainActor
 final class DiagnosticsService: ObservableObject, DiagnosticsRecording {
     static let shared = DiagnosticsService()
-    static let consentDefaultsKey = "prismroll.diagnostics.glitchtip.enabled"
+    static let consentDefaultsKey = SharingPreference.crashReports.rawValue
     static let maximumReportsPerSession = 8
 
     @Published private(set) var isEnabled: Bool
-    @Published private(set) var hasMadeChoice: Bool
     @Published private(set) var isAvailable: Bool
 
     private let defaults: UserDefaults
@@ -27,14 +26,11 @@ final class DiagnosticsService: ObservableObject, DiagnosticsRecording {
         self.defaults = defaults
         self.transport = transport
         self.runtime = runtime
-        hasMadeChoice = defaults.object(forKey: Self.consentDefaultsKey) != nil
-        isEnabled = defaults.bool(forKey: Self.consentDefaultsKey)
+        isEnabled = SharingPreference.crashReports.isEnabled(in: defaults)
         isAvailable = transport.isAvailable
     }
 
-    /// Automatic SDK upload remains disabled. Consent explicitly covers saved
-    /// reports, including local reports created before the choice, and future
-    /// reports. Analytics consent alone never authorizes a crash report upload.
+    /// Crash sharing covers saved and future reports independently of usage analytics.
     func configure() {
         guard isEnabled, configureTransport() else { return }
         if !hasAuthorizedPendingReports {
@@ -46,7 +42,6 @@ final class DiagnosticsService: ObservableObject, DiagnosticsRecording {
 
     func setEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: Self.consentDefaultsKey)
-        hasMadeChoice = true
         isEnabled = enabled
         if enabled {
             configure()
@@ -66,7 +61,7 @@ final class DiagnosticsService: ObservableObject, DiagnosticsRecording {
     }
 
     /// A deliberate manual smoke test. Release builds contain no crash trigger;
-    /// Debug also requires consent, --diagnostics-debug, and no XCTest runtime.
+    /// Debug also requires sharing enabled, --diagnostics-debug, and no XCTest runtime.
     func runDebugSmokeCrashIfRequested() async {
         #if DEBUG
         guard isEnabled, isCollecting, runtime.allowsCollection,

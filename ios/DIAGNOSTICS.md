@@ -4,7 +4,7 @@ The app reports native crashes to the **prism-roll** project in the private [Gli
 
 The SDK retains crash stacks, release/build identity and app/device versions. Client filtering removes exception text, request details, breadcrumbs, extra fields and installation identifiers; collector filtering provides a second layer. Performance tracing, replay, logs, automatic sessions and network instrumentation are disabled. Events expire after 30 days. Ordinary Debug builds do not send reports.
 
-Prism Roll requires a fresh, separate opt-in in Settings. The earlier Firebase consent does not authorize GlitchTip, and Firebase crash reports are not imported. Firebase usage analytics remains independent.
+Crash reporting is on by default. Players can turn it off in **Settings → Privacy & ads → Share saved and future crash reports**. Earlier crash-reporting opt-outs are preserved. Prism Roll does not import Firebase crash reports. Usage analytics remains independent.
 
 ## Release symbols
 
@@ -14,6 +14,6 @@ Before distribution, verify the exact archived DSN and symbols, update any hoste
 
 ## Consent and bounded errors
 
-`DiagnosticsService` retains its operation/domain allowlist, numeric-code bounds, deduplication, and maximum eight distinct errors per session. The new `prismroll.diagnostics.glitchtip.enabled` choice is independent of the earlier Firebase preference. Off by default means the GlitchTip SDK does not start until authorized; ordinary Debug, XCTest, and UI test runs remain excluded. The SDK can retain a crash locally after a mid-session opt-out but its before-send callback drops new events while disabled. Reports already authorized cannot be recalled. Native saved reports may be sent on a later opted-in launch.
+`DiagnosticsService` retains its operation/domain allowlist, numeric-code bounds, deduplication, and maximum eight distinct errors per session. At startup and before sending an event, Prism Roll checks `prismroll.diagnostics.glitchtip.enabled`. If absent, it honors the older `prismroll.diagnostics.enabled` setting. If neither is present, sharing is on. Ordinary Debug, XCTest, and UI test runs remain excluded. The SDK can retain a crash locally after a mid-session opt-out but its before-send callback drops new events while disabled. Reports already authorized cannot be recalled. Native saved reports may be sent if sharing is enabled again.
 
-Firebase Analytics stays on its existing independent opt-in path. Firebase Crashlytics is no longer linked by the app. The legacy Info.plist disabled flag remains as a defensive setting. No previously saved Firebase crash report is imported.
+Firebase usage analytics defaults to on and has its own switch in Settings. It never enables crash reporting. Firebase Crashlytics is no longer linked by the app. The legacy Info.plist disabled flag remains as a defensive setting. No previously saved Firebase crash report is imported.

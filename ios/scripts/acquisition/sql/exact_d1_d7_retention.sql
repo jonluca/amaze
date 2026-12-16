@@ -22,14 +22,14 @@ WITH exported_days AS (
       WHERE key IN ('debug_mode', '_dbg')
       AND (value.int_value = 1 OR LOWER(value.string_value) IN ('1', 'true')))
     AND event_name IN ('first_open', 'session_start', 'user_engagement', 'level_start', 'level_resumed')
-), first_open AS (
+), first_observed_open AS (
   SELECT stream_id, user_pseudo_id,
     ARRAY_AGG(STRUCT(event_timestamp, event_day) ORDER BY event_timestamp LIMIT 1)[OFFSET(0)] AS first_open
   FROM events WHERE event_name = 'first_open'
   GROUP BY stream_id, user_pseudo_id
 ), cohort AS (
   SELECT stream_id, user_pseudo_id, first_open.event_day AS cohort_day
-  FROM first_open WHERE first_open.event_day BETWEEN @cohort_start AND @cohort_end
+  FROM first_observed_open WHERE first_open.event_day BETWEEN @cohort_start AND @cohort_end
 ), return_days AS (
   SELECT DISTINCT stream_id, user_pseudo_id, event_day
   FROM events WHERE event_name IN ('session_start', 'user_engagement', 'level_start', 'level_resumed')

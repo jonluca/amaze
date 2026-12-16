@@ -19,9 +19,9 @@ The Apple Games app can open Classic, Time Rush, or the daily maze. Game Center
 does not back up or restore your maze saves, coins, or collection. You can continue
 playing solo while signed out and manage Game Center sign-in, your profile, and
 sharing through iOS Settings. Game Center identifiers and profile names are not
-sent to Google Analytics or Crashlytics.
+sent to Google Analytics.
 
 Add [Game Center & Privacy](https://www.apple.com/legal/privacy/data/en/game-center/)
-to the provider privacy links. Retain the existing analytics, crash-report,
-advertising, purchase, and local-save disclosures. Reconcile the version's App
+to the provider privacy links. Retain the existing analytics, advertising,
+purchase, and local-save disclosures. Reconcile the version's App
 Store privacy answers with the final shipping behavior during that release.

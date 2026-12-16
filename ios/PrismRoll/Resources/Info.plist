@@ -2,7 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
     <key>PrismAppsFlyerDevKey</key><string>$(APPSFLYER_DEV_KEY)</string>
-    <key>FirebaseCrashlyticsCollectionEnabled</key><false/>
     <key>FIREBASE_ANALYTICS_COLLECTION_ENABLED</key><false/>
     <key>GOOGLE_ANALYTICS_IDFV_COLLECTION_ENABLED</key><false/>
     <key>GOOGLE_ANALYTICS_TCF_DATA_ENABLED</key><false/>
@@ -36,5 +35,4 @@
     <key>PrismRewardedAdUnitID</key><string>ca-app-pub-8314265628354618/1472545489</string>
     <key>PrismInterstitialAdUnitID</key><string>ca-app-pub-8314265628354618/4122030604</string>
     <key>SKAdNetworkItems</key><array><dict><key>SKAdNetworkIdentifier</key><string>cstr6suwn9.skadnetwork</string></dict></array>
-    <key>GlitchTipDSN</key><string>https://f8ddc0e786b340809711ece3fa8c815e@http--watchtrader-errors--7rqh4vysrzq7.y8cdxt7gqw.code.run/16</string>
 </dict></plist>

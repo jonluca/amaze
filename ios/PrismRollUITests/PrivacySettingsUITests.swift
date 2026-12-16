@@ -1,17 +1,15 @@
 import XCTest
 
-final class DiagnosticsSettingsUITests: XCTestCase {
+final class PrivacySettingsUITests: XCTestCase {
     @MainActor
-    func testCrashSharingIsIndependentAndPersistsAcrossLaunches() {
+    func testAnalyticsAndAttributionOptOutsPersistAcrossLaunches() {
         let app = XCUIApplication()
         // Exercise the normal launch path. The old usage prompt skipped --uitesting.
         app.launchArguments = ["--no-ads"]
         app.launch()
         openPrivacySettings(app)
-        let diagnostics = app.switches["diagnosticsToggle"]
         let analytics = app.switches["analyticsToggle"]
         let attribution = app.switches["attributionToggle"]
-        reveal(analytics, in: app, scrollingUp: true)
         set(analytics, enabled: true)
         // Keyless builds omit the AppsFlyer control.
         let hasAttribution = attribution.exists
@@ -23,33 +21,17 @@ final class DiagnosticsSettingsUITests: XCTestCase {
             XCTAssertEqual(analytics.value as? String, "1")
         }
         set(analytics, enabled: false)
-        reveal(diagnostics, in: app, scrollingUp: false)
-        set(diagnostics, enabled: false)
-        set(diagnostics, enabled: true)
-        reveal(analytics, in: app, scrollingUp: true)
-        XCTAssertEqual(analytics.value as? String, "0")
         app.terminate()
 
         // Resetting game progress must leave the privacy settings intact.
         app.launchArguments = ["--uitesting"]
         app.launch()
         openPrivacySettings(app)
-        XCTAssertEqual(diagnostics.value as? String, "1")
-        reveal(analytics, in: app, scrollingUp: true)
         XCTAssertEqual(analytics.value as? String, "0")
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Independent sharing settings"
         attachment.lifetime = .keepAlways
         add(attachment)
-        reveal(diagnostics, in: app, scrollingUp: false)
-        set(diagnostics, enabled: false)
-        app.terminate()
-
-        app.launch()
-        openPrivacySettings(app)
-        XCTAssertEqual(diagnostics.value as? String, "0")
-        reveal(analytics, in: app, scrollingUp: true)
-        XCTAssertEqual(analytics.value as? String, "0")
         if hasAttribution {
             reveal(attribution, in: app, scrollingUp: true)
             XCTAssertEqual(attribution.value as? String, "0")
@@ -60,9 +42,8 @@ final class DiagnosticsSettingsUITests: XCTestCase {
     private func openPrivacySettings(_ app: XCUIApplication) {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 20))
         app.buttons["Settings"].tap()
-        let toggle = app.switches["diagnosticsToggle"]
-        for _ in 0..<10 where !toggle.exists || !toggle.isHittable { app.swipeUp() }
-        XCTAssertTrue(toggle.exists && toggle.isHittable)
+        reveal(app.switches["analyticsToggle"], in: app, scrollingUp: true)
+        XCTAssertFalse(app.switches["Share saved and future crash reports"].exists)
     }
 
     @MainActor

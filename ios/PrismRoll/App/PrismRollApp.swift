@@ -4,9 +4,7 @@ import GoogleMobileAds
 @main
 struct PrismRollApp: App {
     init() {
-        // AdMob's exception handlers otherwise replace the native crash reporter's handlers.
         MobileAds.shared.disableSDKCrashReporting()
-        DiagnosticsService.shared.configure()
         AnalyticsService.shared.configure()
         _store = StateObject(wrappedValue: GameStore())
     }
@@ -28,7 +26,6 @@ struct PrismRollApp: App {
                 .environmentObject(gameActivities)
                 .environmentObject(purchases)
                 .preferredColorScheme(.dark)
-                .task { await DiagnosticsService.shared.runDebugSmokeCrashIfRequested() }
         }
     }
 }

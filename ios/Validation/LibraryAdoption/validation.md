@@ -10,9 +10,8 @@ Swift Collections was assessed separately and not adopted; see the
 - Dedicated iPhone 17 Pro simulators, iOS 26.1 (23B86).
 - Local Debug and Release simulator builds passed. This is not a production
   archive, on-device performance check, or App Store release.
-- Work coexisted with the separate build 14 release. Build 14 excludes these
-  changes; a release containing diagnostics must use a later build number and
-  complete the privacy-disclosure updates in [DIAGNOSTICS.md](../../DIAGNOSTICS.md).
+- Work coexisted with the separate build 14 release. Build 14 excluded these
+  changes.
 
 ## Automated and visual checks
 

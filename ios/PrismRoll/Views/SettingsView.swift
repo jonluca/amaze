@@ -4,7 +4,6 @@ import StoreKit
 struct SettingsView: View {
     @ObservedObject private var analytics = AnalyticsService.shared
     @ObservedObject private var attribution = AppsFlyerAttributionService.shared
-    @ObservedObject private var diagnostics = DiagnosticsService.shared
     @EnvironmentObject private var store: GameStore
     @EnvironmentObject private var ads: AdService
     @EnvironmentObject private var purchases: PurchaseService
@@ -90,13 +89,6 @@ struct SettingsView: View {
                     }
                 }
                 Section("Privacy & ads") {
-                    Toggle("Share saved and future crash reports", isOn: Binding(
-                        get: { diagnostics.isEnabled }, set: diagnostics.setEnabled
-                    ))
-                    .disabled(!diagnostics.isAvailable)
-                    .accessibilityIdentifier("diagnosticsToggle")
-                    Text("Crash reporting is on by default. GlitchTip receives crash stacks, app and device versions, and selected save and purchase errors. Reports exclude installation identifiers, player details, and analytics events. Turning this off stops new reports. Reports already queued for delivery may still be sent.")
-                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Share usage analytics", isOn: Binding(
                         get: { analytics.isEnabled }, set: analytics.setEnabled
                     ))

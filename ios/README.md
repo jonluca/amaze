@@ -2,7 +2,9 @@
 
 A native SwiftUI + SceneKit maze-painting game inspired by the swipe-to-paint mechanics of [AMAZE](https://apps.apple.com/us/app/amaze/id1452526406). Prism Roll has its own name, interface, procedural levels, materials, and artwork. The original solver elsewhere in this repository is preserved.
 
-**1.1.0 (15)** is **Waiting for Review**, verified **September 16, 2026 at 4:54 PM Pacific**. The submission includes the app, 12 Game Center achievements, five leaderboards, and three activities. It replaces the earlier build 14 submission and is configured to release automatically after approval (`AFTER_APPROVAL`). Build 15 combines the growth features, [Game Center integration](GameCenter/README.md), and optional [crash reporting](DIAGNOSTICS.md). These additions are pending approval, not publicly available. See [build 15 review verification](VALIDATION.md#build-15-app-store-review).
+Prism Roll has no app-level crash reporter and disables Google Mobile Ads crash reporting at launch. Players can manage [usage analytics](ANALYTICS.md) and [install attribution](APPSFLYER_SETUP.md) in **Settings → Privacy & ads**.
+
+**1.1.0 (15)** was **Waiting for Review** on **September 16, 2026 at 4:54 PM Pacific**. The submission included the app, 12 Game Center achievements, five leaderboards, and three activities. It replaced the earlier build 14 submission and was configured to release automatically after approval (`AFTER_APPROVAL`). See [Game Center integration](GameCenter/README.md) and [build 15 review verification](VALIDATION.md#build-15-app-store-review).
 
 The live App Store version is **1.0.0 (12)**. Build 12 added 1,000 unique Classic boards with bundled exact Perfect counts, asynchronous optimal hints from any current paint state, and continuous drag turns and reversals. The level catalog uses the current board definitions directly. See [build 12 release history](VALIDATION.md#build-12-testflight-and-app-store-review).
 
@@ -126,7 +128,6 @@ The app does not request tracking authorization. That release policy requires th
 | `PrismRoll/Rendering` | 3D board, asynchronous textures, frame readiness, continuous roll/paint timeline |
 | `PrismRoll/Views` | Native navigation, play, collection, journey, completion, and settings screens |
 | `PrismRoll/Services` | StoreKit entitlements, Game Center reporting and activities, and dormant Duel support |
-| `PrismRoll/Diagnostics` | Optional crash reporting, consent, and sanitized error categories |
 | `PrismRoll/Ads` | Consent, inventory, presentation, verified reward callbacks |
 | `PrismRollTests` | Engine and state regression tests |
 | `PrismRollUITests` | Real simulator interaction tests and screenshot attachments |

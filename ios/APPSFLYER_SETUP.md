@@ -38,7 +38,7 @@ The app manifest additionally declares **Other Data Types → Analytics, linked,
 
 The classification is source/documentation-based; it is not a decoded payload inventory. Production verification inspected the packaged app and SDK privacy manifests; it does not establish the contents of every network payload. The AppsFlyer account shows zero active partner integrations, Aggregated Advanced Privacy on, view-through probabilistic modeling off, IP masking on, and re-engagement/uninstall measurement off. These settings were read back after saving.
 
-The [public policy](https://playprismroll.com/privacy) now names AppsFlyer, the new consent control, the data boundary and withdrawal limitations, conditional on versions supporting the integration. Existing Google Analytics, Crashlytics, advertising and Game Center explanations remain intact. Website commit `5b7a36a32b67c6ad25eae287beb18a095f3f19c8` deployed successfully; both public policy URLs returned HTTP 200 and matched the committed bytes. The enabled update subsequently became publicly available as version 1.1.1 (16).
+The [public policy](https://playprismroll.com/privacy) for that release named AppsFlyer, the new consent control, the data boundary and withdrawal limitations, conditional on versions supporting the integration. Existing Google Analytics, Crashlytics, advertising and Game Center explanations remained intact. Website commit `5b7a36a32b67c6ad25eae287beb18a095f3f19c8` deployed successfully; both public policy URLs returned HTTP 200 and matched the committed bytes. The enabled update subsequently became publicly available as version 1.1.1 (16).
 
 ## Attribution links
 

@@ -33,6 +33,17 @@ struct SettingsView: View {
                     Text("Tap a direction instead of swiping. Each tap rolls to a wall. Named buttons support Voice Control and Switch Control; arrow keys work while the controls are shown during play.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
+                Section {
+                    Toggle("Show extra moves", isOn: Binding(
+                        get: { store.progress.perfectFeedbackEnabled },
+                        set: store.setPerfectFeedback
+                    ))
+                    .accessibilityIdentifier("perfectFeedbackToggle")
+                } header: {
+                    Text("Classic")
+                } footer: {
+                    Text("When a perfect finish is out of reach, the crown breaks and shows the fewest extra moves you’ll need.")
+                }
                 Section("How to play") {
                     Label("Swipe to roll to a wall. Keep your finger down and drag to change direction.", systemImage: "hand.draw")
                     Label("Cover every open tile in color to complete the maze.", systemImage: "drop")

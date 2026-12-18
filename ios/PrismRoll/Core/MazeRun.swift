@@ -6,6 +6,9 @@ struct MazeRun: Codable, Equatable, Sendable {
     private(set) var extraMovesGranted: Int
     private var hintRoute: [MoveDirection]
     private(set) var hintIsOptimal = false
+    // A deviation can only increase the shortest achievable total. Keep the
+    // last proof while the new state is being solved, even across fast swipes.
+    private(set) var lastProvenTotalMoves: Int?
 
     private enum CodingKeys: String, CodingKey {
         case level, position, painted, moves, extraMovesGranted, hintRoute
@@ -92,9 +95,10 @@ struct MazeRun: Codable, Equatable, Sendable {
             covered.formUnion(cells)
             cursor = destination
         }
-        guard covered == level.openCells else { return false }
+        guard covered == level.openCells, moves >= 0, moves <= Int.max - route.count else { return false }
         hintRoute = route
         hintIsOptimal = true
+        lastProvenTotalMoves = moves + route.count
         return true
     }
 

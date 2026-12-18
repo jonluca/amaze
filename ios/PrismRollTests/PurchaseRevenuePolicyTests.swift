@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import XCTest
 @testable import PrismRoll
 
@@ -54,3 +55,4 @@ final class PurchaseRevenuePolicyTests: XCTestCase {
                                           collectionPeriodStart: optIn), .duplicate)
     }
 }
+#endif

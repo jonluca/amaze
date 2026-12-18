@@ -9,6 +9,7 @@ struct ProgressData: Codable, Equatable, Sendable {
     var selectedSkinID = "coral"
     var hapticsEnabled = true
     var soundEnabled = true
+    var perfectFeedbackEnabled = true
     var directionButtonsEnabled = false
     var tutorialDismissed = false
     private(set) var completedLevels = 0
@@ -56,7 +57,7 @@ struct ProgressData: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case points, endlessLevel, challengeLevel, timedLevel, ownedSkinIDs, selectedSkinID
         case hapticsEnabled, soundEnabled, completedLevels, claimedMilestoneIDs
-        case directionButtonsEnabled, tutorialDismissed
+        case perfectFeedbackEnabled, directionButtonsEnabled, tutorialDismissed
         case rewardedLevelKeys, bonusLevelKeys, collectedCoinKeys, collectedCoinCounts, completedDailyChallengeIDs
         case levelRecords
         case receivedCoinTransactionIDs, pendingLegacySkinMilestoneReward
@@ -75,6 +76,7 @@ struct ProgressData: Codable, Equatable, Sendable {
         selectedSkinID = try values.decodeIfPresent(String.self, forKey: .selectedSkinID) ?? "coral"
         hapticsEnabled = try values.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
         soundEnabled = try values.decodeIfPresent(Bool.self, forKey: .soundEnabled) ?? true
+        perfectFeedbackEnabled = try values.decodeIfPresent(Bool.self, forKey: .perfectFeedbackEnabled) ?? true
         directionButtonsEnabled = try values.decodeIfPresent(Bool.self, forKey: .directionButtonsEnabled) ?? false
         tutorialDismissed = try values.decodeIfPresent(Bool.self, forKey: .tutorialDismissed) ?? false
         rewardedLevelKeys = try values.decodeIfPresent(Set<String>.self, forKey: .rewardedLevelKeys) ?? []

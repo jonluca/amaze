@@ -3,6 +3,67 @@ import XCTest
 @testable import PrismRoll
 
 final class MazeRunOptimalHintTests: XCTestCase {
+    func testDifferentOptimalOpeningsKeepTheCrown() async throws {
+        let level = MazeLevel.generate(number: 5, mode: .endless)
+        let target = try XCTUnwrap(MazePerfectMoveCatalog.minimumMoves(for: level))
+        XCTAssertEqual(target, 20)
+        let cache = MazeMinimumMoveCache()
+        for direction in [MoveDirection.up, .right] {
+            var run = MazeRun(level: level)
+            XCTAssertFalse(run.move(direction).isEmpty)
+            guard case let .optimal(_, route) = await cache.solution(
+                for: level, position: run.position, painted: run.painted
+            ) else { return XCTFail("Missing proof for \(direction)") }
+            XCTAssertTrue(run.installOptimalRoute(route))
+            let feedback = PerfectMoveFeedback(run: run)
+            XCTAssertTrue(feedback.isExact)
+            XCTAssertEqual(feedback.extraMoves(over: target), 0)
+        }
+    }
+
+    func testOnlyProvedDetoursRaiseTheCountAndPendingWorkKeepsTheLastPenalty() throws {
+        var run = MazeRun(level: square())
+        XCTAssertTrue(run.installOptimalRoute([.right, .down, .left]))
+        XCTAssertTrue(run.move(.up).isEmpty)
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 0)
+        run.move(.right)
+        run.move(.left)
+        XCTAssertFalse(PerfectMoveFeedback(run: run).isExact)
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 0, "A fallback hint isn't proof")
+        XCTAssertTrue(run.installOptimalRoute([.down, .right]))
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 1)
+
+        let restored = try JSONDecoder().decode(MazeRun.self, from: JSONEncoder().encode(run))
+        XCTAssertFalse(PerfectMoveFeedback(run: restored).isExact)
+        XCTAssertEqual(PerfectMoveFeedback(run: restored).extraMoves(over: 3), 0)
+        run.move(.right)
+        XCTAssertFalse(PerfectMoveFeedback(run: run).isExact)
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 1)
+        XCTAssertTrue(run.installOptimalRoute([.down, .left]))
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 2)
+        run.move(.down)
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 2)
+        run.move(.left)
+        XCTAssertTrue(run.isComplete)
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 2)
+        run.reset()
+        XCTAssertNil(run.lastProvenTotalMoves)
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 0)
+    }
+
+    func testUnfinishedBoardAtTargetCannotBePerfectEvenWithoutAProof() {
+        var run = MazeRun(level: square())
+        for direction in [MoveDirection.down, .up, .down] { run.move(direction) }
+        let pending = PerfectMoveFeedback(run: run)
+        XCTAssertFalse(pending.isExact)
+        XCTAssertEqual(pending.extraMoves(over: 3), 1)
+        run.move(.right)
+        run.move(.up)
+        let finished = PerfectMoveFeedback(run: run)
+        XCTAssertTrue(finished.isExact)
+        XCTAssertEqual(finished.extraMoves(over: 3), 2)
+    }
+
     func testProvedRouteRetainsOptimalityWhileFollowingItsSuffix() {
         var run = MazeRun(level: square())
         XCTAssertFalse(run.hintIsOptimal)

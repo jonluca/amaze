@@ -52,6 +52,7 @@ final class GameSnapshotEncodingTests: XCTestCase {
             { $0.timedLevel = 70 },
             { $0.hapticsEnabled = false },
             { $0.soundEnabled = false },
+            { $0.perfectFeedbackEnabled = false },
             { $0.directionButtonsEnabled = true },
             { $0.tutorialDismissed = true }
         ]

@@ -597,6 +597,7 @@ final class GameStore: ObservableObject {
     }
     func setHaptics(_ enabled: Bool) { progress.hapticsEnabled = enabled; save() }
     func setSound(_ enabled: Bool) { progress.soundEnabled = enabled; save() }
+    func setPerfectFeedback(_ enabled: Bool) { progress.perfectFeedbackEnabled = enabled; save() }
     func setDirectionButtons(_ enabled: Bool) { progress.directionButtonsEnabled = enabled; save() }
     func dismissTutorial() { progress.tutorialDismissed = true; save() }
 

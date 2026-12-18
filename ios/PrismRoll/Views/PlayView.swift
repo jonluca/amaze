@@ -315,8 +315,10 @@ struct PlayView: View {
                 .monospacedDigit()
                 .accessibilityIdentifier("moveCount")
             if store.mode == .endless && !store.isDaily && !store.isDuel {
-                PerfectMoveCount(level: store.run.level, runID: store.runID,
-                                 knownMinimum: store.progress.optimalMoves(for: store.run.level))
+                PerfectMoveCount(level: store.run.level, knownMinimum: store.progress.optimalMoves(for: store.run.level),
+                                 feedback: store.progress.perfectFeedbackEnabled ? PerfectMoveFeedback(run: store.run) : nil,
+                                 hapticsEnabled: store.progress.hapticsEnabled, isActive: isActive)
+                    .id(store.runID)
             }
         }
         .font(.subheadline.weight(.semibold))

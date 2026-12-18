@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import XCTest
 @testable import PrismRoll
 
@@ -189,3 +190,4 @@ final class AppsFlyerAttributionTests: XCTestCase {
         return defaults
     }
 }
+#endif

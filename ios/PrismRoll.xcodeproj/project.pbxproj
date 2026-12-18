@@ -37,6 +37,7 @@
 		12B3B3F8DDAAFF6350E3B296 /* MazeLevelTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8076D139C45A34EBEF7A244 /* MazeLevelTransition.swift */; };
 		1352869DB831E4D42D0AD222 /* GameLevelTransitionEventTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D17BF7930935E8AF9FCA29 /* GameLevelTransitionEventTests.swift */; };
 		138D9530E6046165D0C885A0 /* MazeBallImpactTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFE7739D6021FB7F3F9DEEBB /* MazeBallImpactTests.swift */; };
+		144FA2922FD0675B6EC7A367 /* PerfectMoveFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7896E50115427DC6F53A70A7 /* PerfectMoveFeedback.swift */; };
 		155E134B6D26C0AC95D477F0 /* GameLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F665B42D5370EB4E7F91519 /* GameLifecycleTests.swift */; };
 		16F76F3870422F022CFE7BF1 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = B83CD0C8F2A751A61561A4C4 /* ThirdPartyNotices.txt */; };
 		19733951A3E184DA06A92323 /* RewardButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE3B0134A982CB547667CF7 /* RewardButton.swift */; };
@@ -202,6 +203,7 @@
 		A7B27108171D90321CEDC9FD /* MazeCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E9CD4A176FCE43B011A8CEF /* MazeCanvasView.swift */; };
 		AA9CAF0228D26C303A83A0EA /* GameCenterAccountProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DF6E7D7359DF019103E0CFE /* GameCenterAccountProgress.swift */; };
 		AB99CFC92A3BAEE6A20E7F5E /* ProgressDataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14591A5048EF4483AEA7DF30 /* ProgressDataTests.swift */; };
+		AEC16AD9D08F9E3EE9BBC7C0 /* PerfectCrown.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAAEE6C5C3E17BC5D4C03ADB /* PerfectCrown.swift */; };
 		AED7D09B9D7937CFE914F159 /* PerfectSolveAward.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25DEACBE005A483F62579B38 /* PerfectSolveAward.swift */; };
 		B0CE61900FE098004E584FC4 /* MazeRenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98D1A7F6096F8B2806A06AB3 /* MazeRenderingTests.swift */; };
 		B13D50C91B917E9F909114CC /* UXPlaytestUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7983919ABCDB889FD155DC4D /* UXPlaytestUITests.swift */; };
@@ -469,6 +471,7 @@
 		7788D864E2415E2CF2C2B809 /* CoinBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoinBadge.swift; sourceTree = "<group>"; };
 		780BDDD90D39E57C1ECD4ABF /* PurchaseAnalyticsRecording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PurchaseAnalyticsRecording.swift; sourceTree = "<group>"; };
 		788EDB4EE0EAF29BBA194B15 /* PrivacySettingsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacySettingsUITests.swift; sourceTree = "<group>"; };
+		7896E50115427DC6F53A70A7 /* PerfectMoveFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfectMoveFeedback.swift; sourceTree = "<group>"; };
 		7983919ABCDB889FD155DC4D /* UXPlaytestUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UXPlaytestUITests.swift; sourceTree = "<group>"; };
 		79E48CED02AF53B0C03D1FEA /* AnalyticsRecording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyticsRecording.swift; sourceTree = "<group>"; };
 		7ADEA69C5DC77CB033CC02DE /* GamePendingCompletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamePendingCompletionTests.swift; sourceTree = "<group>"; };
@@ -559,6 +562,7 @@
 		C901AE19830519769A3BA640 /* GameCenterLeaderboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameCenterLeaderboard.swift; sourceTree = "<group>"; };
 		C9DA606451AAD03CC2CC489F /* MilestoneProgressionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MilestoneProgressionUITests.swift; sourceTree = "<group>"; };
 		CA1858CAA922CAE54ABA1004 /* AdConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdConfiguration.swift; sourceTree = "<group>"; };
+		CAAEE6C5C3E17BC5D4C03ADB /* PerfectCrown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfectCrown.swift; sourceTree = "<group>"; };
 		CB9410635D4F7209037FDB36 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		CBFCEDD1FF1B9D3E30C88B45 /* PurchaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PurchaseService.swift; sourceTree = "<group>"; };
 		CC3F7ECB8F98ED546387E302 /* InstallAttributionConsentUpdating.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallAttributionConsentUpdating.swift; sourceTree = "<group>"; };
@@ -869,6 +873,7 @@
 				BE4BF1ED6F322D8DD2C67718 /* MazeTopology.swift */,
 				583A58AB062951DF36477DB0 /* MilestoneChallenge.swift */,
 				623C2AE5FE26F90FCFE8FAF7 /* MoveDirection.swift */,
+				7896E50115427DC6F53A70A7 /* PerfectMoveFeedback.swift */,
 				E555604F10819DAA930D88BD /* ProgressData.swift */,
 				DA10051D290502D71A6BB0B8 /* ReviewPromptPolicy.swift */,
 				039C37E366DCB32A8E1D65BA /* SeededGenerator.swift */,
@@ -1081,6 +1086,7 @@
 				39E53F50932A1E12850D64DF /* JourneyView.swift */,
 				6F9DCF3A7E5DEFC4C5407247 /* MazeBackdrop.swift */,
 				5A16AE52971D68C4BA9FBC8E /* ModePicker.swift */,
+				CAAEE6C5C3E17BC5D4C03ADB /* PerfectCrown.swift */,
 				8B61995EE5D31FB9FF7A0220 /* PerfectMoveCount.swift */,
 				25DEACBE005A483F62579B38 /* PerfectSolveAward.swift */,
 				B37DC88E44F545598E8EF462 /* PlayView.swift */,
@@ -1512,7 +1518,9 @@
 				F870BE070529F2D8A3D8DEAA /* MoveDirection.swift in Sources */,
 				4BA3D152B85D3FC085552D61 /* Palette.swift in Sources */,
 				BA9AB3DDAAC3198CCDF1B637 /* PendingCompletion.swift in Sources */,
+				AEC16AD9D08F9E3EE9BBC7C0 /* PerfectCrown.swift in Sources */,
 				4AFCFA848D7E29E05A67B975 /* PerfectMoveCount.swift in Sources */,
+				144FA2922FD0675B6EC7A367 /* PerfectMoveFeedback.swift in Sources */,
 				AED7D09B9D7937CFE914F159 /* PerfectSolveAward.swift in Sources */,
 				D5D75CF95CD34D657BE40727 /* PlayView.swift in Sources */,
 				39154C6222640D11E310E199 /* PrismRollApp.swift in Sources */,
@@ -1658,7 +1666,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = F35YQQ5672;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1672,7 +1680,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.1.3;
+				MARKETING_VERSION = 1.1.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				OTHER_LDFLAGS = (
@@ -1757,7 +1765,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = F35YQQ5672;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1777,7 +1785,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.1.3;
+				MARKETING_VERSION = 1.1.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

@@ -1,9 +1,23 @@
 # Classic perfect move count
 
-Classic/infinite levels show a gold crown and **Perfect: N moves** beneath the
-current move count, including coin boards. N is the fewest swipes from the
-level's starting position, so it stays fixed while the player moves. Level 16
-shows **38**; Level 50 shows **58**. Other modes retain their existing summaries.
+Classic levels show a gold crown and **Perfect: N moves** beside the move
+count, including on coin boards. N is the fewest swipes from the starting
+position and stays fixed throughout play. Other modes keep their own summaries.
+
+**Settings → Classic → Show extra moves** is on by default. When the player
+can no longer reach the target, the crown splits once and fades to an outline.
+**Perfect: 8 (+2)** means the shortest finish now takes 10 moves in total.
+Later detours update the count silently. Restarting restores the crown. The
+effect respects Reduce Motion and the Haptics setting. VoiceOver announces the
+first miss and reads the extra moves separately from the fixed target.
+
+The counter reuses the live hint solver. A verified route gives the fewest
+total moves as moves taken plus the length of the remaining route. Taking a
+different direction can still tie the best route, so a deviation alone never
+breaks the crown. While a new proof is pending, the last confirmed total
+remains a lower bound. An unfinished board also needs at least one more swipe.
+Blocked swipes cost nothing. Turning feedback off leaves the fixed target,
+hints and saved awards unchanged.
 
 The row shows **Calculating perfect…** while native integer optimization proves
 the answer. There is no time, search-node, or difficulty cutoff and no

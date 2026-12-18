@@ -20,6 +20,7 @@ final class SaveMigrationTests: XCTestCase {
         XCTAssertEqual(progress.selectedSkinID, "mint")
         XCTAssertFalse(progress.hapticsEnabled)
         XCTAssertFalse(progress.soundEnabled)
+        XCTAssertTrue(progress.perfectFeedbackEnabled)
         XCTAssertFalse(progress.directionButtonsEnabled)
         XCTAssertFalse(progress.tutorialDismissed)
         XCTAssertEqual(progress.completedLevels, 2)
@@ -69,18 +70,20 @@ final class SaveMigrationTests: XCTestCase {
     func testMissingProgressFieldsUseDefaults() throws {
         let progress = try JSONDecoder().decode(ProgressData.self, from: Data("{}".utf8))
         XCTAssertEqual(progress, ProgressData())
+        XCTAssertTrue(ProgressData().perfectFeedbackEnabled)
     }
 
-    func testControlAndTutorialPreferencesRoundTripWithoutChangingRewardHistory() throws {
+    func testGameplayPreferencesRoundTripWithoutChangingRewardHistory() throws {
         let previousSave = Data("""
         {
           "points":175,"endlessLevel":3,"ownedSkinIDs":["coral","mint"],
           "selectedSkinID":"mint","rewardedLevelKeys":["endless:1"],
-          "directionButtonsEnabled":true,"tutorialDismissed":true
+          "perfectFeedbackEnabled":false,"directionButtonsEnabled":true,"tutorialDismissed":true
         }
         """.utf8)
         let decoded = try JSONDecoder().decode(ProgressData.self, from: previousSave)
         var restored = try JSONDecoder().decode(ProgressData.self, from: JSONEncoder().encode(decoded))
+        XCTAssertFalse(restored.perfectFeedbackEnabled)
         XCTAssertTrue(restored.directionButtonsEnabled)
         XCTAssertTrue(restored.tutorialDismissed)
         XCTAssertEqual(restored.selectedSkinID, "mint")

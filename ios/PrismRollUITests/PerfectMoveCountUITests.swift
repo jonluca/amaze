@@ -2,6 +2,76 @@ import XCTest
 
 final class PerfectMoveCountUITests: XCTestCase {
     @MainActor
+    func testClassicCrownTracksDetoursAndResetsOnRestart() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--uitesting", "--no-ads"]
+        app.launch()
+        let board = app.otherElements["mazeBoard"]
+        XCTAssertTrue(board.waitForExistence(timeout: 15))
+        let target = app.descendants(matching: .any).matching(identifier: "perfectMoveCount").firstMatch
+        XCTAssertEqual(target.label, "Perfect: 8 moves")
+        XCTAssertEqual(target.value as? String ?? "", "")
+        board.swipeRight(velocity: .fast)
+        waitForExtraMoves("1 extra move", on: target)
+        board.swipeRight(velocity: .fast)
+        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move", "A wall costs no moves")
+        XCTAssertEqual(target.value as? String, "1 extra move")
+        board.swipeLeft(velocity: .fast)
+        waitForExtraMoves("2 extra moves", on: target)
+        XCTAssertEqual(target.label, "Perfect: 8 moves")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "classic-extra-moves"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        app.buttons["Restart level"].tap()
+        app.alerts.buttons.matching(identifier: "confirmRestart").firstMatch.tap()
+        XCTAssertEqual(app.staticTexts["moveCount"].label, "0 moves")
+        XCTAssertEqual(target.value as? String ?? "", "")
+        board.swipeDown(velocity: .fast)
+        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        XCTAssertEqual(target.value as? String ?? "", "")
+    }
+
+    @MainActor
+    func testDisablingExtraMovesPreservesTheClassicTargetOnRelaunch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--uitesting", "--no-ads"]
+        app.launch()
+        let board = app.otherElements["mazeBoard"]
+        XCTAssertTrue(board.waitForExistence(timeout: 15))
+        let target = app.descendants(matching: .any).matching(identifier: "perfectMoveCount").firstMatch
+        board.swipeRight(velocity: .fast)
+        waitForExtraMoves("1 extra move", on: target)
+        app.buttons["Settings"].tap()
+        let toggle = app.switches["perfectFeedbackToggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.navigationBars["Settings"].buttons["Done"].tap()
+        XCTAssertEqual(target.label, "Perfect: 8 moves")
+        XCTAssertEqual(target.value as? String ?? "", "")
+        app.terminate()
+        app.launchArguments = ["--no-ads"]
+        app.launch()
+        XCTAssertTrue(board.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        XCTAssertEqual(target.value as? String ?? "", "")
+        app.buttons["Settings"].tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        app.navigationBars["Settings"].buttons["Done"].tap()
+        waitForExtraMoves("1 extra move", on: target)
+    }
+
+    @MainActor
+    private func waitForExtraMoves(_ value: String, on target: XCUIElement) {
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: target)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 5), .completed)
+    }
+
+    @MainActor
     func testReplacementLevelsHaveBundledCountsAndPlayableOptimalHints() {
         for (number, minimum) in [(8, 26), (72, 62)] {
             let app = XCUIApplication()

@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 @testable import PrismRoll
 
 @MainActor
@@ -15,3 +16,4 @@ final class RecordingInstallAttributionTransport: InstallAttributionTransport {
     func resume() { actions.append("resume") }
     func signalReady() { sessionReady?() }
 }
+#endif

@@ -7,6 +7,18 @@ final class MazeDifficultyTests: XCTestCase {
         let painted: Set<GridCell>
     }
 
+    func testRegionTiesAndStopsInsideCorridors() throws {
+        let top = Set((0...2).map { GridCell(row: 0, column: $0) })
+        let bottom = Set((0...2).map { GridCell(row: 2, column: $0) })
+        let region = try XCTUnwrap(MazeSolver.playableRegion(in: top.union(bottom)))
+        // Equal coverage keeps the component that finished last in row-major DFS.
+        XCTAssertEqual(region.cells, bottom)
+        XCTAssertEqual(region.start, GridCell(row: 2, column: 0))
+        XCTAssertTrue(MazeSolver.isFullyPlayable(openCells: bottom, start: region.start))
+        // The middle tile is paintable, but the ball cannot stop there again.
+        XCTAssertFalse(MazeSolver.isFullyPlayable(openCells: bottom, start: GridCell(row: 2, column: 1)))
+    }
+
     func testTutorialAndEarlyClassicUseExactMeaningfulRoutes() throws {
         for number in 1...3 {
             let level = MazeLevel.generate(number: number, mode: .endless)

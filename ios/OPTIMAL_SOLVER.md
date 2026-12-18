@@ -31,8 +31,9 @@ bytes for the entire catalog before Base64 encoding. The first route request
 decodes the block lazily. A count lookup never decodes it.
 
 The cache uses the bundled route only at the exact start with just that cell
-painted. It replays all directions through the game rules before indexing
-the route and its optimal suffixes. A player returning to the starting stop
+painted. One pass through the game's slide traversal checks legality and
+collects the stop and 256-bit paint mask after every move. The cache installs
+these suffixes only after completion at the proved count. A player returning to the starting stop
 with more paint needs a different proof. On a cache miss, other states,
 unrecognized boards and malformed routes go to the native solver.
 The independent validator compares every direction to the proof records
@@ -89,11 +90,18 @@ least one incoming edge from a source dominated by neither stop.
 ### Separating additional cuts
 
 The solver uses the continuous relaxation's traversal values as edge capacities.
+For any group of stops excluding the start, arrivals must cover departures.
+An edge with capacity at least one crossing in either direction therefore
+guarantees at least one arrival. Redirecting a painting edge to the sink can
+only increase the capacity entering the group plus the sink. The solver
+contracts the endpoints of these unit edges and shares the resulting
+network across all requirements in the current relaxation.
+
 If less than one unit of flow can reach a sink, the residual graph identifies
-cuts with capacity below one. Each new row includes every edge across the cut,
-even edges currently assigned zero. The solver adds the rows in a batch and
-checks for new cuts throughout the search. The model has one variable per
-swipe edge.
+cuts with capacity below one. Each cut includes crossing edges currently
+assigned zero. Every valid walk has a first crossing, so the solver keeps
+only edges whose sources remain reachable when the entire cut is blocked.
+It adds these stronger rows in a batch.
 
 For integer counts, each required cell must have a painting edge reachable
 from the start. By balance, any disconnected component consists of cycles.
@@ -105,9 +113,9 @@ every cut.
 
 `U` bounds the length of a shortest route. A supplied
 hint contributes only after replay proves it finishes the current state. Native
-greedy routes with four directional tie orders can also tighten the bound after
-replay. Otherwise use `N*R`, where N is the number of reachable stops and R the
-number of unpainted cells. There are at most R first-paint events. Between
+search tries a greedy route and retries other direction orders only if no
+feasible route is known. Without a route the bound is `N*R`, where N counts
+reachable stops and R counts unpainted cells. There are at most R first-paint events. Between
 them, repeated-position loops can be removed. This bounds some shortest covering
 walk even when the graph is not strongly connected. The game's maximum 16×16
 board therefore needs at most 65,280 route slots. Invalid hints never change
@@ -119,18 +127,18 @@ For breadth-first search the solver also removes requirements implied by
 reachability. Temporarily block all swipes that satisfy A. If some other
 requirement B becomes unreachable from the current stop, every route
 satisfying B must satisfy A. The solver can drop A from the search mask.
-Removing requirements one at a time keeps a representative when two
-requirements imply each other. This works for both paint and first arrivals.
+One bit per requirement tracks all these reachability tests in parallel.
+The solver drops implied requirements in reverse order, keeping one
+representative when two imply each other.
 
 When the number of reachable stops times the number of possible masks fits
-in 2²⁰ states, breadth-first search finds the minimum directly. Each edge
+in 2¹⁶ states, breadth-first search finds the minimum directly. Each edge
 costs one swipe. This is particularly useful after much of a board is painted.
 Larger problems use the integer model above, retaining the coverage rows
 before the reachability reduction to strengthen its continuous relaxation.
 Flow checks need only the independent requirements. Every path satisfying
 a requirement also reaches its prerequisites, so a flow can be truncated at
-the first swipe satisfying each prerequisite. An initial traversal of edges with capacity
-at least one also identifies requirements that already have enough flow.
+the first swipe satisfying each prerequisite.
 
 The dual simplex tableau starts with one nonbasic variable per swipe edge
 and one basic slack per inequality. Nonnegative edge costs make the initial
@@ -139,8 +147,15 @@ reduced costs. The solver pivots to repair negative slacks and reuses
 the resulting basis. For balance it only needs lower bounds on net arrivals,
 since the sum of net arrivals is zero.
 
-The search splits a fractional edge count into two disjoint integer ranges
-at its floor. Both branches are searched unless a certified lower bound
+To break pivot ties, the search discounts each swipe by its one-based edge
+index times `2⁻²⁸`. Even 65,280 traversals of the highest possible edge
+index (1,024) save less than a quarter swipe. The proof always checks
+the original unit costs.
+
+For each fractional edge count, reduced costs estimate how expensive it
+would be to reach the integer on either side. The search favors a split
+with an expensive alternative and tries its cheaper side first. Both
+branches are searched unless a certified lower bound
 rules out a shorter route. On return, the solver relaxes the branch row
 to a globally valid bound and keeps the connectivity cuts.
 
@@ -155,6 +170,7 @@ cᵀx = yᵀAx + (c − Aᵀy)ᵀx
 
 The solver evaluates this expression on the original integer inequalities
 using 128-bit arithmetic. It rounds up because swipe counts are integral.
+This check can prune a branch even before the next feasible LP solution.
 A failed pivot can certify infeasibility only if the same check gives a
 strictly positive lower bound with the objective set to zero.
 
@@ -233,26 +249,32 @@ replays cold halfway and detour solutions. These measurements include
 native proof and replay and exclude level generation. The app can still look
 up a bundled starting count without running the search.
 
-Two paired macOS arm64 Release runs on December 18, 2026 compared
-the previous certified branch search (`a742e79`) with the specialized
-solver. Each column shows both runs. The 1,000-board runs used
-`--reprove-catalog`. Both benchmarks bypass the bundled route cache.
+Two macOS arm64 Release runs per version on December 18, 2026 compared
+the updated solver to `58ac75f`. Each column shows both runs. The 1,000-board
+runs used `--reprove-catalog`. Both benchmarks bypass the bundled route cache.
 
 | Sample | Solver | Median | p95 | Total |
 | --- | --- | ---: | ---: | ---: |
-| 111 boards | Previous HiGHS relaxation | 4.60 / 4.59 ms | 15.98 / 16.04 ms | 0.66 / 0.66 s |
-| 111 boards | Dominators and dual simplex | 0.60 / 0.60 ms | 3.06 / 2.98 ms | 0.12 / 0.12 s |
-| 1,000 Classic levels | Previous HiGHS relaxation | 8.34 / 8.11 ms | 24.65 / 20.33 ms | 11.15 / 9.84 s |
-| 1,000 Classic levels | Dominators and dual simplex | 1.29 / 1.29 ms | 5.32 / 5.35 ms | 1.93 / 1.93 s |
+| 111 boards | Previous solver | 0.60 / 0.65 ms | 2.99 / 3.06 ms | 0.12 / 0.13 s |
+| 111 boards | Updated solver | 0.32 / 0.31 ms | 1.06 / 1.10 ms | 0.05 / 0.05 s |
+| 1,000 Classic levels | Previous solver | 1.30 / 1.35 ms | 5.39 / 5.78 ms | 1.94 / 2.11 s |
+| 1,000 Classic levels | Updated solver | 0.65 / 0.63 ms | 1.93 / 1.92 ms | 0.82 / 0.81 s |
 
-All minima matched. These runs were sequential with the test suite idle.
-Other activity on the Mac can affect timings. Physical iPhone latency
-remains unmeasured. Large integer problems can still take seconds, and
-gameplay stays independent of that work.
+All minima matched. Other activity on the Mac can affect timings. Physical
+iPhone latency remains unmeasured. Large integer problems can still take
+seconds, and gameplay stays independent of that work.
 
-Across all 1,000 Classic levels, the first hint for each level took
-**69 µs** at the median and **83 µs** at p95, including replay and suffix
-indexing. No opening started a native solve.
+In two separate `--opening-hints` runs, median first-hint times were
+11.9 µs and 11.3 µs, including replay and suffix indexing. No opening
+started a native solve. Median generation times were 0.58 ms and 0.57 ms.
+The generator now finds playable regions with Tarjan's algorithm and uses
+swipe endpoints to identify horizontal and vertical segments for matching.
+
+A separate instrumented native run on 1,000 openings without hints spent
+57% of its time in dual simplex, including 38% of total time on pivots.
+Connectivity checks fell from 35% to 15% of total time. The number of
+pivots fell from 343,517 to 257,079. These fractions describe uncached
+C++ solves and exclude level generation, Swift replay and rendering.
 
 A fresh solve of each Classic board found three stored routes that were
 one swipe longer than necessary. The corrected counts are **88** on level
@@ -263,8 +285,8 @@ with no changes to geometry or starts.
 
 To compare identical mid-game states even when two shortest routes differ,
 replay half of each saved route and give the resulting position and paint
-mask to `PrismOptimizerSolveState` without a hint. In one native C++ sweep
-of these 1,000 states, total solve time fell from 2.09 s to 0.23 s.
+mask to `PrismOptimizerSolveState` without a hint. Across two C++ runs, the mean total
+for these 1,000 states fell from 0.231 s to 0.164 s.
 Both versions matched all 1,000 remaining lengths.
 
 The native C API matched a literal-grid breadth-first oracle on all **59,049**
@@ -307,7 +329,8 @@ against a separate literal-grid breadth-first search.
 bundled count lookup, excluding generation and any native route optimization.
 
 `--opening-hints` measures the first hint request on each Classic level,
-including route decoding, replay and suffix indexing. It fails if a request
+including route decoding, replay and suffix indexing. It reports level
+generation time separately, as does `--catalog-only`. It fails if a request
 starts native work. The regular cold benchmarks bypass bundled routes.
 
 `--reprove-catalog` checks each grid and compares all 1,000 bundled counts

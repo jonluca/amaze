@@ -9,13 +9,17 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
             let minimum = MazePerfectMoveCatalog.minimumMoves(for: level)
             XCTAssertNotNil(minimum, "Missing canonical Classic level \(number)")
             XCTAssertGreaterThan(minimum ?? 0, 0, "Invalid count for Classic level \(number)")
-            let route = try XCTUnwrap(MazePerfectMoveCatalog.optimalRoute(for: level), "Level \(number)")
-            XCTAssertEqual(route.count, minimum)
+            let proof = try XCTUnwrap(MazePerfectMoveCatalog.openingProof(for: level), "Level \(number)")
+            XCTAssertEqual(proof.route.count, minimum)
+            XCTAssertEqual(proof.states.count, proof.route.count + 1)
             var run = MazeRun(level: level)
-            for direction in route {
+            for (direction, state) in zip(proof.route, proof.states) {
+                XCTAssertEqual(state, MazeRouteState(position: run.position, painted: run.painted),
+                               "Level \(number), move \(run.moves)")
                 XCTAssertFalse(run.move(direction, recomputeFallbackHint: false).isEmpty, "Level \(number)")
             }
             XCTAssertTrue(run.isComplete, "Level \(number)")
+            XCTAssertEqual(proof.states.last, MazeRouteState(position: run.position, painted: run.painted))
         }
     }
 

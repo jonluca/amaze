@@ -179,7 +179,9 @@ struct MazeOptimalityBenchmark {
         })
         var results: [[String: Any]] = []
         var lookupTimes: [Double] = []
+        var generationTimes: [Double] = []
         for number in 1...1_000 {
+            let generationStart = clock.now
             let level = MazeLevel.generate(number: number, mode: .endless)
             let start = clock.now
             guard let minimum = MazePerfectMoveCatalog.minimumMoves(for: level) else {
@@ -197,14 +199,20 @@ struct MazeOptimalityBenchmark {
                 elapsed = milliseconds(start.duration(to: clock.now))
             }
             lookupTimes.append(elapsed)
+            let generation = milliseconds(generationStart.duration(to: start))
+            generationTimes.append(generation)
             results.append([
                 "measurement": measurement, "level": number,
-                "minimum": minimum, "milliseconds": elapsed
+                "minimum": minimum, "milliseconds": elapsed,
+                "generationMilliseconds": generation
             ])
         }
         lookupTimes.sort()
+        generationTimes.sort()
         let summary: [String: Any] = [
             "measurement": "\(measurement)-summary", "levels": lookupTimes.count,
+            "generationMedianMilliseconds": generationTimes[generationTimes.count / 2],
+            "generationTotalMilliseconds": generationTimes.reduce(0, +),
             "medianMilliseconds": lookupTimes[lookupTimes.count / 2],
             "p95Milliseconds": lookupTimes[Int(Double(lookupTimes.count - 1) * 0.95)],
             "maximumMilliseconds": lookupTimes.last!

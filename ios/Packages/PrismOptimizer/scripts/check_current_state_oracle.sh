@@ -23,7 +23,7 @@ case "$1" in
 from pathlib import Path
 import sys
 source = Path(sys.argv[1]).read_text()
-limits = {"constexpr uint32_t kMaximumStates = 1u << 20;": "constexpr uint32_t kMaximumStates = 0;"}
+limits = {"constexpr uint32_t kMaximumStates = 1u << 16;": "constexpr uint32_t kMaximumStates = 0;"}
 if sys.argv[3] != "--force-branch":
     limits["int remainingRelaxations = 512;"] = "int remainingRelaxations = 0;"
 for original, replacement in limits.items():

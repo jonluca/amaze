@@ -207,15 +207,27 @@ Graph makeGraph(int width, int height, const uint8_t *open, int start,
               [](const auto &left, const auto &right) {
                   return left.size() == right.size() ? left < right : left.size() < right.size();
               });
+    if (graph.requirements.front().empty()) return graph;
     std::vector<std::vector<int>> necessary;
-    for (const auto &requirement : graph.requirements) {
+    // A sorted subset starts with an edge of its candidate superset.
+    // Index each retained row by that first edge to avoid quadratic scans.
+    std::vector<int> first(graph.edges.size(), -1), next;
+    for (auto &requirement : graph.requirements) {
         cancellation.poll();
-        const bool redundant = std::any_of(necessary.begin(), necessary.end(),
-            [&requirement](const auto &kept) {
-                return std::includes(requirement.begin(), requirement.end(),
-                                     kept.begin(), kept.end());
-            });
-        if (!redundant) necessary.push_back(requirement);
+        const bool redundant = std::any_of(requirement.begin(), requirement.end(), [&](int edge) {
+            for (int i = first[edge]; i >= 0; i = next[i]) {
+                const auto &kept = necessary[i];
+                if (std::includes(requirement.begin(), requirement.end(), kept.begin(), kept.end()))
+                    return true;
+            }
+            return false;
+        });
+        if (!redundant) {
+            const int edge = requirement.front();
+            next.push_back(first[edge]);
+            first[edge] = static_cast<int>(necessary.size());
+            necessary.push_back(std::move(requirement));
+        }
     }
     graph.requirements = std::move(necessary);
     return graph;
@@ -250,42 +262,49 @@ std::vector<int> verifiedHint(const Graph &graph, const uint8_t *directions,
     return remaining == 0 ? route : std::vector<int>{};
 }
 
-// If avoiding A makes any other required cell B unreachable, every walk
-// covering B also covers A. Drop A from the BFS mask. Remove one at a time
-// so mutually implying cells retain a representative. Keep the full set of
-// coverage rows in the integer model to strengthen its relaxation.
+// Compute every avoid-one-requirement reachability test in parallel.
+// If B cannot be reached without satisfying A, a search tracking B can
+// omit A. Keep all the original rows to strengthen the LP relaxation.
 std::vector<size_t> independentRequirements(const Graph &graph, Cancellation &cancellation) {
-    std::vector<size_t> required;
-    for (size_t i = 0; i < graph.requirements.size(); ++i) required.push_back(i);
-    std::vector<bool> blocked(graph.edges.size()), seen(graph.nodes.size());
-    std::vector<int> queue;
-    for (auto candidate = required.begin(); candidate != required.end();) {
+    // Each stop has at most two reversible neighbors (one per axis), so
+    // original cells, mandatory stops and reversible pairs total ≤ 3×256.
+    using Mask = std::bitset<3 * 256>;
+    std::vector<Mask> allowed(graph.edges.size(), Mask{}.set());
+    for (size_t i = 0; i < graph.requirements.size(); ++i)
+        for (int edge : graph.requirements[i]) allowed[edge].reset(i);
+
+    // Bit i marks a path avoiding every swipe that satisfies requirement i.
+    std::vector<Mask> reachable(graph.nodes.size());
+    reachable[0].set();
+    bool changed;
+    do {
         cancellation.poll();
-        const auto &avoid = graph.requirements[*candidate];
-        for (int edge : avoid) blocked[edge] = true;
-        std::fill(seen.begin(), seen.end(), false);
-        seen[0] = true;
-        queue.clear();
-        queue.push_back(0);
-        for (size_t head = 0; head < queue.size(); ++head) {
-            for (int edge : graph.outgoing[queue[head]]) {
-                const int next = graph.edges[edge].destination;
-                if (blocked[edge] || seen[next]) continue;
-                seen[next] = true;
-                queue.push_back(next);
+        changed = false;
+        for (size_t i = 0; i < graph.edges.size(); ++i) {
+            const auto &edge = graph.edges[i];
+            auto &target = reachable[edge.destination];
+            const auto updated = target | (reachable[edge.source] & allowed[i]);
+            if (updated != target) {
+                target = updated;
+                changed = true;
             }
         }
-        const bool implied = std::any_of(required.begin(), required.end(), [&](size_t other) {
-            if (other == *candidate) return false;
-            const auto &edges = graph.requirements[other];
-            return std::none_of(edges.begin(), edges.end(), [&](int edge) {
-                return !blocked[edge] && seen[graph.edges[edge].source];
-            });
-        });
-        for (int edge : avoid) blocked[edge] = false;
-        if (implied) candidate = required.erase(candidate);
-        else ++candidate;
+    } while (changed);
+    // Work backwards, keeping one representative of equivalent requirements.
+    // A removed prerequisite is still implied if its witness is later removed:
+    // the next witness implies both by transitivity.
+    Mask needed;
+    needed.set();
+    for (size_t i = graph.requirements.size(); i-- > 0;) {
+        if (!needed[i]) continue;
+        Mask alternatives;
+        for (int edge : graph.requirements[i])
+            alternatives |= reachable[graph.edges[edge].source] & allowed[edge];
+        needed &= alternatives.set(i);
     }
+    std::vector<size_t> required;
+    for (size_t i = 0; i < graph.requirements.size(); ++i)
+        if (needed[i]) required.push_back(i);
     return required;
 }
 
@@ -293,7 +312,7 @@ std::vector<size_t> independentRequirements(const Graph &graph, Cancellation &ca
 // which falls through to MIP for larger remaining problems.
 bool solveSmallGraph(const Graph &graph, std::vector<int> &route,
                      bool &infeasible, Cancellation &cancellation) {
-    constexpr uint32_t kMaximumStates = 1u << 20;
+    constexpr uint32_t kMaximumStates = 1u << 16;
     const auto &required = graph.independent;
     const auto requirementCount = required.size();
     const uint32_t nodeCount = static_cast<uint32_t>(graph.nodes.size());
@@ -344,10 +363,15 @@ std::vector<int> greedyRoute(const Graph &graph, int directionOffset,
     int remaining = graph.remainingCount;
     int position = 0;
     std::vector<int> route;
+    std::vector<int> parentEdge(graph.nodes.size());
+    std::vector<int> segment;
+    std::vector<int> queue;
+    queue.reserve(graph.nodes.size());
     while (remaining > 0) {
         cancellation.poll();
-        std::vector<int> parentEdge(graph.nodes.size(), -1);
-        std::vector<int> queue{position};
+        std::fill(parentEdge.begin(), parentEdge.end(), -1);
+        queue.clear();
+        queue.push_back(position);
         parentEdge[position] = -2;
         int paintingEdge = -1;
         for (size_t head = 0; head < queue.size() && paintingEdge < 0; ++head) {
@@ -371,7 +395,8 @@ std::vector<int> greedyRoute(const Graph &graph, int directionOffset,
             }
         }
         if (paintingEdge < 0) return {};
-        std::vector<int> segment{paintingEdge};
+        segment.clear();
+        segment.push_back(paintingEdge);
         for (int node = graph.edges[paintingEdge].source; node != position;) {
             const int edge = parentEdge[node];
             segment.push_back(edge);
@@ -461,53 +486,104 @@ HighsLp makeModel(const Graph &graph, int upperBound, Cancellation &cancellation
 // virtual sink. A covering walk must reach the sink on its first such swipe.
 // Thus every start-to-sink cut must have at least one traversal. Separate
 // violated cuts with unit-demand max flow, even for fractional LP solutions.
+// A set excluding the start has at least as many arrivals as departures.
+// A unit edge crossing either way therefore forces at least one arrival.
+// Redirecting a requirement edge to the sink can only increase this cut
+// capacity. Contract the endpoints of every unit edge once per LP solution.
 struct CoverageNetwork {
     struct Arc {
         int destination;
-        double capacity;
+        int next;
     };
     const int sink;
-    std::vector<std::vector<int>> incident;
+    std::vector<int> component, first, parent, queue;
     std::vector<Arc> arcs;
-    std::vector<int> parent;
-    std::vector<int> queue;
+    std::vector<double> initial, residual;
 
-    explicit CoverageNetwork(const Graph &graph)
-        : sink(static_cast<int>(graph.nodes.size())), incident(sink + 1),
-          arcs(2 * graph.edges.size()), parent(sink + 1) {
-        queue.reserve(sink + 1);
+    int root(int node) {
+        while (node != component[node]) {
+            component[node] = component[component[node]];
+            node = component[node];
+        }
+        return node;
     }
 
-    void reset(const Graph &graph, const std::vector<double> &values,
-               const std::vector<int> &requirement) {
-        for (auto &list : incident) list.clear();
-        // Each forward arc is paired with its residual reverse at index i ^ 1.
-        for (size_t edge = 0; edge < graph.edges.size(); ++edge) {
-            arcs[2 * edge] = {graph.edges[edge].destination, values[edge]};
-            arcs[2 * edge + 1] = {graph.edges[edge].source, 0};
+    CoverageNetwork(const Graph &graph, const std::vector<double> &values)
+        : sink(static_cast<int>(graph.nodes.size())), component(sink), first(sink, -1),
+          parent(sink + 1), arcs(2 * graph.edges.size()), initial(arcs.size()) {
+        queue.reserve(sink);
+        for (int node = 0; node < sink; ++node) component[node] = node;
+        for (size_t i = 0; i < graph.edges.size(); ++i) {
+            if (values[i] < 1 - kProofTolerance) continue;
+            const auto &edge = graph.edges[i];
+            const int a = root(edge.source), b = root(edge.destination);
+            component[std::max(a, b)] = std::min(a, b); // Keep the start at zero.
         }
-        for (int edge : requirement) arcs[2 * edge].destination = sink;
-        for (int i = 0; i < static_cast<int>(arcs.size()); i += 2) {
-            if (arcs[i].capacity <= 0) continue;
-            incident[arcs[i + 1].destination].push_back(i);
-            incident[arcs[i].destination].push_back(i + 1);
+        for (int node = 0; node < sink; ++node) component[node] = root(node);
+        for (int i = static_cast<int>(graph.edges.size()) - 1; i >= 0; --i) {
+            const int from = component[graph.edges[i].source];
+            const int to = component[graph.edges[i].destination];
+            arcs[2 * i] = {to, first[from]};
+            arcs[2 * i + 1] = {from, first[to]};
+            if (values[i] <= 1e-9) continue;
+            initial[2 * i] = values[i];
+            if (from == to) continue;
+            first[from] = 2 * i;
+            first[to] = 2 * i + 1;
+        }
+    }
+
+    // Redirect only these edges. A previously internal edge now leads to
+    // the sink, so temporarily link it into the component's adjacency list.
+    void reset(const std::vector<int> &requirement) {
+        residual = initial;
+        for (int edge : requirement) {
+            auto &arc = arcs[2 * edge];
+            const int from = arcs[2 * edge + 1].destination;
+            if (arc.destination == from && initial[2 * edge] > 0) {
+                arc.next = first[from];
+                first[from] = 2 * edge;
+            }
+            arc.destination = sink;
+        }
+    }
+
+    void restore(const Graph &graph, const std::vector<int> &requirement) {
+        for (auto it = requirement.rbegin(); it != requirement.rend(); ++it) {
+            const int edge = *it;
+            auto &arc = arcs[2 * edge];
+            arc.destination = component[graph.edges[edge].destination];
+            if (arc.destination == arcs[2 * edge + 1].destination && initial[2 * edge] > 0)
+                first[arc.destination] = arc.next;
         }
     }
 
     // On failure, parent marks the whole reachable side of the cut.
-    bool search(bool backwards) {
-        const int start = backwards ? sink : 0;
+    bool search(bool backwards, const std::vector<int> &requirement) {
         const int goal = backwards ? 0 : sink;
         std::fill(parent.begin(), parent.end(), -1);
-        parent[start] = 0;
         queue.clear();
-        queue.push_back(start);
+        if (backwards) {
+            // The redirected edges are the sink's only incoming arcs.
+            parent[sink] = 0;
+            for (int edge : requirement) {
+                const int from = arcs[2 * edge + 1].destination;
+                if (parent[from] != -1 || residual[2 * edge] <= 1e-9) continue;
+                parent[from] = 2 * edge + 1;
+                if (from == 0) return true;
+                queue.push_back(from);
+            }
+        } else {
+            parent[0] = 0;
+            queue.push_back(0);
+        }
         for (size_t head = 0; head < queue.size(); ++head) {
-            for (int arc : incident[queue[head]]) {
+            const int node = queue[head];
+            for (int arc = first[node]; arc >= 0; arc = arcs[arc].next) {
+                // Skip a redirected edge's reverse entry at its former stop.
+                if (arcs[arc ^ 1].destination == sink) continue;
                 const int next = arcs[arc].destination;
-                const int residual = backwards ? (arc ^ 1) : arc;
-                if (parent[next] != -1 || arcs[residual].capacity <= 1e-9)
-                    continue;
+                if (parent[next] != -1 || residual[backwards ? arc ^ 1 : arc] <= 1e-9) continue;
                 parent[next] = arc;
                 if (next == goal) return true;
                 queue.push_back(next);
@@ -516,17 +592,17 @@ struct CoverageNetwork {
         return false;
     }
 
-    bool canDeliverUnit(Cancellation &cancellation) {
+    bool canDeliverUnit(const std::vector<int> &requirement, Cancellation &cancellation) {
         double remaining = 1;
         while (remaining > kProofTolerance) {
-            if (!search(false)) return false;
+            if (!search(false, requirement)) return false;
             cancellation.poll();
             double amount = remaining;
             for (int node = sink; node != 0; node = arcs[parent[node] ^ 1].destination)
-                amount = std::min(amount, arcs[parent[node]].capacity);
+                amount = std::min(amount, residual[parent[node]]);
             for (int node = sink; node != 0; node = arcs[parent[node] ^ 1].destination) {
-                arcs[parent[node]].capacity -= amount;
-                arcs[parent[node] ^ 1].capacity += amount;
+                residual[parent[node]] -= amount;
+                residual[parent[node] ^ 1] += amount;
             }
             remaining -= amount;
         }
@@ -554,38 +630,55 @@ struct CoverageNetwork {
 std::set<std::vector<int>> connectivityCuts(const Graph &graph,
                                             const std::vector<double> &values,
                                             Cancellation &cancellation) {
-    CoverageNetwork network(graph);
+    CoverageNetwork network(graph, values);
     std::set<std::vector<int>> cuts;
-    // A path of unit-capacity edges already delivers the required flow.
-    // Find all such paths once before building any residual networks.
-    std::vector<bool> reachable(graph.nodes.size());
-    std::vector<int> pending{0};
-    reachable[0] = true;
-    for (size_t i = 0; i < pending.size(); ++i) {
-        for (int edge : graph.outgoing[pending[i]]) {
-            const int destination = graph.edges[edge].destination;
-            if (values[edge] >= 1 - kProofTolerance && !reachable[destination]) {
-                reachable[destination] = true;
-                pending.push_back(destination);
-            }
-        }
-    }
     // Any unit flow to B also delivers a unit to every prerequisite A:
     // truncate each path in its decomposition at its first swipe painting A.
     for (size_t index : graph.independent) {
         cancellation.poll();
         const auto &requirement = graph.requirements[index];
         if (std::any_of(requirement.begin(), requirement.end(), [&](int edge) {
-            return values[edge] >= 1 - kProofTolerance && reachable[graph.edges[edge].source];
+            return values[edge] >= 1 - kProofTolerance &&
+                   network.component[graph.edges[edge].source] == 0;
         })) continue;
-        network.reset(graph, values, requirement);
-        if (network.canDeliverUnit(cancellation)) continue;
-        // Both the vertices reachable from the start and the complement of
-        // those that can reach the sink give valid (often distinct) cuts.
-        network.collectCut(false, values, cuts);
-        if (!network.search(true)) network.collectCut(true, values, cuts);
+        network.reset(requirement);
+        if (!network.canDeliverUnit(requirement, cancellation)) {
+            network.collectCut(false, values, cuts);
+            if (!network.search(true, requirement)) network.collectCut(true, values, cuts);
+        }
+        network.restore(graph, requirement);
     }
-    return cuts;
+    // Every completing path has a first crossing of each cut. Its source
+    // must be reachable without using any cut edge. Removing all other
+    // terms strengthens the inequality while preserving every valid walk.
+    if (cuts.empty()) return cuts;
+    std::set<std::vector<int>> strengthened;
+    std::vector<uint8_t> blocked(graph.edges.size());
+    std::vector<uint8_t> seen(graph.nodes.size());
+    std::vector<int> pending;
+    for (const auto &cut : cuts) {
+        cancellation.poll();
+        for (int edge : cut) blocked[edge] = 1;
+        std::fill(seen.begin(), seen.end(), 0);
+        seen[0] = 1;
+        pending.clear();
+        pending.push_back(0);
+        for (size_t i = 0; i < pending.size(); ++i) {
+            for (int edge : graph.outgoing[pending[i]]) {
+                const int next = graph.edges[edge].destination;
+                if (blocked[edge] || seen[next]) continue;
+                seen[next] = 1;
+                pending.push_back(next);
+            }
+        }
+        std::vector<int> firstEntry;
+        for (int edge : cut) {
+            if (seen[graph.edges[edge].source]) firstEntry.push_back(edge);
+            blocked[edge] = 0;
+        }
+        strengthened.insert(std::move(firstEntry));
+    }
+    return strengthened;
 }
 
 bool reconstruct(const Graph &graph, const std::vector<double> &solution, int upperBound,
@@ -673,10 +766,15 @@ struct SwipeTableau {
     std::vector<std::vector<double>> coefficients;
     std::vector<double> constant, cost;
     int remainingPivots = 4096;
+    double objective = 0;
 
     SwipeTableau(int count, int limit)
         : edges(count), upperBound(limit), nonbasic(count), location(count), cost(count, 1) {
         for (int edge = 0; edge < edges; ++edge) {
+            // Break equal-price pivots deterministically. At most 1024 edges
+            // and 65,280 moves keep the total discount below 1/4 swipe.
+            // certifiedBound always evaluates the original unit costs.
+            cost[edge] -= (edge + 1) * 0x1p-28;
             nonbasic[edge] = edge;
             location[edge] = ~edge;
         }
@@ -717,6 +815,7 @@ struct SwipeTableau {
         if (index >= 0) {
             constant[index] -= delta;
         } else {
+            objective += delta * cost[~index];
             for (size_t i = 0; i < constant.size(); ++i)
                 constant[i] += delta * coefficients[i][~index];
         }
@@ -773,15 +872,53 @@ struct SwipeTableau {
             constant[i] += weight * constant[row];
             eliminate(coefficients[i], weight);
         }
+        objective += cost[column] * constant[row];
         eliminate(cost, cost[column]);
         std::swap(basic[row], nonbasic[column]);
         location[basic[row]] = row;
         location[nonbasic[column]] = ~column;
     }
 
-    int optimize(Cancellation &cancellation) {
+    // Estimate the cost of moving each fractional edge to either adjacent
+    // integer. A nonbasic variable can change this edge by line[j] per unit
+    // at reduced cost cost[j]. Favor a split with an expensive alternative
+    // and try its cheaper side first. Prices guide ordering only.
+    std::pair<int, bool> chooseBranch(const std::vector<double> &values) const {
+        int split = -1;
+        bool highFirst = false;
+        double best = -1;
+        for (int edge = 0; edge < edges; ++edge) {
+            const double value = values[edge];
+            if (std::abs(value - std::round(value)) <= kProofTolerance) continue;
+            const auto &line = coefficients[location[edge]];
+            double high = kHighsInf, low = kHighsInf;
+            for (int j = 0; j < edges; ++j) {
+                if (line[j] > 1e-8) high = std::min(high, cost[j] / line[j]);
+                if (line[j] < -1e-8) low = std::min(low, -cost[j] / line[j]);
+            }
+            high *= std::ceil(value) - value;
+            low *= value - std::floor(value);
+            const double penalty = std::max(low, high);
+            if (penalty > best) {
+                best = penalty;
+                highFirst = high <= low + 1e-8;
+                split = edge;
+            }
+        }
+        return {split, highFirst};
+    }
+
+    int optimize(Cancellation &cancellation, int limit) {
+        bool checkedEarly = false;
         for (;;) {
             cancellation.poll();
+            // A dual bound can rule out improvement even before the primal
+            // solution is feasible. The estimate only triggers an exact check.
+            if (!checkedEarly && objective > limit - 1 + kProofTolerance) {
+                const int bound = certifiedBound();
+                if (bound >= limit) return bound;
+                checkedEarly = true;
+            }
             // Repair the most negative basic variable at minimum cost per
             // unit. Prefer the larger pivot on ties for numerical stability.
             int row = -1;
@@ -842,12 +979,11 @@ struct RouteSearch {
         if (depth >= 64) return false;
         while (remainingRelaxations > 0) {
             --remainingRelaxations;
-            const int bound = lp.optimize(cancellation);
+            const int bound = lp.optimize(cancellation, incumbent());
             if (bound < 0) return false;
             if (bound >= incumbent()) return true;
 
-            int split = -1;
-            double largest = kProofTolerance;
+            bool integral = true;
             std::vector<double> values(lp.edges);
             for (int edge = 0; edge < lp.edges; ++edge) {
                 const int row = lp.location[edge];
@@ -856,13 +992,9 @@ struct RouteSearch {
                 if (!std::isfinite(value) || value < -kProofTolerance ||
                     value > upperBound + kProofTolerance) return false;
                 values[edge] = value;
-                const double fraction = std::abs(value - std::round(value));
-                if (fraction > largest) {
-                    largest = fraction;
-                    split = edge;
-                }
+                if (std::abs(value - std::round(value)) > kProofTolerance) integral = false;
             }
-            if (split < 0) {
+            if (integral) {
                 std::vector<uint8_t> candidate;
                 if (reconstruct(graph, values, upperBound, candidate, cancellation)) {
                     if (static_cast<int>(candidate.size()) != bound) return false;
@@ -877,19 +1009,22 @@ struct RouteSearch {
                 }
                 continue;
             }
+            if (integral) return false;
+            const auto choice = lp.chooseBranch(values);
+            const int split = choice.first;
+            const bool highFirst = choice.second;
             if (split < 0) return false;
 
             // Partition all integer counts into x <= floor and x >= floor+1.
             // Relax each branch row back to a bound valid for the whole search.
             const int floor = static_cast<int>(std::floor(values[split]));
-            const int lowerBranch = lp.add({}, {split}, -floor);
-            if (lowerBranch < 0 || !explore(depth + 1)) return false;
-            lp.relax(lowerBranch, -upperBound);
-            if (incumbent() <= bound) return true;
-            const int upperBranch = lp.add({split}, {}, floor + 1);
-            if (upperBranch < 0 || !explore(depth + 1)) return false;
-            lp.relax(upperBranch, 0);
-            return true;
+            const auto branch = [&](bool high) {
+                const int id = high ? lp.add({split}, {}, floor + 1) : lp.add({}, {split}, -floor);
+                if (id < 0 || !explore(depth + 1)) return false;
+                lp.relax(id, high ? 0 : -upperBound);
+                return true;
+            };
+            return branch(highFirst) && (incumbent() <= bound || branch(!highFirst));
         }
         return false;
     }
@@ -934,10 +1069,13 @@ PrismOptimizerResult solve(int width, int height, const uint8_t *open, int start
     }
 
     auto route = verifiedHint(graph, hint, hintCount, cancellation);
+    // One feasible greedy walk usually suffices. Retry other tie orders only
+    // if no supplied or greedy route has established a finite incumbent.
     for (int offset = 0; offset < 4; ++offset) {
         auto candidate = greedyRoute(graph, offset, cancellation);
         if (!candidate.empty() && (route.empty() || candidate.size() < route.size()))
             route = std::move(candidate);
+        if (!route.empty()) break;
     }
     // Without a valid hint, a shortest covering walk has at most R first-paint
     // events. Between consecutive events, delete repeated-position loops (they

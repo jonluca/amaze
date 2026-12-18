@@ -13,9 +13,9 @@ struct MazeLayout: Sendable {
               region.cells.contains(where: { $0.row == difficulty.size - 1 }),
               region.cells.contains(where: { $0.column == difficulty.size - 1 }) else { return nil }
         let start = preferredStart ?? region.start
-        guard region.cells.contains(start),
-              MazeSolver.isFullyPlayable(openCells: region.cells, start: start) else { return nil }
-        let topology = MazeTopology(openCells: region.cells, start: start)
+        guard region.cells.contains(start), let graph = MazeSlideGraph(region.cells),
+              graph.region(from: start.row * 16 + start.column)?.mask == graph.open else { return nil }
+        let topology = MazeTopology(graph: graph, start: start)
         guard topology.minimumSegments >= difficulty.minimumSegments,
               topology.decisionStops >= difficulty.minimumDecisions,
               topology.deadEnds >= difficulty.minimumDeadEnds,

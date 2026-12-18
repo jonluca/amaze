@@ -12,57 +12,79 @@ struct MazeRoutePlanner {
     }
 
     static func route(openCells: Set<GridCell>, start: GridCell, exactStateLimit: Int = 0) -> [MoveDirection]? {
-        var graph: [GridCell: [MazeSlide]] = [:]
-        var pending = [start]
-        while let cell = pending.popLast() {
-            guard graph[cell] == nil else { continue }
-            let slides = MazeSolver.slides(from: cell, in: openCells)
-            graph[cell] = slides
-            pending.append(contentsOf: slides.map(\.destination))
+        if exactStateLimit > 0, openCells.count < 64 {
+            var graph: [GridCell: [MazeSlide]] = [:]
+            var pending = [start]
+            while let cell = pending.popLast() {
+                guard graph[cell] == nil else { continue }
+                let slides = MazeSolver.slides(from: cell, in: openCells)
+                graph[cell] = slides
+                pending.append(contentsOf: slides.map(\.destination))
+            }
+            if let exact = shortestRoute(openCells: openCells, start: start, graph: graph, limit: exactStateLimit) {
+                return exact
+            }
         }
-        if exactStateLimit > 0, openCells.count < 64,
-           let exact = shortestRoute(openCells: openCells, start: start, graph: graph, limit: exactStateLimit) {
-            return exact
-        }
-        let orders: [[MoveDirection]] = [
-            [.up, .down, .left, .right], [.right, .left, .down, .up],
-            [.down, .right, .up, .left], [.left, .up, .right, .down]
-        ]
+
+        guard openCells.contains(start), let graph = MazeSlideGraph(openCells),
+              let initial = MazeRouteState(position: start, painted: [start]) else { return nil }
+        let origin = start.row * 16 + start.column
+        let directions = MazeSolver.directionOrder
         var best: [MoveDirection]?
+        var queue = [Int]()
+        queue.reserveCapacity(openCells.count)
+        var parent = [Int](repeating: 0, count: 256)
+        var visited = [Int](repeating: 0, count: 256)
+        var epoch = 0
         for order in orders {
-            var position = start
-            var painted: Set<GridCell> = [start]
+            var position = origin
+            var painted = initial.painted
             var result: [MoveDirection] = []
-            while painted.count < openCells.count {
-                var queue: [(cell: GridCell, route: [MoveDirection])] = [(position, [])]
-                var visited: Set<GridCell> = [position]
-                var found: [MoveDirection]?
+            result.reserveCapacity(openCells.count)
+            while painted != graph.open {
+                epoch += 1
+                queue.removeAll(keepingCapacity: true)
+                queue.append(position)
+                visited[position] = epoch
                 var index = 0
-                while index < queue.count && found == nil {
-                    let item = queue[index]
+                var found: Int?
+                search: while index < queue.count {
+                    let source = queue[index]
                     index += 1
-                    for direction in order {
-                        guard let slide = graph[item.cell]?.first(where: { $0.direction == direction }) else { continue }
-                        let route = item.route + [direction]
-                        if slide.cells.contains(where: { !painted.contains($0) }) {
-                            found = route
-                            break
+                    for slot in order {
+                        let id = source * 4 + slot
+                        guard let edge = graph.edges[id] else { continue }
+                        // Every edge before this one followed an already
+                        // painted corridor, so only this mask can add cells.
+                        if painted | edge.mask != painted {
+                            painted |= edge.mask
+                            found = id
+                            break search
                         }
-                        if visited.insert(slide.destination).inserted { queue.append((slide.destination, route)) }
+                        if visited[edge.destination] != epoch {
+                            visited[edge.destination] = epoch
+                            parent[edge.destination] = id
+                            queue.append(edge.destination)
+                        }
                     }
                 }
-                guard let found else { return nil }
-                for direction in found {
-                    guard let slide = graph[position]?.first(where: { $0.direction == direction }) else { return nil }
-                    painted.formUnion(slide.cells)
-                    position = slide.destination
+                guard var id = found, let edge = graph.edges[id] else { return nil }
+                let offset = result.count
+                result.append(directions[id % 4])
+                while id / 4 != position {
+                    id = parent[id / 4]
+                    result.append(directions[id % 4])
                 }
-                result.append(contentsOf: found)
+                result[offset...].reverse()
+                position = edge.destination
             }
             if best == nil || result.count < best!.count { best = result }
         }
         return best
     }
+
+    // Indices into MazeSolver.directionOrder. Preserve each generated route's tie order.
+    private static let orders = [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]]
 
     private static func shortestRoute(
         openCells: Set<GridCell>, start: GridCell, graph: [GridCell: [MazeSlide]], limit: Int

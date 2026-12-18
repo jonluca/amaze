@@ -22,6 +22,13 @@ the selected seeds and current grids. There are no original-board reservations,
 replacement histories, or compatibility versions for this unreleased catalog.
 Other modes and Classic levels above 1000 use procedural generation.
 
+For each candidate, Tarjan's algorithm groups stops that can reach one
+another. The generator compares the cells covered by slides within each
+group. It visits cells in row-major order and takes the last group to
+finish on ties, preserving the previous reverse traversal's selection.
+The route planner uses the same stop and paint-mask representation, with
+fixed direction orders for equal-length choices.
+
 ```sh
 swift run --package-path ios/EnginePackage -c release MazeClassicSeedCatalogGenerator --check
 swift run --package-path ios/EnginePackage -c release MazePerfectCountCatalogGenerator --check

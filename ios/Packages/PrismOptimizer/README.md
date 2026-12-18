@@ -70,7 +70,7 @@ for an untouched level. Supplied hints are replayed from the supplied state.
 
 The native bridge removes redundant coverage requirements. If avoiding a cell
 makes another required cell unreachable, the search mask can omit the first
-cell. With at most 1,048,576 possible stop and mask combinations, breadth-first
+cell. With at most 65,536 possible stop and mask combinations, breadth-first
 search finds the exact solution directly.
 
 The bridge uses graph dominators to identify mandatory stops. A route must
@@ -83,7 +83,8 @@ additional connectivity cuts. The search certifies bounds against the
 original inequalities using integer arithmetic. If a bound cannot be
 certified or the search reaches its work limit, the complete model goes to
 the unrestricted HiGHS integer solver.
-Four greedy route candidates can tighten the upper bound and seed the search.
+One greedy pass can tighten the initial bound. If no feasible route is known,
+the search retries up to three other direction orders.
 Both algorithms replay the final route with the initial painted cells before
 returning Optimal. All paths poll cancellation. See the
 [proof and benchmarks](../../OPTIMAL_SOLVER.md) for details.

@@ -23,21 +23,8 @@ enum MazePerfectMoveCatalog {
               (0..<level.width).contains(level.start.column),
               level.start.row * 16 + level.start.column == entry.startIndex else { return nil }
 
-        var masks: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
-        for cell in level.openCells {
-            guard (0..<level.height).contains(cell.row),
-                  (0..<level.width).contains(cell.column) else { return nil }
-            let index = cell.row * 16 + cell.column
-            let bit = UInt64(1) << (index % 64)
-            switch index / 64 {
-            case 0: masks.0 |= bit
-            case 1: masks.1 |= bit
-            case 2: masks.2 |= bit
-            case 3: masks.3 |= bit
-            default: return nil
-            }
-        }
-        guard masks == (entry.mask0, entry.mask1, entry.mask2, entry.mask3) else { return nil }
+        guard let mask = MazeRouteState.mask(for: level.openCells, width: level.width, height: level.height),
+              mask == SIMD4(entry.mask0, entry.mask1, entry.mask2, entry.mask3) else { return nil }
         return entry.minimumMoves
     }
 
@@ -48,6 +35,10 @@ enum MazePerfectMoveCatalog {
     /// Decode exactly the proved move count, then replay using the game rules
     /// before any directions or suffixes can enter the cache.
     static func optimalRoute(for level: MazeLevel) -> [MoveDirection]? {
+        openingProof(for: level)?.route
+    }
+
+    static func openingProof(for level: MazeLevel) -> (route: [MoveDirection], states: [MazeRouteState])? {
         guard let minimum = minimumMoves(for: level), minimum <= routeStride * 4,
               let bytes = packedRoutes, bytes.count == routeStride * entries.count else { return nil }
         let offset = (level.number - 1) * routeStride
@@ -55,7 +46,16 @@ enum MazePerfectMoveCatalog {
             let byte = bytes[offset + move / 4]
             return directions[Int((byte >> (2 * (move % 4))) & 3)]
         }
-        var run = MazeRun(level: level)
-        return run.installOptimalRoute(route) ? route : nil
+        let entry = entries[level.number - 1]
+        let complete = SIMD4(entry.mask0, entry.mask1, entry.mask2, entry.mask3)
+        guard var state = MazeRouteState(position: level.start, painted: [level.start]) else { return nil }
+        var states = [state]
+        states.reserveCapacity(route.count + 1)
+        for direction in route {
+            guard state.painted != complete, state.advance(direction, in: complete) else { return nil }
+            states.append(state)
+        }
+        guard state.painted == complete else { return nil }
+        return (route, states)
     }
 }

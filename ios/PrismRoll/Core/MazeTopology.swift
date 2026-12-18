@@ -7,84 +7,101 @@ struct MazeTopology: Equatable, Sendable {
     let minimumRevisitedSteps: Int
 
     init(openCells: Set<GridCell>, start: GridCell) {
-        var graph: [GridCell: [MazeSlide]] = [:]
-        var pending = [start]
-        while let cell = pending.popLast() {
-            guard graph[cell] == nil else { continue }
-            let slides = MazeSolver.slides(from: cell, in: openCells)
-            graph[cell] = slides
-            pending.append(contentsOf: slides.map(\.destination))
-        }
-        decisionStops = graph.values.filter { $0.count >= 3 }.count
-        deadEnds = graph.values.filter { $0.count == 1 }.count
-        stoppingCells = graph.count
-        minimumSegments = Self.segmentCoverLowerBound(openCells: openCells, start: start)
-        var returns: [Int] = []
-        for (cell, slides) in graph where slides.count == 1 && cell != start {
-            let direction = slides[0].direction
-            var cursor = cell
-            var distance = 0
-            while openCells.contains(cursor.neighbor(in: direction)) {
-                cursor = cursor.neighbor(in: direction)
-                distance += 1
-                if cursor == start { break }
-                let neighbors = MoveDirection.allCases.filter { openCells.contains(cursor.neighbor(in: $0)) }
-                if neighbors.count != 2 { break }
-            }
-            returns.append(distance)
-        }
-        // Every visited leaf except the final one requires leaving along its
-        // already-painted corridor. Exclude a starting leaf and the longest
-        // possible final leaf to keep this a conservative structural bound.
-        minimumRevisitedSteps = returns.reduce(0, +) - (returns.max() ?? 0)
+        self.init(graph: openCells.contains(start) ? MazeSlideGraph(openCells) : nil, start: start)
     }
 
-    /// Each move paints part of one maximal horizontal or vertical segment.
-    /// Tiles form edges between those two segment sets. By Konig's theorem,
-    /// maximum matching is the minimum segment cover, hence a valid swipe lower
-    /// bound. It ignores travel and segment accessibility, so never claims optimality.
-    private static func segmentCoverLowerBound(openCells: Set<GridCell>, start: GridCell) -> Int {
-        var horizontal: [GridCell: Int] = [:]
-        var vertical: [GridCell: Int] = [:]
-        var horizontalCount = 0
-        var verticalCount = 0
-        for cell in openCells.sorted() {
-            if !openCells.contains(cell.neighbor(in: .left)) {
-                var cursor = cell
-                while openCells.contains(cursor) {
-                    horizontal[cursor] = horizontalCount
-                    cursor = cursor.neighbor(in: .right)
-                }
-                horizontalCount += 1
-            }
-            if !openCells.contains(cell.neighbor(in: .up)) {
-                var cursor = cell
-                while openCells.contains(cursor) {
-                    vertical[cursor] = verticalCount
-                    cursor = cursor.neighbor(in: .down)
-                }
-                verticalCount += 1
-            }
+    init(graph: MazeSlideGraph?, start: GridCell) {
+        guard let graph else {
+            decisionStops = 0
+            deadEnds = 0
+            stoppingCells = 0
+            minimumSegments = 0
+            minimumRevisitedSteps = 0
+            return
         }
-        var edges = Array(repeating: [Int](), count: horizontalCount)
-        for cell in openCells.sorted() where cell != start {
-            edges[horizontal[cell]!].append(vertical[cell]!)
+        let origin = start.row * 16 + start.column
+        var seen = [Bool](repeating: false, count: 256)
+        seen[origin] = true
+        var stops = [origin]
+        var decisions = 0
+        var leaves = 0
+        var returns = 0
+        var longest = 0
+        var head = 0
+        while head < stops.count {
+            let cell = stops[head]
+            head += 1
+            let exits = graph.edges[(cell * 4)..<(cell * 4 + 4)]
+            var degree = 0
+            var direction = 0
+            for (slot, exit) in exits.enumerated() {
+                guard let next = exit?.destination else { continue }
+                degree += 1
+                direction = slot
+                if !seen[next] {
+                    seen[next] = true
+                    stops.append(next)
+                }
+            }
+            if degree >= 3 { decisions += 1 }
+            guard degree == 1 else { continue }
+            leaves += 1
+            guard cell != origin, let end = graph.edges[cell * 4 + direction]?.destination else { continue }
+
+            let move = MazeSolver.directionOrder[direction]
+            let step = move.rowDelta * 16 + move.columnDelta
+            var cursor = cell
+            var distance = 0
+            while cursor != end {
+                cursor += step
+                distance += 1
+                if cursor == origin { break }
+                var neighbors = 0
+                for slot in 0..<4 where graph.edges[cursor * 4 + slot] != nil { neighbors += 1 }
+                if neighbors != 2 { break }
+            }
+            returns += distance
+            longest = max(longest, distance)
         }
-        var matches = Array<Int?>(repeating: nil, count: verticalCount)
-        var count = 0
-        func augment(_ segment: Int, visited: inout Set<Int>) -> Bool {
-            for other in edges[segment] where visited.insert(other).inserted {
+        decisionStops = decisions
+        deadEnds = leaves
+        stoppingCells = stops.count
+        minimumSegments = Self.segmentCoverLowerBound(graph: graph, start: origin)
+        // A walk must leave every visited leaf except its final stop.
+        minimumRevisitedSteps = returns - longest
+    }
+
+    /// Each swipe lies within one maximal horizontal or vertical segment.
+    /// By König's theorem, maximum matching gives the minimum segment cover.
+    private static func segmentCoverLowerBound(graph: MazeSlideGraph, start: Int) -> Int {
+        // Identify each segment by its leftmost or topmost stop, already
+        // available as the slide endpoint. A blocked swipe stays at the cell.
+        let left = MazeSolver.directionOrder.firstIndex(of: .left)!
+        let up = MazeSolver.directionOrder.firstIndex(of: .up)!
+        var edges = [[Int]](repeating: [], count: 256)
+        for cell in 0..<256 where cell != start {
+            guard graph.open[cell / 64] & (UInt64(1) << (cell % 64)) != 0 else { continue }
+            let horizontal = graph.edges[cell * 4 + left]?.destination ?? cell
+            let vertical = graph.edges[cell * 4 + up]?.destination ?? cell
+            edges[horizontal].append(vertical)
+        }
+        var matches = [Int](repeating: -1, count: 256)
+        // Stamp each augmenting-path search with its unique starting segment.
+        var visited = [Int](repeating: -1, count: 256)
+        func augment(_ segment: Int, attempt: Int) -> Bool {
+            for other in edges[segment] where visited[other] != attempt {
+                visited[other] = attempt
                 let previous = matches[other]
-                if previous == nil || augment(previous!, visited: &visited) {
+                if previous == -1 || augment(previous, attempt: attempt) {
                     matches[other] = segment
                     return true
                 }
             }
             return false
         }
-        for segment in edges.indices {
-            var visited: Set<Int> = []
-            if augment(segment, visited: &visited) { count += 1 }
+        var count = 0
+        for segment in edges.indices where !edges[segment].isEmpty {
+            if augment(segment, attempt: segment) { count += 1 }
         }
         return count
     }

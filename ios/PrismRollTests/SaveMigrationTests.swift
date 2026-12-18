@@ -57,6 +57,7 @@ final class SaveMigrationTests: XCTestCase {
         XCTAssertEqual(run.position, GridCell(row: 0, column: 1))
         XCTAssertEqual(run.painted.count, 2)
         XCTAssertEqual(run.moves, 1)
+        XCTAssertFalse(run.canUndo, "An older save has no recorded moves to undo")
         XCTAssertEqual(run.extraMovesGranted, 0)
         XCTAssertEqual(run.remainingMoves, 4)
         XCTAssertEqual(run.hintDirection, .down)

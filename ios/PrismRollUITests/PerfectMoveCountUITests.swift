@@ -2,6 +2,50 @@ import XCTest
 
 final class PerfectMoveCountUITests: XCTestCase {
     @MainActor
+    func testClassicUndoRestoresPaintAndPerfectTargetOneMoveAtATime() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--uitesting", "--no-ads"]
+        app.launch()
+        let board = app.otherElements["mazeBoard"]
+        XCTAssertTrue(board.waitForExistence(timeout: 15))
+        let start = try XCTUnwrap(board.value as? String)
+        let target = app.descendants(matching: .any).matching(identifier: "perfectMoveCount").firstMatch
+        let moves = app.staticTexts["moveCount"]
+        let undo = app.buttons["undoMove"]
+        XCTAssertEqual(undo.label, "Undo move")
+        XCTAssertFalse(undo.isEnabled)
+
+        board.swipeRight(velocity: .fast)
+        waitForExtraMoves("1 extra move", on: target)
+        let firstStop = try XCTUnwrap(board.value as? String)
+        XCTAssertNotEqual(firstStop, start)
+        XCTAssertTrue(undo.isEnabled)
+        board.swipeRight(velocity: .fast) // Blocked swipes must not consume an undo.
+        board.swipeLeft(velocity: .fast)
+        waitForExtraMoves("2 extra moves", on: target)
+        XCTAssertNotEqual(board.value as? String, start, "Returning to the start leaves the top row painted")
+
+        undo.tap()
+        waitForExtraMoves("1 extra move", on: target)
+        XCTAssertEqual(board.value as? String, firstStop)
+        XCTAssertEqual(moves.label, "1 move")
+        undo.tap()
+        XCTAssertEqual(board.value as? String, start)
+        XCTAssertEqual(moves.label, "0 moves")
+        XCTAssertEqual(target.label, "Perfect: 8 moves")
+        XCTAssertEqual(target.value as? String ?? "", "")
+        XCTAssertFalse(undo.isEnabled)
+
+        board.swipeRight(velocity: .fast)
+        waitForExtraMoves("1 extra move", on: target)
+        undo.tap()
+        board.swipeDown(velocity: .fast)
+        XCTAssertEqual(moves.label, "1 move")
+        XCTAssertEqual(target.value as? String ?? "", "")
+        XCTAssertTrue(undo.isEnabled, "A perfect move can also be undone")
+    }
+
+    @MainActor
     func testClassicCrownTracksDetoursAndResetsOnRestart() {
         let app = XCUIApplication()
         app.launchArguments = ["--uitesting", "--no-ads"]
@@ -191,8 +235,10 @@ final class PerfectMoveCountUITests: XCTestCase {
         let modes = app.segmentedControls["modePicker"]
         modes.buttons["Time Rush"].tap()
         XCTAssertFalse(target.exists)
+        XCTAssertFalse(app.buttons["undoMove"].exists)
         modes.buttons["Limited Moves"].tap()
         XCTAssertFalse(target.exists)
+        XCTAssertFalse(app.buttons["undoMove"].exists)
         modes.buttons["Classic"].tap()
         XCTAssertTrue(target.waitForExistence(timeout: 5))
         XCTAssertEqual(target.label, "Perfect: 8 moves")

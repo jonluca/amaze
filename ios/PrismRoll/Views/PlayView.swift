@@ -237,7 +237,17 @@ struct PlayView: View {
 
     private func headline(compact: Bool) -> some View {
         let stacked = dynamicTypeSize >= .xxLarge
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        return VStack(alignment: .leading, spacing: 4) {
+            headlineRow(compact: compact, stacked: stacked)
+            if store.isClassic && !stacked { runSummary }
+        }
+        .fontDesign(.rounded)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func headlineRow(compact: Bool, stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: store.isClassic ? 6 : 12))
         return layout {
             VStack(alignment: .leading, spacing: 4) {
                 if store.isDuel {
@@ -257,16 +267,29 @@ struct PlayView: View {
                 }
                 Text(store.isDuel ? "Race to paint" : store.isDaily ? "Today’s maze" : (store.isTimeRush ? "Round \(store.run.level.number)" : "Level \(store.run.level.number)"))
                     .font(.system(compact || store.isDaily ? .title : .largeTitle, design: .rounded, weight: .heavy))
-                    .lineLimit(stacked ? nil : 2)
+                    .lineLimit(stacked ? nil : (store.isClassic ? 1 : 2))
                     .minimumScaleFactor(stacked ? 1 : 0.82)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("levelTitle")
-                runSummary
+                if !store.isClassic || stacked { runSummary }
             }
             if !stacked { Spacer(minLength: 0) }
             if !store.isDuel {
                 HStack(spacing: 12) {
-                    if let clock = store.clock {
+                    if store.isClassic {
+                        Button(action: store.undoMove) {
+                            Label("Undo", systemImage: "arrow.uturn.backward")
+                                .font(.headline)
+                                .frame(minHeight: 32)
+                        }
+                        .accessibilityLabel("Undo move")
+                        .accessibilityHint("Go back one swipe.")
+                        .accessibilityIdentifier("undoMove")
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(!isActive || !store.canUndo)
+                    } else if let clock = store.clock {
                         let status = clock.hasStarted ? (store.clockRunning ? "Time left" : "Paused") : "Ready"
                         budget(label: status, urgent: clock.remainingSeconds <= 10) {
                             Text(store.timerText).accessibilityIdentifier("timeRemaining")
@@ -289,8 +312,6 @@ struct PlayView: View {
                 }
             }
         }
-        .fontDesign(.rounded)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func budget(label: String, urgent: Bool, @ViewBuilder value: () -> some View) -> some View {
@@ -314,7 +335,7 @@ struct PlayView: View {
             Text(store.run.moves == 1 ? "1 move" : "\(store.run.moves) moves")
                 .monospacedDigit()
                 .accessibilityIdentifier("moveCount")
-            if store.mode == .endless && !store.isDaily && !store.isDuel {
+            if store.isClassic {
                 PerfectMoveCount(level: store.run.level, knownMinimum: store.progress.optimalMoves(for: store.run.level),
                                  feedback: store.progress.perfectFeedbackEnabled ? PerfectMoveFeedback(run: store.run) : nil,
                                  hapticsEnabled: store.progress.hapticsEnabled, isActive: isActive)

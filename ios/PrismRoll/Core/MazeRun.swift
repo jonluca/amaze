@@ -9,9 +9,26 @@ struct MazeRun: Codable, Equatable, Sendable {
     // A deviation can only increase the shortest achievable total. Keep the
     // last proof while the new state is being solved, even across fast swipes.
     private(set) var lastProvenTotalMoves: Int?
+    private var undoSteps: [UndoStep] = []
+
+    /// Only the tiles first painted by this swipe need to be cleared. Keep
+    /// hints in memory for instant feedback, but never trust a saved proof.
+    private struct UndoStep: Codable, Equatable, Sendable {
+        let start: GridCell
+        let newPaint: [GridCell]
+        var hintRoute: [MoveDirection] = []
+        var hintIsOptimal = false
+        var lastProvenTotalMoves: Int?
+
+        private enum CodingKeys: String, CodingKey { case start, newPaint }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.start == rhs.start && lhs.newPaint == rhs.newPaint
+        }
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case level, position, painted, moves, extraMovesGranted, hintRoute
+        case level, position, painted, moves, extraMovesGranted, hintRoute, undoSteps
     }
 
     init(level: MazeLevel) {
@@ -30,6 +47,7 @@ struct MazeRun: Codable, Equatable, Sendable {
         painted = try values.decode(Set<GridCell>.self, forKey: .painted)
         moves = try values.decode(Int.self, forKey: .moves)
         extraMovesGranted = max(0, try values.decodeIfPresent(Int.self, forKey: .extraMovesGranted) ?? 0)
+        undoSteps = try values.decodeIfPresent([UndoStep].self, forKey: .undoSteps) ?? []
         hintRoute = try values.decodeIfPresent([MoveDirection].self, forKey: .hintRoute)
             ?? MazeSolver.coveringRoute(openCells: level.openCells, position: position, painted: painted)
             ?? []
@@ -63,10 +81,18 @@ struct MazeRun: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    mutating func move(_ direction: MoveDirection, recomputeFallbackHint: Bool = true) -> [GridCell] {
+    mutating func move(_ direction: MoveDirection, recomputeFallbackHint: Bool = true,
+                       recordUndo: Bool = false) -> [GridCell] {
         guard !isComplete, !isFailed else { return [] }
         let cells = MazeSolver.path(from: position, direction: direction, in: level.openCells)
         guard let destination = cells.last else { return [] }
+        if recordUndo {
+            undoSteps.append(UndoStep(start: position, newPaint: cells.filter { !painted.contains($0) },
+                                      hintRoute: hintRoute, hintIsOptimal: hintIsOptimal,
+                                      lastProvenTotalMoves: lastProvenTotalMoves))
+        } else if !undoSteps.isEmpty {
+            undoSteps.removeAll()
+        }
         position = destination
         painted.formUnion(cells)
         moves += 1
@@ -78,8 +104,25 @@ struct MazeRun: Codable, Equatable, Sendable {
                 openCells: level.openCells, position: position, painted: painted
             ) ?? []) : []
         }
-        if isComplete { hintRoute.removeAll() }
+        if isComplete {
+            hintRoute.removeAll()
+            undoSteps.removeAll()
+        }
         return cells
+    }
+
+    var canUndo: Bool { moves > 0 && !undoSteps.isEmpty && !isComplete }
+
+    @discardableResult
+    mutating func undo() -> Bool {
+        guard canUndo, let step = undoSteps.popLast() else { return false }
+        position = step.start
+        painted.subtract(step.newPaint)
+        moves -= 1
+        hintRoute = step.hintRoute
+        hintIsOptimal = step.hintIsOptimal
+        lastProvenTotalMoves = step.lastProvenTotalMoves
+        return true
     }
 
     /// Install only routes returned by a proved optimizer result. Legality is
@@ -107,7 +150,7 @@ struct MazeRun: Codable, Equatable, Sendable {
     static func == (lhs: MazeRun, rhs: MazeRun) -> Bool {
         lhs.level == rhs.level && lhs.position == rhs.position && lhs.painted == rhs.painted
             && lhs.moves == rhs.moves && lhs.extraMovesGranted == rhs.extraMovesGranted
-            && lhs.hintRoute == rhs.hintRoute
+            && lhs.hintRoute == rhs.hintRoute && lhs.undoSteps == rhs.undoSteps
     }
 
     mutating func reset() { self = MazeRun(level: level) }

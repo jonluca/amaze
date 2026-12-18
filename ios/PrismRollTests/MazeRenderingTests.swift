@@ -100,6 +100,58 @@ final class MazeRenderingTests: XCTestCase {
         renderer.stop()
     }
 
+    func testClassicUndoRestoresPaintMidSlideAndRejectsOldMoveEvents() async {
+        let renderer = MazeSceneRenderer()
+        defer { renderer.stop() }
+        renderer.setReduceMotion(false)
+        renderer.consumesMoveEvents = true
+        let level = renderingMaze(width: 5, height: 5)
+        let originalID = UUID()
+        var run = MazeRun(level: level)
+        let ready = expectation(description: "Materials ready")
+        renderer.onResourcesReady = { ready.fulfill() }
+        renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
+                        isComplete: false, moveCount: run.moves, resetID: originalID)
+        await fulfillment(of: [ready], timeout: 10)
+        renderer.onResourcesReady = nil
+        renderer.onPreparationNeeded = { XCTFail("Undo should reuse the prepared board") }
+
+        func move(_ direction: MoveDirection, id: UUID) -> GameMoveEvent {
+            let start = run.position
+            let path = run.move(direction)
+            return GameMoveEvent(runID: id, start: start, path: path, position: run.position,
+                                 painted: run.painted, isComplete: run.isComplete, moves: run.moves)
+        }
+
+        renderer.receive(move(.right, id: originalID))
+        let previous = run
+        let discarded = move(.down, id: originalID)
+        renderer.receive(discarded)
+        for _ in 0..<30 {
+            renderer.advance(by: 1.0 / 120)
+            if renderer.renderedPainted.count > previous.painted.count { break }
+        }
+        XCTAssertGreaterThan(renderer.renderedPainted.count, previous.painted.count)
+        XCTAssertGreaterThan(renderer.pendingMoveCount, 0)
+
+        run = previous
+        let restoredID = UUID()
+        renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
+                        isComplete: false, moveCount: run.moves, resetID: restoredID)
+        XCTAssertTrue(renderer.resourcesReady)
+        XCTAssertEqual(renderer.pendingMoveCount, 0)
+        XCTAssertEqual(renderer.renderedPainted, previous.painted)
+        XCTAssertEqual(renderer.renderedCellPosition, SIMD2(Float(previous.position.column), Float(previous.position.row)))
+
+        renderer.receive(discarded)
+        XCTAssertEqual(renderer.pendingMoveCount, 0)
+        renderer.receive(move(.left, id: restoredID))
+        XCTAssertEqual(renderer.pendingMoveCount, 1)
+        for _ in 0..<12 { renderer.advance(by: 1.0 / 60) }
+        XCTAssertEqual(renderer.renderedCellPosition, .zero)
+        XCTAssertEqual(renderer.renderedPainted, previous.painted)
+    }
+
     func testEnablingReduceMotionSettlesQueuedTurnsAndRemovesExistingEffects() async throws {
         let renderer = MazeSceneRenderer()
         defer { renderer.stop() }

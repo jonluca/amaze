@@ -5,6 +5,68 @@ import XCTest
 
 @MainActor
 final class GameplayInputTests: XCTestCase {
+    func testUndoRestoresOnlyAcceptedSwipesAndSurvivesRelaunch() throws {
+        try withStore { store, defaults in
+            let start = store.run
+            XCTAssertFalse(store.canUndo)
+            store.move(.right)
+            let first = store.run
+            store.move(.right) // wall
+            store.move(.left) // no new paint
+            let resumed = GameStore(defaults: defaults)
+            XCTAssertTrue(resumed.canUndo)
+            let oldInput = resumed.inputID
+            resumed.undoMove()
+            resumed.move(.left, for: oldInput)
+            XCTAssertEqual(resumed.run.moves, 1)
+            XCTAssertEqual(resumed.run.position, first.position)
+            XCTAssertEqual(resumed.run.painted, first.painted)
+            let restored = GameStore(defaults: defaults)
+            restored.undoMove()
+            XCTAssertEqual(restored.run.moves, 0)
+            XCTAssertEqual(restored.run.position, start.position)
+            XCTAssertEqual(restored.run.painted, start.painted)
+            XCTAssertFalse(restored.canUndo)
+            restored.undoMove()
+            XCTAssertEqual(restored.run.moves, 0)
+        }
+    }
+
+    func testUndoStaysWithTheUnfinishedClassicBoard() throws {
+        try withStore { store, _ in
+            store.move(.right)
+            store.setActivity(modal: true)
+            store.undoMove()
+            store.setActivity(modal: false)
+            store.beginReward()
+            store.undoMove()
+            store.finishReward()
+            XCTAssertEqual(store.run.moves, 1)
+            for mode in [GameMode.challenge, .timed] {
+                store.switchMode(mode)
+                store.move(try XCTUnwrap(store.run.hintDirection))
+                XCTAssertFalse(store.run.canUndo)
+            }
+            store.switchMode(.endless)
+            store.openDaily()
+            store.move(try XCTUnwrap(store.run.hintDirection))
+            XCTAssertFalse(store.run.canUndo)
+            store.endSpecialSession()
+            store.openDuel(seed: 1, id: "undo-test")
+            store.move(.right)
+            XCTAssertFalse(store.run.canUndo)
+            store.endSpecialSession()
+            XCTAssertTrue(store.canUndo)
+            store.replay()
+            XCTAssertFalse(store.canUndo)
+            for direction in store.run.level.solution { store.move(direction) }
+            XCTAssertTrue(store.run.isComplete)
+            XCTAssertFalse(store.canUndo)
+            store.undoMove()
+            XCTAssertTrue(store.run.isComplete)
+        }
+    }
+
     func testRapidMovesDeliverEveryTurnSynchronouslyWithoutDisplayUpdates() throws {
         for isDuel in [false, true] {
             try withStore { store, defaults in

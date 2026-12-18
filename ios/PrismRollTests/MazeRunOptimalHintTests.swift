@@ -3,6 +3,51 @@ import XCTest
 @testable import PrismRoll
 
 final class MazeRunOptimalHintTests: XCTestCase {
+    func testUndoRestoresTheProvedRouteAndCrownButNeverTrustsSavedProofs() throws {
+        var run = MazeRun(level: square())
+        XCTAssertTrue(run.installOptimalRoute([.right, .down, .left]))
+        run.move(.right, recordUndo: true)
+        let first = run
+        run.move(.left, recordUndo: true)
+        XCTAssertTrue(run.installOptimalRoute([.down, .right]))
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 1)
+        var resumed = try JSONDecoder().decode(MazeRun.self, from: JSONEncoder().encode(run))
+
+        XCTAssertTrue(run.undo())
+        XCTAssertEqual(run, first)
+        XCTAssertTrue(run.hintIsOptimal)
+        XCTAssertEqual(run.hintDirection, .down)
+        XCTAssertEqual(PerfectMoveFeedback(run: run).extraMoves(over: 3), 0)
+        run.move(.down, recordUndo: true)
+        run.move(.left, recordUndo: true)
+        XCTAssertTrue(run.isComplete)
+        XCTAssertEqual(run.moves, 3)
+        XCTAssertFalse(run.undo())
+
+        XCTAssertTrue(resumed.undo())
+        XCTAssertEqual(resumed.painted, first.painted)
+        XCTAssertFalse(resumed.hintIsOptimal)
+        XCTAssertNil(resumed.lastProvenTotalMoves)
+    }
+
+    func testUndoingACoinPickupCannotPayTwice() throws {
+        var run = MazeRun(level: .generate(number: 5, mode: .endless))
+        var progress = ProgressData()
+        for direction in run.level.solution {
+            let previous = run
+            run.move(direction, recordUndo: true)
+            guard progress.awardCollectedCoins(for: run) > 0 else { continue }
+            let balance = progress.points
+            XCTAssertTrue(run.undo())
+            XCTAssertEqual(run, previous)
+            run.move(direction, recordUndo: true)
+            XCTAssertEqual(progress.awardCollectedCoins(for: run), 0)
+            XCTAssertEqual(progress.points, balance)
+            return
+        }
+        XCTFail("Expected a coin pickup on Level 5")
+    }
+
     func testDifferentOptimalOpeningsKeepTheCrown() async throws {
         let level = MazeLevel.generate(number: 5, mode: .endless)
         let target = try XCTUnwrap(MazePerfectMoveCatalog.minimumMoves(for: level))

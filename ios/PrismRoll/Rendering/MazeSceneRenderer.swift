@@ -88,7 +88,8 @@ final class MazeSceneRenderer {
         let isFailed = eventStateIsNewer && !snapshotMatchesMove ? wasFailed : proposedFailure
         let reset = changedRun || !lastPainted.isSubset(of: painted)
         let changedSkin = skinID != skin.id
-        let needsPreparation = changedLevel || changedSkin || reset
+        // Undo snaps the ball and paint on an already prepared board.
+        let needsPreparation = changedLevel || changedSkin || (reset && !resourcesReady)
         if needsPreparation {
             resourcesReady = false
             contentRevision += 1
@@ -117,7 +118,7 @@ final class MazeSceneRenderer {
             for tile in paintTiles.values { tile.geometry?.materials = [material] }
         }
         if changedLevel || reset {
-            if changedRun || changedLayout { acceptedMoveCount = 0 }
+            if changedRun || changedLayout { acceptedMoveCount = moveCount ?? 0 }
             snap(to: position, painted: painted, level: level)
         } else if !consumesMoveEvents, lastPosition != position || lastPainted != painted || isComplete != wasComplete {
             // Snapshot-only callers retain safe interruption semantics: only a

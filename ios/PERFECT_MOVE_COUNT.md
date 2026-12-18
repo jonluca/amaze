@@ -11,6 +11,13 @@ Later detours update the count silently. Restarting restores the crown. The
 effect respects Reduce Motion and the Haptics setting. VoiceOver announces the
 first miss and reads the extra moves separately from the fixed target.
 
+**Undo** beside Restart backs up one successful swipe at a time until the
+Classic level is complete. It restores the ball, paint and move count. Returning
+to an optimal path restores the gold crown, which can break again on a new
+detour. The current level saves its undo history across launches. For older
+saves, history starts with the first new swipe. Coins already earned stay in
+the wallet and collecting the same coin again pays nothing.
+
 The counter reuses the live hint solver. A verified route gives the fewest
 total moves as moves taken plus the length of the remaining route. Taking a
 different direction can still tie the best route, so a deviation alone never

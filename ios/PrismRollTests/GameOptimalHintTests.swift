@@ -4,6 +4,28 @@ import XCTest
 
 @MainActor
 final class GameOptimalHintTests: XCTestCase {
+    func testUndoCancelsPendingHintAndRestoresThePreviousProof() async throws {
+        try await withStore { store, solver in
+            await solver.waitForRequests(1)
+            await solver.complete(0, route: [.down, .right, .down, .right, .left, .up, .right, .down])
+            _ = await store.prepareOptimalHint()
+            let initial = store.run
+            store.move(.right)
+            await solver.waitForRequests(2)
+            store.showHint()
+            XCTAssertTrue(store.isHintPending)
+            store.undoMove()
+            await solver.complete(1, route: [.down, .up, .left, .down, .right, .up, .down, .right])
+            XCTAssertEqual(store.run, initial)
+            XCTAssertFalse(store.isHintPending)
+            XCTAssertNil(store.hint)
+            XCTAssertTrue(store.hasOptimalHint)
+            XCTAssertEqual(store.run.lastProvenTotalMoves, 8)
+            store.showHint()
+            XCTAssertEqual(store.hint, .down)
+        }
+    }
+
     func testDetourPenaltySurvivesRapidMovesUntilTheLatestProof() async throws {
         try await withStore { store, solver in
             await solver.waitForRequests(1)

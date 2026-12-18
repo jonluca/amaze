@@ -182,6 +182,8 @@ final class GameStore: ObservableObject {
     var skin: BallSkin { BallSkin.catalog.first { $0.id == progress.selectedSkinID } ?? BallSkin.catalog[0] }
     var fraction: Double { Double(run.painted.count) / Double(max(run.level.openCells.count, 1)) }
     var isDuel: Bool { duelID != nil }
+    var isClassic: Bool { mode == .endless && !isDaily && !isDuel }
+    var canUndo: Bool { isClassic && acceptsGameplayInput && run.canUndo }
     var isTimeRush: Bool { mode == .timed && !isDaily && !isDuel }
     var timeRushMazeNumber: Int { (timeRushSession?.stageIndex ?? 0) + 1 }
     var timeRushMazeCount: Int { timeRushSession?.course.mazeCount ?? 5 }
@@ -191,7 +193,7 @@ final class GameStore: ObservableObject {
     var isFailed: Bool { !run.isComplete && (run.isFailed || timeExpired) }
     var hasEnded: Bool { (run.isComplete && !isAwaitingTimeRushMaze) || isFailed }
     var offersIntroductoryHints: Bool {
-        !isDaily && !isDuel && mode == .endless && (1...5).contains(run.level.number)
+        isClassic && (1...5).contains(run.level.number)
             && !hasEnded && !progress.hasCompleted(run.level)
     }
     var showsTutorial: Bool { offersIntroductoryHints && run.level.number == 1 && !progress.tutorialDismissed }
@@ -277,7 +279,7 @@ final class GameStore: ObservableObject {
         guard inputID == self.inputID, originalRun == runID, acceptsGameplayInput else { return }
         let start = run.position
         let previousMoves = run.moves
-        let path = run.move(direction, recomputeFallbackHint: false)
+        let path = run.move(direction, recomputeFallbackHint: false, recordUndo: isClassic)
         guard !path.isEmpty else {
             blockedDirection = direction
             hint = nil
@@ -311,6 +313,14 @@ final class GameStore: ObservableObject {
                                      parameters: gameplayAnalyticsParameters)
             }
         }
+    }
+
+    func undoMove() {
+        guard canUndo, run.undo() else { return }
+        // Give the restored board a fresh identity so queued rolls, touches
+        // and solver results from the discarded position cannot reach it.
+        clearTransientState(continuingRun: true)
+        save()
     }
 
     func switchMode(_ next: GameMode) {
@@ -601,12 +611,12 @@ final class GameStore: ObservableObject {
     func setDirectionButtons(_ enabled: Bool) { progress.directionButtonsEnabled = enabled; save() }
     func dismissTutorial() { progress.tutorialDismissed = true; save() }
 
-    private func clearTransientState() {
+    private func clearTransientState(continuingRun: Bool = false) {
         // Special-session results have no saved crown once their board is gone.
         // Cancel the actual native owner, not just its awaiting presentation task.
         for id in nonpersistentCompletionIDs { completionTasks[id]?.cancel() }
         runID = UUID(); inputID = UUID(); earnedPoints = 0; hint = nil; notice = nil
-        analyticsBoardHasMoved = false
+        if !continuingRun { analyticsBoardHasMoved = false }
         completedOptimality = nil
         blockedDirection = nil
         isRewardPending = false; coinRewardRequestID = nil; rewardedRequestIDs.removeAll(); lastTick = uptimeProvider()

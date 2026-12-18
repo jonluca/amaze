@@ -114,8 +114,10 @@ final class MazeSceneRenderer {
             skinID = skin.id
             ballTrail.setSkin(skin)
             paintEffects.setTint(paintTint)
-            let material = BallMaterialFactory.paintTile(paintTint)
-            for tile in paintTiles.values { tile.geometry?.materials = [material] }
+            // The builder already tinted the shared plane on a new board.
+            if !changedLevel {
+                paintTiles.values.first?.geometry?.materials = [BallMaterialFactory.paintTile(paintTint)]
+            }
         }
         if changedLevel || reset {
             if changedRun || changedLayout { acceptedMoveCount = moveCount ?? 0 }

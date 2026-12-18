@@ -2,6 +2,17 @@ import XCTest
 @testable import PrismRoll
 
 final class MazeClassicUniquenessTests: XCTestCase {
+    func testBundledBoardsExactlyMatchSeededGameplay() throws {
+        for number in 1...1_000 {
+            let seeded = MazeLevel.generateProcedural(number: number, mode: .endless,
+                difficultyNumber: number, variation: MazeClassicBoardSeeds.variation(for: number))
+            // Require a catalog hit so a procedural fallback cannot hide a bad entry.
+            let board = try XCTUnwrap(MazePerfectMoveCatalog.classicBoard(number: number), "Classic \(number)")
+            XCTAssertEqual(board.route, seeded.solution, "Classic \(number)")
+            XCTAssertEqual(MazeLevel.generate(number: number, mode: .endless), seeded, "Classic \(number)")
+        }
+    }
+
     func testFirstThousandClassicBoardsAreUniquePlayableAndHaveExactCounts() {
         var currentIdentities: [Identity: Int] = [:]
         var currentShapes: [Set<GridCell>: Int] = [:]

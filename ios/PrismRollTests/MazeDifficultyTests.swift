@@ -7,6 +7,37 @@ final class MazeDifficultyTests: XCTestCase {
         let painted: Set<GridCell>
     }
 
+    func testPackedSlidesMatchCellPathsAcrossAllWordAndRowBoundaries() throws {
+        let cells = Set((0..<256).map { GridCell(row: $0 / 16, column: $0 % 16) })
+        let graph = try XCTUnwrap(MazeSlideGraph(cells))
+        for cell in cells {
+            let index = cell.row * 16 + cell.column
+            for (slot, direction) in MazeSolver.directionOrder.enumerated() {
+                let path = MazeSolver.path(from: cell, direction: direction, in: cells)
+                let edge = graph.edges[index * 4 + slot]
+                XCTAssertEqual(edge?.destination, path.last.map { $0.row * 16 + $0.column })
+                if let edge { XCTAssertEqual(edge.mask, MazeRouteState.mask(for: Set(path))) }
+            }
+        }
+    }
+
+    func testIsolatedRegionTiesAndOneWaySlides() throws {
+        let a = GridCell(row: 3, column: 15)
+        let b = GridCell(row: 4, column: 0)
+        let isolated = try XCTUnwrap(MazeSolver.playableRegion(in: [a, b]))
+        XCTAssertEqual(isolated.cells, [b])
+        XCTAssertEqual(isolated.start, b)
+
+        // The horizontal slide reaches the vertical corridor's interior.
+        // No vertical slide can stop at the junction to return to the arm.
+        let vertical = Set((0..<5).map { GridCell(row: $0, column: 2) })
+        let arm = Set((0..<3).map { GridCell(row: 2, column: $0) })
+        let tee = arm.union(vertical)
+        let region = try XCTUnwrap(MazeSolver.playableRegion(in: tee))
+        XCTAssertEqual(region.cells, vertical)
+        XCTAssertFalse(MazeSolver.isFullyPlayable(openCells: tee, start: GridCell(row: 2, column: 0)))
+    }
+
     func testRegionTiesAndStopsInsideCorridors() throws {
         let top = Set((0...2).map { GridCell(row: 0, column: $0) })
         let bottom = Set((0...2).map { GridCell(row: 2, column: $0) })

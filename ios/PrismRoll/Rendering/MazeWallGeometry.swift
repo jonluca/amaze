@@ -11,24 +11,52 @@ enum MazeWallGeometry {
 
     static func make(level: MazeLevel) -> SCNGeometry {
         // Every contour and bevel breakpoint lies on this adaptive lattice.
-        // Occupancy uses at most nine neighboring cells, independent of maze size.
         let xs = coordinates(size: level.width)
         let zs = coordinates(size: level.height)
         let columns = xs.count - 1
         let rows = zs.count - 1
-        let shoulder = topHeight - bevelWidth
-        var occupied = [Bool](repeating: false, count: columns * rows)
-        var heights = [Float](repeating: shoulder, count: xs.count * zs.count)
+        // The rim is narrower than half a tile. Only the four cells sharing
+        // the nearest grid corner can affect occupancy or bevel height.
+        let stride = level.width + 2
+        var open = [Bool](repeating: false, count: stride * (level.height + 2))
+        for cell in level.openCells where (-1...level.height).contains(cell.row)
+            && (-1...level.width).contains(cell.column) {
+            open[(cell.row + 1) * stride + cell.column + 1] = true
+        }
+
+        func distance(x: Double, z: Double) -> Double {
+            let column = Int(x.rounded())
+            let row = Int(z.rounded())
+            let base = row * stride + column
+            let dx = x - Double(column)
+            let dz = z - Double(row)
+            // Chebyshev distance preserves the square, mitered silhouette.
+            var nearest = Double.infinity
+            if open[base] { nearest = max(0, dx, dz) }
+            if open[base + 1] { nearest = min(nearest, max(0, -dx, dz)) }
+            if open[base + stride] { nearest = min(nearest, max(0, dx, -dz)) }
+            if open[base + stride + 1] { nearest = min(nearest, max(0, -dx, -dz)) }
+            return nearest
+        }
+
+        // Positive center heights mark occupied patches and also supply
+        // the center of each bevel fan without a second distance query.
+        var centers = [Float](repeating: 0, count: columns * rows)
+        var patchCount = 0
+        var heights = [Float](repeating: 0, count: xs.count * zs.count)
         for row in 0..<rows {
             for column in 0..<columns {
-                let distance = distanceToPath(x: (xs[column] + xs[column + 1]) / 2,
-                                              z: (zs[row] + zs[row + 1]) / 2, level: level)
-                occupied[row * columns + column] = distance > 0 && distance < Double(rimWidth)
+                let d = distance(x: (xs[column] + xs[column + 1]) / 2,
+                                 z: (zs[row] + zs[row + 1]) / 2)
+                if d > 0 && d < Double(rimWidth) {
+                    patchCount += 1
+                    centers[row * columns + column] = height(distance: d)
+                }
             }
         }
         for row in zs.indices {
             for column in xs.indices {
-                heights[row * xs.count + column] = height(x: xs[column], z: zs[row], level: level)
+                heights[row * xs.count + column] = height(distance: distance(x: xs[column], z: zs[row]))
             }
         }
 
@@ -38,6 +66,16 @@ enum MazeWallGeometry {
         var topIndices: [Int32] = []
         var sideIndices: [Int32] = []
         var bevelIndices: [Int32] = []
+
+        // Typical straight rims use three patches across the width, with
+        // two top triangles, eight bevel triangles and four side triangles.
+        let capacity = patchCount * 14
+        vertices.reserveCapacity(capacity)
+        normals.reserveCapacity(capacity)
+        textureCoordinates.reserveCapacity(capacity)
+        topIndices.reserveCapacity(patchCount * 2)
+        sideIndices.reserveCapacity(patchCount * 4)
+        bevelIndices.reserveCapacity(patchCount * 8)
 
         func triangle(_ first: SCNVector3, _ second: SCNVector3, _ third: SCNVector3,
                       outward: SCNVector3, indices: inout [Int32]) {
@@ -52,7 +90,7 @@ enum MazeWallGeometry {
             guard length > 0 else { return }
             normal = SCNVector3(normal.x / length, normal.y / length, normal.z / length)
             let start = Int32(vertices.count)
-            for point in [first, b, c] {
+            func vertex(_ point: SCNVector3) {
                 vertices.append(point)
                 normals.append(normal)
                 textureCoordinates.append(CGPoint(
@@ -60,7 +98,12 @@ enum MazeWallGeometry {
                     y: CGFloat((Float(point.z) + Float(level.height) / 2 + rimWidth) / (Float(level.height) + 2 * rimWidth))
                 ))
             }
-            indices.append(contentsOf: [start, start + 1, start + 2])
+            vertex(first)
+            vertex(b)
+            vertex(c)
+            indices.append(start)
+            indices.append(start + 1)
+            indices.append(start + 2)
         }
 
         func side(_ a: SCNVector3, _ b: SCNVector3, normal: SCNVector3) {
@@ -71,11 +114,11 @@ enum MazeWallGeometry {
         }
 
         func contains(row: Int, column: Int) -> Bool {
-            row >= 0 && row < rows && column >= 0 && column < columns && occupied[row * columns + column]
+            row >= 0 && row < rows && column >= 0 && column < columns && centers[row * columns + column] > 0
         }
 
         for row in 0..<rows {
-            for column in 0..<columns where occupied[row * columns + column] {
+            for column in 0..<columns where centers[row * columns + column] > 0 {
                 let x0 = Float(xs[column]) - Float(level.width) / 2
                 let x1 = Float(xs[column + 1]) - Float(level.width) / 2
                 let z0 = Float(zs[row]) - Float(level.height) / 2
@@ -84,21 +127,19 @@ enum MazeWallGeometry {
                 let backRight = SCNVector3(x1, heights[row * xs.count + column + 1], z0)
                 let frontRight = SCNVector3(x1, heights[(row + 1) * xs.count + column + 1], z1)
                 let frontLeft = SCNVector3(x0, heights[(row + 1) * xs.count + column], z1)
-                let corners = [backLeft, backRight, frontRight, frontLeft]
                 let up = SCNVector3(0, 1, 0)
-                if corners.allSatisfy({ Float($0.y) == topHeight }) {
+                if Float(backLeft.y) == topHeight && Float(backRight.y) == topHeight &&
+                   Float(frontLeft.y) == topHeight && Float(frontRight.y) == topHeight {
                     triangle(backLeft, backRight, frontRight, outward: up, indices: &topIndices)
                     triangle(backLeft, frontRight, frontLeft, outward: up, indices: &topIndices)
                 } else {
                     // Shared corner heights and a center fan avoid tessellator
                     // ambiguity and cracks where diagonal maze cells touch.
-                    let center = SCNVector3((x0 + x1) / 2,
-                        height(x: (xs[column] + xs[column + 1]) / 2,
-                               z: (zs[row] + zs[row + 1]) / 2, level: level), (z0 + z1) / 2)
-                    for index in corners.indices {
-                        triangle(corners[index], corners[(index + 1) % 4], center,
-                                 outward: up, indices: &bevelIndices)
-                    }
+                    let center = SCNVector3((x0 + x1) / 2, centers[row * columns + column], (z0 + z1) / 2)
+                    triangle(backLeft, backRight, center, outward: up, indices: &bevelIndices)
+                    triangle(backRight, frontRight, center, outward: up, indices: &bevelIndices)
+                    triangle(frontRight, frontLeft, center, outward: up, indices: &bevelIndices)
+                    triangle(frontLeft, backLeft, center, outward: up, indices: &bevelIndices)
                 }
                 if !contains(row: row - 1, column: column) {
                     side(backLeft, backRight, normal: SCNVector3(0, 0, -1))
@@ -130,27 +171,9 @@ enum MazeWallGeometry {
         return (0...size).flatMap { boundary in offsets.map { Double(boundary) + $0 } }.sorted()
     }
 
-    private static func height(x: Double, z: Double, level: MazeLevel) -> Float {
-        let distance = distanceToPath(x: x, z: z, level: level)
+    private static func height(distance: Double) -> Float {
         let rise = min(Double(bevelWidth), max(0, min(distance, Double(rimWidth) - distance)))
         return min(topHeight, topHeight - bevelWidth + Float(rise))
-    }
-
-    /// Chebyshev distance gives the square, mitered silhouette of a tile grid.
-    /// The rim is narrower than a cell, so only the local 3×3 neighborhood matters.
-    private static func distanceToPath(x: Double, z: Double, level: MazeLevel) -> Double {
-        let column = Int(floor(x))
-        let row = Int(floor(z))
-        var nearest = Double.infinity
-        for candidateRow in (row - 1)...(row + 1) {
-            for candidateColumn in (column - 1)...(column + 1)
-                where level.openCells.contains(GridCell(row: candidateRow, column: candidateColumn)) {
-                let dx = max(0, max(Double(candidateColumn) - x, x - Double(candidateColumn + 1)))
-                let dz = max(0, max(Double(candidateRow) - z, z - Double(candidateRow + 1)))
-                nearest = min(nearest, max(dx, dz))
-            }
-        }
-        return nearest
     }
 
     private static func subtract(_ a: SCNVector3, _ b: SCNVector3) -> SCNVector3 {

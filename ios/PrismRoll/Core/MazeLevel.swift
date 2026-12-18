@@ -48,8 +48,7 @@ struct MazeLevel: Codable, Equatable, Sendable {
         coinCells = try values.decodeIfPresent(Set<GridCell>.self, forKey: .coinCells) ?? []
     }
 
-    /// Numbered boards are deterministic for every player. Classic seed choices
-    /// are bundled so runtime generation does not scan earlier levels.
+    /// Numbered boards are deterministic for every player.
     static func generate(number: Int, mode: GameMode) -> MazeLevel {
         generate(number: number, mode: mode, difficultyNumber: number)
     }
@@ -62,8 +61,12 @@ struct MazeLevel: Codable, Equatable, Sendable {
 
     /// Separate the seeded identity from progression for multi-maze courses.
     static func generate(number: Int, mode: GameMode, difficultyNumber: Int) -> MazeLevel {
-        let variation = mode == .endless && number == difficultyNumber
-            ? MazeClassicBoardSeeds.variation(for: number) : 0
+        let classic = mode == .endless && number == difficultyNumber
+        if classic, let board = MazePerfectMoveCatalog.classicBoard(number: number) {
+            return classicLevel(number: number, size: board.size, cells: board.cells,
+                                start: board.start, route: board.route)
+        }
+        let variation = classic ? MazeClassicBoardSeeds.variation(for: number) : 0
         return generateProcedural(number: number, mode: mode,
                                   difficultyNumber: difficultyNumber, variation: variation)
     }
@@ -95,32 +98,35 @@ struct MazeLevel: Codable, Equatable, Sendable {
             variant: random.integer(lessThan: MazeFallbackLayouts.variantCount(size: size))
         ) : nil
 
-        // Score structure after improving routes. Raw greedy length does not
-        // establish difficulty; distinct segment coverage and branches do.
+        // Pack one board in four words. Keep the original draw count and order
+        // even when a mutation hits the start or a previously drawn cell.
+        let baselineMask = baseline.flatMap { MazeRouteState.mask(for: $0.cells) }
         for attempt in 0..<(size == 5 ? 48 : 32) {
-            var candidate: Set<GridCell> = []
+            var mask = SIMD4<UInt64>.zero
             var preferredStart: GridCell?
-            if attempt >= 4, !attempt.isMultiple(of: 4), let baseline {
-                // Full-size, well-connected starting shapes make constrained large
-                // boards affordable. Every mutation still passes the complete gate.
-                candidate = baseline.cells
+            if attempt >= 4, !attempt.isMultiple(of: 4), let baseline, let baselineMask {
                 preferredStart = baseline.start
-                var changed: Set<GridCell> = []
                 for _ in 0..<(1 + random.integer(lessThan: 3)) {
-                    let cell = GridCell(row: random.integer(lessThan: height), column: random.integer(lessThan: width))
-                    guard cell != baseline.start, changed.insert(cell).inserted else { continue }
-                    if !candidate.insert(cell).inserted { candidate.remove(cell) }
+                    let row = random.integer(lessThan: height)
+                    let column = random.integer(lessThan: width)
+                    guard row != baseline.start.row || column != baseline.start.column else { continue }
+                    let index = row * 16 + column
+                    mask[index / 64] |= UInt64(1) << (index % 64)
                 }
+                mask ^= baselineMask
             } else {
                 let density = [66, 72, 78, 74][attempt % 4]
                 for row in 0..<height {
-                    for column in 0..<width where random.integer(lessThan: 100) < density {
-                        candidate.insert(GridCell(row: row, column: column))
+                    var bits: UInt64 = 0
+                    for column in 0..<width {
+                        if random.integer(lessThan: 100) < density { bits |= UInt64(1) << column }
                     }
+                    mask[row / 4] |= bits << ((row % 4) * 16)
                 }
             }
-            guard let layout = MazeLayout.candidate(cells: candidate, difficulty: difficulty, preferredStart: preferredStart),
-                  baseline == nil || layout.cells != baseline?.cells else { continue }
+            guard let layout = MazeLayout.candidate(mask: mask, difficulty: difficulty,
+                                                     preferredStart: preferredStart, excluding: baselineMask)
+            else { continue }
             qualifyingCandidates += 1
             if selected == nil || difficulty.score(layout) > difficulty.score(selected!) {
                 selected = layout
@@ -128,22 +134,29 @@ struct MazeLevel: Codable, Equatable, Sendable {
             if attempt >= 11 && qualifyingCandidates >= (size == 5 ? 3 : 2) { break }
         }
         let board = selected ?? baseline ?? MazeFallbackLayouts.make(size: size, orientation: random.integer(lessThan: 8))
+        if mode == .endless {
+            return classicLevel(number: number, size: size, cells: board.cells, start: board.start, route: board.route)
+        }
         let allowance = difficultyNumber <= 5 ? 3 : difficultyNumber <= 20 ? 2 : 1
         let moveLimit = mode == .challenge ? board.route.count + allowance : nil
         let timeLimit = mode == .timed ? Double(max(30, board.route.count * 2 + 15)) : nil
+        return MazeLevel(number: number, mode: mode, width: width, height: height,
+                         openCells: board.cells, start: board.start, solution: board.route,
+                         moveLimit: moveLimit, timeLimit: timeLimit)
+    }
+
+    private static func classicLevel(number: Int, size: Int, cells: Set<GridCell>,
+                                     start: GridCell, route: [MoveDirection]) -> MazeLevel {
         var coinCells: Set<GridCell> = []
-        if mode == .endless && number.isMultiple(of: 5) {
+        if number.isMultiple(of: 5) {
             // Use a separate generator so adding collectibles cannot change the maze.
             var coinRandom = SeededGenerator(seed: UInt64(number) ^ 0x434F494E424F4E55)
-            var available = board.cells.subtracting([board.start]).sorted()
+            var available = cells.subtracting([start]).sorted()
             for _ in 0..<min(maximumCoinCount, available.count) {
                 coinCells.insert(available.remove(at: coinRandom.integer(lessThan: available.count)))
             }
         }
-        return MazeLevel(
-            number: number, mode: mode, width: width, height: height,
-            openCells: board.cells, start: board.start, solution: board.route,
-            moveLimit: moveLimit, timeLimit: timeLimit, coinCells: coinCells
-        )
+        return MazeLevel(number: number, mode: .endless, width: size, height: size,
+                         openCells: cells, start: start, solution: route, moveLimit: nil, coinCells: coinCells)
     }
 }

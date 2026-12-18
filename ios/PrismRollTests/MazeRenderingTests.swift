@@ -429,6 +429,9 @@ final class MazeRenderingTests: XCTestCase {
         XCTAssertFalse(shading.castsShadow)
         XCTAssertFalse(geometry.materials[0].writesToDepthBuffer)
         XCTAssertEqual(board.paintTiles.count, level.openCells.count)
+        let plane = try XCTUnwrap(board.paintTiles.values.first?.geometry)
+        XCTAssertTrue(board.paintTiles.values.allSatisfy { $0.geometry === plane },
+                      "Changing the skin must recolor every tile through the shared plane")
         XCTAssertEqual(board.root.childNodes.count, level.openCells.count + 4,
                        "Static edge shading must not add one scene node and material per boundary")
         XCTAssertNotNil(board.root.childNode(withName: "path-floor", recursively: false))

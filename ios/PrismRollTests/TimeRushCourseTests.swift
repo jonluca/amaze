@@ -26,6 +26,8 @@ final class TimeRushCourseTests: XCTestCase {
     func testEveryCourseStageHasAnExecutableRecoverableSolution() {
         for number in 1...100 {
             let course = TimeRushCourse.generate(number: number)
+            let paintSeconds = 0.50 - min(0.15, Double(number - 1) * 0.0075)
+            var seconds = Double(course.mazeCount)
             for level in course.levels {
                 XCTAssertTrue(MazeSolver.isFullyPlayable(openCells: level.openCells, start: level.start))
                 XCTAssertTrue(level.openCells.allSatisfy {
@@ -34,13 +36,31 @@ final class TimeRushCourseTests: XCTestCase {
                 XCTAssertLessThan(level.openCells.count, level.width * level.height)
                 var run = MazeRun(level: level)
                 for direction in level.solution {
+                    let before = run.painted.count
                     XCTAssertFalse(run.move(direction).isEmpty, "Course \(number)")
+                    seconds += run.painted.count > before ? paintSeconds : 0.16
                 }
                 XCTAssertTrue(run.isComplete, "Course \(number)")
                 XCTAssertEqual(run.painted, level.openCells)
                 XCTAssertFalse(run.isFailed)
             }
+            XCTAssertEqual(course.timeLimit, ceil(seconds / 5) * 5, "Course \(number) must match live play")
         }
+    }
+
+    func testRetimingIgnoresBlockedMovesAndHonorsSavedMoveLimits() {
+        let start = GridCell(row: 0, column: 0)
+        let cells: Set<GridCell> = [start, GridCell(row: 0, column: 1), GridCell(row: 1, column: 0)]
+        let blocked = Array(repeating: MoveDirection.up, count: 60)
+        let detours = Array(repeating: [MoveDirection.right, .left], count: 30).flatMap { $0 }
+        func budget(_ route: [MoveDirection], limit: Int? = nil) -> Double {
+            let level = MazeLevel(number: 1, mode: .timed, width: 2, height: 2, openCells: cells,
+                                  start: start, solution: route, moveLimit: limit)
+            return TimeRushCourse(number: 1, levels: [level], timeLimit: 120).retimed().timeLimit
+        }
+        XCTAssertEqual(budget(blocked + [.right, .left, .down]), 5)
+        XCTAssertEqual(budget(detours + [.down]), 15)
+        XCTAssertEqual(budget(detours + [.down], limit: 2), 5)
     }
 
     func testFirstCourseStartsPastTheTrivialBoardsAndHasSubstantialWork() {

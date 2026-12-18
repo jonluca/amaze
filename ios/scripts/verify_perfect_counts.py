@@ -17,6 +17,7 @@ SWIFT_ENTRY = re.compile(
     r"minimumMoves: (\d+)\), // Level (\d+)"
 )
 SWIFT_ROUTES = re.compile(r'static let routeStride = (\d+)\s+static let encodedRoutes = """(.*?)"""', re.S)
+SWIFT_SOLUTIONS = re.compile(r'static let solutionStride = (\d+)\s+static let encodedSolutions = """(.*?)"""', re.S)
 
 
 def require(condition: bool, message: str) -> None:
@@ -40,6 +41,11 @@ def verify_route(entry: dict) -> tuple:
     route = entry["route"]
     moves = entry["minimumMoves"]
     require(type(moves) is int and moves >= 0 and len(route) == moves, f"Invalid route length: {number}")
+    replay(number, cells, position, route)
+    return width, height, start, tuple(indices)
+
+
+def replay(number: int, cells: set, position: tuple, route: list[str]) -> None:
     painted = {position}
     for direction in route:
         require(painted != cells, f"Route continued after completion: {number}")
@@ -51,7 +57,6 @@ def verify_route(entry: dict) -> tuple:
             painted.add(position)
         require(position != before, f"Blocked swipe: {number}")
     require(painted == cells, f"Route leaves unpainted cells: {number}")
-    return width, height, start, tuple(indices)
 
 
 def verify_swift(entries: list[dict], path: Path) -> None:
@@ -64,6 +69,11 @@ def verify_swift(entries: list[dict], path: Path) -> None:
     require(stride == (max(entry["minimumMoves"] for entry in entries) + 3) // 4, "Invalid route stride")
     packed = base64.b64decode("".join(routes.group(2).split()), validate=True)
     require(len(packed) == stride * len(entries), "Incorrect bundled route length")
+    solutions = SWIFT_SOLUTIONS.search(source)
+    require(solutions is not None, "Missing seeded gameplay solutions")
+    size = int(solutions.group(1))
+    gameplay = base64.b64decode("".join(solutions.group(2).split()), validate=True)
+    require(size > 1 and len(gameplay) == size * len(entries), "Incorrect gameplay table length")
     for proof, fields in zip(entries, matches, strict=True):
         grid = proof["grid"]
         expected_masks = [0] * 4
@@ -80,6 +90,16 @@ def verify_swift(entries: list[dict], path: Path) -> None:
                     f"Swift direction differs from proof: {proof['number']}")
             bits >>= 2
         require(bits == 0, f"Nonzero route padding: {proof['number']}")
+
+        # Gameplay solutions can take longer than the exact hint routes.
+        number = proof["number"]
+        offset = (number - 1) * size
+        count = gameplay[offset]
+        require(proof["minimumMoves"] <= count <= 4 * (size - 1), f"Invalid gameplay length: {number}")
+        bits = int.from_bytes(gameplay[offset + 1:offset + size], "little")
+        route = [("up", "down", "left", "right")[(bits >> (2 * i)) & 3] for i in range(count)]
+        require(bits >> (2 * count) == 0, f"Nonzero gameplay padding: {number}")
+        replay(number, {divmod(i, 16) for i in grid["openCells"]}, divmod(grid["startIndex"], 16), route)
 
 
 def main() -> None:

@@ -44,11 +44,7 @@ struct MazeSolver {
     static func playableRegion(in openCells: Set<GridCell>) -> (cells: Set<GridCell>, start: GridCell)? {
         guard let graph = MazeSlideGraph(openCells),
               let region = graph.region() else { return nil }
-        let cells = openCells.filter { cell in
-            let id = cell.row * 16 + cell.column
-            return region.mask[id / 64] & (UInt64(1) << (id % 64)) != 0
-        }
-        return (cells, GridCell(row: region.start / 16, column: region.start % 16))
+        return (MazeRouteState.cells(in: region.mask), GridCell(row: region.start / 16, column: region.start % 16))
     }
 
     /// Every reachable stop must return to start, and their slides must cover the board.
@@ -133,6 +129,23 @@ struct MazeRouteState: Hashable, Sendable {
         return SIMD4(words.0, words.1, words.2, words.3)
     }
 
+    static func cellCount(in mask: SIMD4<UInt64>) -> Int {
+        mask[0].nonzeroBitCount + mask[1].nonzeroBitCount + mask[2].nonzeroBitCount + mask[3].nonzeroBitCount
+    }
+
+    static func cells(in mask: SIMD4<UInt64>) -> Set<GridCell> {
+        var cells = Set<GridCell>(minimumCapacity: cellCount(in: mask))
+        for lane in 0..<4 {
+            var bits = mask[lane]
+            while bits != 0 {
+                let id = lane * 64 + bits.trailingZeroBitCount
+                cells.insert(GridCell(row: id / 16, column: id % 16))
+                bits &= bits - 1
+            }
+        }
+        return cells
+    }
+
     mutating func advance(_ direction: MoveDirection, in open: SIMD4<UInt64>) -> Bool {
         let destination = MazeSolver.traverse(from: position, direction: direction) { cell in
             guard (0..<16).contains(cell.row), (0..<16).contains(cell.column) else { return false }
@@ -159,29 +172,60 @@ struct MazeSlideGraph {
     let open: SIMD4<UInt64>
     let edges: [Edge?]
 
+    private let stops: SIMD4<UInt64>
+
     init?(_ cells: Set<GridCell>) {
         guard !cells.isEmpty, let open = MazeRouteState.mask(for: cells) else { return nil }
+        self.init(open: open)
+    }
+
+    init(open: SIMD4<UInt64>) {
         self.open = open
+        // A lane holds four 16-bit rows. Carry the last/first row across
+        // lanes vertically and mask out row boundaries horizontally.
+        let up = open & ((open &<< 16) | (SIMD4(0, open[0], open[1], open[2]) &>> 48))
+        let down = open & ((open &>> 16) | (SIMD4(open[1], open[2], open[3], 0) &<< 48))
+        let left = open & (open &<< 1) & SIMD4(repeating: 0xfffe_fffe_fffe_fffe)
+        let right = open & (open &>> 1) & SIMD4(repeating: 0x7fff_7fff_7fff_7fff)
+        let endpoints = (up ^ down) | (left ^ right)
+        self.stops = endpoints == .zero ? open : endpoints
+
+        // A slide paints its neighbor and then the same path as a slide
+        // from that neighbor. Sweep toward increasing indices for up/left
+        // and decreasing indices for down/right so that path is ready.
         var edges = [Edge?](repeating: nil, count: 256 * 4)
-        for cell in cells {
-            let source = cell.row * 16 + cell.column
-            guard let blank = MazeRouteState(position: cell, painted: []) else { return nil }
-            for (index, direction) in MazeSolver.directionOrder.enumerated() {
-                var next = blank
-                guard next.advance(direction, in: open) else { continue }
-                let destination = next.position.row * 16 + next.position.column
-                edges[source * 4 + index] = Edge(destination: destination, mask: next.painted)
+        @inline(__always)
+        func sweep(_ sources: SIMD4<UInt64>, slot: Int, step: Int) {
+            for index in 0..<4 {
+                let lane = step < 0 ? index : 3 - index
+                var word = sources[lane]
+                while word != 0 {
+                    let bit = step < 0 ? word.trailingZeroBitCount : 63 - word.leadingZeroBitCount
+                    let cell = lane * 64 + bit
+                    let next = cell + step
+                    let path = edges[next * 4 + slot]
+                    var mask = path?.mask ?? .zero
+                    mask[next / 64] |= UInt64(1) << (next % 64)
+                    edges[cell * 4 + slot] = Edge(destination: path?.destination ?? next, mask: mask)
+                    word &= ~(UInt64(1) << bit)
+                }
             }
         }
+        // Slots follow MazeSolver.directionOrder.
+        sweep(up, slot: 0, step: -16)
+        sweep(down, slot: 1, step: 16)
+        sweep(left, slot: 2, step: -1)
+        sweep(right, slot: 3, step: 1)
         self.edges = edges
     }
 
-    /// Tarjan's algorithm finds strongly connected components in one traversal.
-    /// When a start is supplied, every reachable stop must belong to its component.
+    /// Tarjan's algorithm. An edge to an active stop stays in the same SCC,
+    /// including a DFS child whose component has not closed on return.
     func region(from start: Int? = nil) -> (mask: SIMD4<UInt64>, start: Int)? {
+        guard open != .zero else { return nil }
         var discovery = [Int](repeating: -1, count: 256)
-        var component = [Int](repeating: -1, count: 256)
         var stack: [Int] = []
+        stack.reserveCapacity(256)
         var counter = 0
         var best = SIMD4<UInt64>.zero
         var bestCount = 0
@@ -189,54 +233,62 @@ struct MazeSlideGraph {
         var components = 0
 
         @discardableResult
-        func visit(_ node: Int) -> Int {
+        func visit(_ node: Int) -> (low: Int, mask: SIMD4<UInt64>, first: Int) {
             let index = counter
             discovery[node] = index
             counter += 1
             let bottom = stack.count
             stack.append(node)
             var low = index
-            for slot in 0..<4 {
-                guard let next = edges[node * 4 + slot]?.destination else { continue }
-                if discovery[next] == -1 {
-                    low = min(low, visit(next))
-                } else if component[next] == -1 {
-                    low = min(low, discovery[next])
-                }
-            }
-            guard low == index else { return low }
-            components += 1
-            for stop in stack[bottom...] { component[stop] = node }
             var covered = SIMD4<UInt64>.zero
             var first = node
-            for stop in stack[bottom...] {
-                first = min(first, stop)
-                covered[stop / 64] |= UInt64(1) << (stop % 64)
-                for slot in 0..<4 {
-                    if let edge = edges[stop * 4 + slot], component[edge.destination] == node {
-                        covered |= edge.mask
-                    }
+            for slot in 0..<4 {
+                guard let edge = edges[node * 4 + slot] else { continue }
+                let next = edge.destination
+                if discovery[next] == -1 {
+                    let child = visit(next)
+                    if discovery[next] == .max { continue }
+                    low = min(low, child.low)
+                    covered |= child.mask
+                    first = min(first, child.first)
+                } else {
+                    if discovery[next] == .max { continue }
+                    low = min(low, discovery[next])
+                }
+                covered |= edge.mask
+            }
+            if low == index {
+                components += 1
+                // Every stop in a nontrivial component is painted by an incoming
+                // slide. Include the root explicitly for singleton components.
+                covered[node / 64] |= UInt64(1) << (node % 64)
+                while stack.count > bottom { discovery[stack.removeLast()] = .max }
+                let count = MazeRouteState.cellCount(in: covered)
+                // Favor the last tie to preserve numbered levels and starts.
+                if count >= bestCount {
+                    bestCount = count
+                    bestStart = first
+                    best = covered
                 }
             }
-            stack.removeLast(stack.count - bottom)
-            let count = covered[0].nonzeroBitCount + covered[1].nonzeroBitCount
-                + covered[2].nonzeroBitCount + covered[3].nonzeroBitCount
-            // Components finish in the opposite order to the old reverse DFS.
-            // Favor the last tie to keep every numbered board and start stable.
-            if count >= bestCount {
-                bestCount = count
-                bestStart = first
-                best = covered
-            }
-            return low
+            return (low, covered, first)
         }
 
         if let start {
             visit(start)
             guard components == 1 else { return nil }
         } else {
-            for node in 0..<256 where discovery[node] == -1 {
-                if open[node / 64] & (UInt64(1) << (node % 64)) != 0 { visit(node) }
+            // Non-stops cannot join any nontrivial SCC. A slide from a
+            // corridor interior ends at an endpoint reachable from the
+            // earlier (top or left) endpoint, so skipping these roots leaves
+            // the DFS tie order intact. If all cells are isolated, use all.
+            for lane in 0..<4 {
+                var pending = stops[lane]
+                while pending != 0 {
+                    let node = lane * 64 + pending.trailingZeroBitCount
+                    if discovery[node] == -1 { visit(node) }
+                    pending &= pending &- 1
+                }
             }
         }
         return (best, bestStart)

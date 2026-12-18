@@ -60,12 +60,26 @@ struct TimeRushCourse: Codable, Equatable, Sendable {
         let paintMoveSeconds = 0.50 - min(0.15, Double(max(1, number) - 1) * 0.0075)
         var seconds = Double(levels.count) // One second to read each new board.
         for level in levels {
-            var run = MazeRun(level: level)
+            // A clock calculation needs paint changes, not a run's hint history.
+            // Preserve the order of additions because the result rounds up.
+            guard level.moveLimit == nil, level.openCells.contains(level.start),
+                  let open = MazeRouteState.mask(for: level.openCells, width: level.width, height: level.height),
+                  var state = MazeRouteState(position: level.start, painted: [level.start]) else {
+                // Older saved courses may use dimensions or rules outside the current generator.
+                var run = MazeRun(level: level)
+                for direction in level.solution {
+                    guard !run.isComplete, !run.isFailed else { break }
+                    let before = run.painted.count
+                    guard !run.move(direction, recomputeFallbackHint: false).isEmpty else { continue }
+                    seconds += run.painted.count > before ? paintMoveSeconds : 0.16
+                }
+                continue
+            }
             for direction in level.solution {
-                guard !run.isComplete else { break }
-                let paintedBefore = run.painted.count
-                guard !run.move(direction).isEmpty else { continue }
-                seconds += run.painted.count > paintedBefore ? paintMoveSeconds : 0.16
+                guard state.painted != open else { break }
+                let before = state.painted
+                guard state.advance(direction, in: open) else { continue }
+                seconds += state.painted != before ? paintMoveSeconds : 0.16
             }
         }
         return max(5, ceil(seconds / 5) * 5)

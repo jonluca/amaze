@@ -11,7 +11,8 @@ struct MazeRoutePlanner {
         let direction: MoveDirection?
     }
 
-    static func route(openCells: Set<GridCell>, start: GridCell, exactStateLimit: Int = 0) -> [MoveDirection]? {
+    static func route(openCells: Set<GridCell>, start: GridCell, exactStateLimit: Int = 0,
+                      preparedGraph: MazeSlideGraph? = nil) -> [MoveDirection]? {
         if exactStateLimit > 0, openCells.count < 64 {
             var graph: [GridCell: [MazeSlide]] = [:]
             var pending = [start]
@@ -26,7 +27,7 @@ struct MazeRoutePlanner {
             }
         }
 
-        guard openCells.contains(start), let graph = MazeSlideGraph(openCells),
+        guard openCells.contains(start), let graph = preparedGraph ?? MazeSlideGraph(openCells),
               let initial = MazeRouteState(position: start, painted: [start]) else { return nil }
         let origin = start.row * 16 + start.column
         let directions = MazeSolver.directionOrder

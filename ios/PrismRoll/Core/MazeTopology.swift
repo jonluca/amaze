@@ -74,22 +74,19 @@ struct MazeTopology: Equatable, Sendable {
     /// Each swipe lies within one maximal horizontal or vertical segment.
     /// By König's theorem, maximum matching gives the minimum segment cover.
     private static func segmentCoverLowerBound(graph: MazeSlideGraph, start: Int) -> Int {
-        // Identify each segment by its leftmost or topmost stop, already
-        // available as the slide endpoint. A blocked swipe stays at the cell.
-        let left = MazeSolver.directionOrder.firstIndex(of: .left)!
+        // All cells of a horizontal segment form a contiguous range. A
+        // cell's upward slide identifies its vertical segment, even when
+        // blocked. Exclude the painted start without splitting the range.
         let up = MazeSolver.directionOrder.firstIndex(of: .up)!
-        var edges = [[Int]](repeating: [], count: 256)
-        for cell in 0..<256 where cell != start {
-            guard graph.open[cell / 64] & (UInt64(1) << (cell % 64)) != 0 else { continue }
-            let horizontal = graph.edges[cell * 4 + left]?.destination ?? cell
-            let vertical = graph.edges[cell * 4 + up]?.destination ?? cell
-            edges[horizontal].append(vertical)
-        }
+        let right = MazeSolver.directionOrder.firstIndex(of: .right)!
         var matches = [Int](repeating: -1, count: 256)
         // Stamp each augmenting-path search with its unique starting segment.
         var visited = [Int](repeating: -1, count: 256)
         func augment(_ segment: Int, attempt: Int) -> Bool {
-            for other in edges[segment] where visited[other] != attempt {
+            let end = graph.edges[segment * 4 + right]?.destination ?? segment
+            for cell in segment...end where cell != start {
+                let other = graph.edges[cell * 4 + up]?.destination ?? cell
+                guard visited[other] != attempt else { continue }
                 visited[other] = attempt
                 let previous = matches[other]
                 if previous == -1 || augment(previous, attempt: attempt) {
@@ -100,8 +97,15 @@ struct MazeTopology: Equatable, Sendable {
             return false
         }
         var count = 0
-        for segment in edges.indices where !edges[segment].isEmpty {
-            if augment(segment, attempt: segment) { count += 1 }
+        for lane in 0..<4 {
+            let cells = graph.open[lane]
+            // Each row occupies 16 bits. Omit cells with an open left neighbor.
+            var starts = cells & ~((cells << 1) & 0xfffe_fffe_fffe_fffe)
+            while starts != 0 {
+                let segment = lane * 64 + starts.trailingZeroBitCount
+                if augment(segment, attempt: segment) { count += 1 }
+                starts &= starts - 1
+            }
         }
         return count
     }

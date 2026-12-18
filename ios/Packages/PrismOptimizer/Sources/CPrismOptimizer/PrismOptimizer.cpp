@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <set>
@@ -58,6 +59,76 @@ struct Graph {
 
 PrismOptimizerResult failure(PrismOptimizerStatus status) {
     return {status, -1, 0, -1};
+}
+
+// Compute dominators of each stop by intersecting the predecessor sets.
+// Any path painting a requirement first reaches the source of one of its
+// swipes, then its destination. All stops common to those alternatives must
+// be visited, and the first arrival cannot come from a dominated stop.
+void addDominatorCuts(Graph &graph, Cancellation &cancellation) {
+    using Stops = std::bitset<256>;
+    std::vector<Stops> dominators(graph.nodes.size(), Stops{}.set());
+    dominators[0].reset().set(0);
+    bool changed;
+    do {
+        cancellation.poll();
+        changed = false;
+        for (size_t node = 1; node < graph.nodes.size(); ++node) {
+            Stops common;
+            common.set();
+            for (int edge : graph.incoming[node])
+                common &= dominators[graph.edges[edge].source];
+            common.set(node);
+            if (dominators[node] != common) {
+                dominators[node] = common;
+                changed = true;
+            }
+        }
+    } while (changed);
+    Stops mandatory;
+    for (const auto &requirement : graph.requirements) {
+        Stops common;
+        common.set();
+        for (int edge : requirement) {
+            const auto &swipe = graph.edges[edge];
+            Stops stops = dominators[swipe.source];
+            common &= stops.set(swipe.destination);
+        }
+        mandatory |= common;
+    }
+    for (size_t node = 1; node < graph.nodes.size(); ++node) {
+        if (!mandatory[node]) continue;
+        std::vector<int> firstEntry;
+        for (int edge : graph.incoming[node])
+            if (!dominators[graph.edges[edge].source][node])
+                firstEntry.push_back(edge);
+        graph.requirements.push_back(std::move(firstEntry));
+    }
+    // A reversible pair of stops can otherwise satisfy both individual
+    // arrival constraints by cycling in isolation. Require a first arrival
+    // from outside each such pair containing a mandatory stop.
+    for (size_t node = 1; node < graph.nodes.size(); ++node) {
+        if (!mandatory[node]) continue;
+        for (int outgoing : graph.outgoing[node]) {
+            const int other = graph.edges[outgoing].destination;
+            if (other == 0 || (mandatory[other] && other < static_cast<int>(node))) continue;
+            bool twoWay = false;
+            for (int edge : graph.outgoing[other]) {
+                if (graph.edges[edge].destination == static_cast<int>(node)) twoWay = true;
+            }
+            if (!twoWay) continue;
+            std::vector<int> firstEntry;
+            for (int vertex : {static_cast<int>(node), other}) {
+                for (int edge : graph.incoming[vertex]) {
+                    const auto &visited = dominators[graph.edges[edge].source];
+                    if (!visited[node] && !visited[other])
+                        firstEntry.push_back(edge);
+                }
+            }
+            std::sort(firstEntry.begin(), firstEntry.end());
+            graph.requirements.push_back(std::move(firstEntry));
+        }
+    }
 }
 
 Graph makeGraph(int width, int height, const uint8_t *open, int start,
@@ -121,10 +192,16 @@ Graph makeGraph(int width, int height, const uint8_t *open, int start,
     }
 
     for (int cell = 0; cell < width * height; ++cell) {
-        if (graph.open[cell] && !graph.initiallyPainted[cell])
-            graph.requirements.push_back(coveringEdges[cell]);
+        if (!graph.open[cell] || graph.initiallyPainted[cell]) continue;
+        if (coveringEdges[cell].empty()) {
+            graph.requirements.clear();
+            return graph;
+        }
+        graph.requirements.push_back(std::move(coveringEdges[cell]));
     }
-    // If every edge painting A also paints B, satisfying A satisfies B. Keep
+    if (graph.requirements.empty()) return graph;
+    addDominatorCuts(graph, cancellation);
+    // If every edge satisfying A also satisfies B, we can drop B. Keep
     // only inclusion-minimal requirements. This changes no feasible route.
     std::sort(graph.requirements.begin(), graph.requirements.end(),
               [](const auto &left, const auto &right) {
@@ -357,6 +434,10 @@ HighsLp makeModel(const Graph &graph, int upperBound, Cancellation &cancellation
 
     for (const auto &requirement : graph.requirements) {
         cancellation.poll();
+        if (requirement.size() == 1) {
+            model.lp.col_lower_[requirement.front()] = 1;
+            continue;
+        }
         std::vector<std::pair<int, double>> terms;
         for (int edge : requirement) terms.emplace_back(edge, 1);
         model.row(terms, 1, kHighsInf);
@@ -557,42 +638,6 @@ bool reconstruct(const Graph &graph, const std::vector<double> &solution, int up
     return painted == graph.open;
 }
 
-// Given any row multipliers y, write the objective as
-//     y * (A x) + (cost - y A) * x.
-// Minimize each term over the row and column bounds respectively. This is a
-// lower bound even if y is inaccurate. All finite bounds and coefficients in
-// this model are integers. Use fixed-point multipliers and a wide accumulator
-// so a floating-point rounding error can never prune a shorter route.
-int certifiedBound(const HighsLp &lp, const std::vector<double> &multipliers,
-                   int cost, int cap) {
-    if (lp.a_matrix_.format_ != MatrixFormat::kColwise ||
-        multipliers.size() != static_cast<size_t>(lp.num_row_)) return 0;
-    constexpr int64_t scale = int64_t{1} << 30;
-    // Prices below 2^50 in fixed point, 32-bit sparse indices, unit matrix
-    // entries and 16-bit bounds leave ample headroom in 128 bits.
-    std::vector<int64_t> prices(lp.num_row_);
-    __int128 bound = 0;
-    for (int row = 0; row < lp.num_row_; ++row) {
-        const double y = multipliers[row];
-        if (!std::isfinite(y) || std::abs(y) >= (1 << 20)) return 0;
-        int64_t price = std::llround(y * scale);
-        if (price < 0 && lp.row_upper_[row] == kHighsInf) price = 0;
-        prices[row] = price;
-        const double limit = price < 0 ? lp.row_upper_[row] : lp.row_lower_[row];
-        bound += static_cast<__int128>(price) * static_cast<int>(limit);
-    }
-    const auto &a = lp.a_matrix_;
-    for (int col = 0; col < lp.num_col_; ++col) {
-        __int128 residual = cost * scale;
-        for (int k = a.start_[col]; k < a.start_[col + 1]; ++k)
-            residual -= static_cast<int>(a.value_[k]) * prices[a.index_[k]];
-        const double limit = residual < 0 ? lp.col_upper_[col] : lp.col_lower_[col];
-        bound += residual * static_cast<int>(limit);
-    }
-    if (bound <= 0) return 0;
-    return static_cast<int>(std::min<__int128>(cap, (bound + scale - 1) / scale));
-}
-
 bool addCuts(Highs &highs, const std::set<std::vector<int>> &cuts) {
     std::vector<HighsInt> starts, indices;
     for (const auto &cut : cuts) {
@@ -606,53 +651,211 @@ bool addCuts(Highs &highs, const std::set<std::vector<int>> &cuts) {
                          coefficients.data()) == HighsStatus::kOk;
 }
 
-// Most mazes need only a few integer decisions after connectivity cuts.
-// Reuse the same LP basis and all globally valid cuts across those decisions.
-// A false return hands the entire board to the uncapped integer optimizer.
+// Dual simplex dictionary specialized to unit-cost swipes. Each row is
+//     basic[i] = constant[i] + coefficients[i] * nonbasic.
+// Initially edge counts are nonbasic and every inequality A*x >= b has
+// a basic slack A*x - b. Adding a cut preserves dual feasibility, so only
+// rows with a negative constant need repair. No artificial variables or
+// separate feasibility phase are needed.
+struct SwipeTableau {
+    struct Inequality {
+        std::vector<int> positive;
+        std::vector<int> negative;
+        int minimum;
+    };
+
+    const int edges;
+    const int upperBound;
+    std::vector<Inequality> inequalities;
+    // Variables 0..<edges are counts, followed by one slack per inequality.
+    // location[v] is its basic row or the bitwise complement of its column.
+    std::vector<int> basic, nonbasic, location;
+    std::vector<std::vector<double>> coefficients;
+    std::vector<double> constant, cost;
+    int remainingPivots = 4096;
+
+    SwipeTableau(int count, int limit)
+        : edges(count), upperBound(limit), nonbasic(count), location(count), cost(count, 1) {
+        for (int edge = 0; edge < edges; ++edge) {
+            nonbasic[edge] = edge;
+            location[edge] = ~edge;
+        }
+    }
+
+    int add(const std::vector<int> &positive, const std::vector<int> &negative, int minimum) {
+        // Bound dense storage. The sparse HiGHS fallback has no such limit.
+        if (inequalities.size() >= 1024) return -1;
+        const int id = static_cast<int>(inequalities.size());
+        inequalities.push_back({positive, negative, minimum});
+        std::vector<double> row(edges);
+        double value = -minimum;
+        const auto include = [&](int edge, double sign) {
+            const int index = location[edge];
+            if (index < 0) {
+                row[~index] += sign;
+            } else {
+                value += sign * constant[index];
+                for (int j = 0; j < edges; ++j) row[j] += sign * coefficients[index][j];
+            }
+        };
+        for (int edge : positive) include(edge, 1);
+        for (int edge : negative) include(edge, -1);
+        constant.push_back(value);
+        coefficients.push_back(std::move(row));
+        basic.push_back(edges + id);
+        location.push_back(id);
+        return id;
+    }
+
+    // Restore a branch's bound without discarding any connectivity cuts.
+    // A basic slack shifts directly. For a nonbasic slack, substitute the
+    // old slack = new slack + delta in every row of the current dictionary.
+    void relax(int id, int minimum) {
+        const int index = location[edges + id];
+        const int delta = minimum - inequalities[id].minimum;
+        inequalities[id].minimum = minimum;
+        if (index >= 0) {
+            constant[index] -= delta;
+        } else {
+            for (size_t i = 0; i < constant.size(); ++i)
+                constant[i] += delta * coefficients[i][~index];
+        }
+    }
+
+    // Treat the floating-point tableau only as a source of candidate prices.
+    // For any nonnegative y and feasible walk with sum(x) <= U,
+    // c*x >= y*b + U * min(0, min_j(c - y*A)_j).
+    // Evaluate this on the original integer inequalities, independently of
+    // the pivots. A failed pivot supplies prices for the same test with c=0.
+    // Only a strictly positive bound on zero proves infeasibility.
+    int certifiedBound(int failedRow = -1) const {
+        constexpr int64_t scale = int64_t{1} << 30;
+        std::vector<__int128> residual(edges, failedRow < 0 ? scale : 0);
+        __int128 bound = 0;
+        for (int row = 0; row < static_cast<int>(inequalities.size()); ++row) {
+            const int index = location[edges + row];
+            double price = 0;
+            if (failedRow < 0) {
+                if (index < 0) price = cost[~index];
+            } else {
+                price = index < 0 ? -coefficients[failedRow][~index] : (index == failedRow);
+            }
+            if (!std::isfinite(price) || price >= (1 << 20)) return -1;
+            if (price <= 0) continue;
+            // At most 1024 rows, 50-bit scaled prices and 16-bit bounds.
+            const int64_t y = std::llround(price * scale);
+            const auto &constraint = inequalities[row];
+            bound += static_cast<__int128>(y) * constraint.minimum;
+            for (int edge : constraint.positive) residual[edge] -= y;
+            for (int edge : constraint.negative) residual[edge] += y;
+        }
+        const auto least = *std::min_element(residual.begin(), residual.end());
+        if (least < 0) bound += least * upperBound;
+        if (failedRow >= 0) return bound > 0 ? upperBound + 1 : -1;
+        if (bound <= 0) return 0;
+        return static_cast<int>(std::min<__int128>(upperBound + 1, (bound + scale - 1) / scale));
+    }
+
+    void pivot(int row, int column) {
+        auto &entering = coefficients[row];
+        const double factor = -1 / entering[column];
+        entering[column] = -1;
+        for (double &value : entering) value *= factor;
+        constant[row] *= factor;
+        const auto eliminate = [&](std::vector<double> &line, double weight) {
+            line[column] = 0;
+            for (int j = 0; j < edges; ++j) line[j] += weight * entering[j];
+        };
+        for (int i = 0; i < static_cast<int>(constant.size()); ++i) {
+            if (i == row) continue;
+            const double weight = coefficients[i][column];
+            if (std::abs(weight) < 1e-11) continue;
+            constant[i] += weight * constant[row];
+            eliminate(coefficients[i], weight);
+        }
+        eliminate(cost, cost[column]);
+        std::swap(basic[row], nonbasic[column]);
+        location[basic[row]] = row;
+        location[nonbasic[column]] = ~column;
+    }
+
+    int optimize(Cancellation &cancellation) {
+        for (;;) {
+            cancellation.poll();
+            // Repair the most negative basic variable at minimum cost per
+            // unit. Prefer the larger pivot on ties for numerical stability.
+            int row = -1;
+            double worst = -1e-8;
+            for (int i = 0; i < static_cast<int>(constant.size()); ++i) {
+                if (constant[i] < worst) {
+                    row = i;
+                    worst = constant[i];
+                }
+            }
+            if (row < 0) return certifiedBound();
+            const auto &line = coefficients[row];
+            int column = -1;
+            double ratio = kHighsInf;
+            for (int j = 0; j < edges; ++j) {
+                if (line[j] <= 1e-8) continue;
+                const double next = cost[j] / line[j];
+                if (next < ratio - 1e-9 ||
+                    (next < ratio + 1e-9 && (column < 0 || line[j] > line[column]))) {
+                    ratio = next;
+                    column = j;
+                }
+            }
+            if (column < 0) return certifiedBound(row);
+            if (remainingPivots-- == 0) return -1;
+            pivot(row, column);
+        }
+    }
+};
+
 struct RouteSearch {
     const Graph &graph;
-    Highs &highs;
     Cancellation &cancellation;
     const int upperBound;
-    std::vector<uint8_t> best;
+    std::vector<uint8_t> &best;
+    SwipeTableau lp;
     int remainingRelaxations = 512;
 
     int incumbent() const {
         return best.empty() ? upperBound + 1 : static_cast<int>(best.size());
     }
 
+    bool prove() {
+        for (const auto &requirement : graph.requirements) {
+            if (lp.add(requirement, {}, 1) < 0) return false;
+        }
+        // Net arrivals sum to zero. Lower bounds of -1 at the start and
+        // zero elsewhere therefore imply the matching upper bounds too.
+        for (size_t node = 0; node < graph.nodes.size(); ++node) {
+            cancellation.poll();
+            if (lp.add(graph.incoming[node], graph.outgoing[node], node == 0 ? -1 : 0) < 0)
+                return false;
+        }
+        return explore(0);
+    }
+
     bool explore(int depth) {
         if (depth >= 64) return false;
         while (remainingRelaxations > 0) {
             --remainingRelaxations;
-            cancellation.poll();
-            const auto status = highs.run();
-            cancellation.poll();
-            if (status == HighsStatus::kError) return false;
-            const auto &lp = highs.getLp();
-            if (highs.getModelStatus() == HighsModelStatus::kInfeasible) {
-                // A positive lower bound on the identically zero objective
-                // certifies that no feasible point exists in this branch.
-                std::vector<double> ray(lp.num_row_);
-                bool found = false;
-                return highs.getDualRay(found, ray.data()) == HighsStatus::kOk && found &&
-                       certifiedBound(lp, ray, 0, 1) > 0;
-            }
-            const auto &solution = highs.getSolution();
-            if (highs.getModelStatus() != HighsModelStatus::kOptimal ||
-                !solution.value_valid || !solution.dual_valid ||
-                solution.col_value.size() != graph.edges.size()) return false;
-            const int bound = certifiedBound(lp, solution.row_dual, 1, upperBound + 1);
+            const int bound = lp.optimize(cancellation);
+            if (bound < 0) return false;
             if (bound >= incumbent()) return true;
 
-            // Split on the edge whose traversal count is furthest from integral.
             int split = -1;
             double largest = kProofTolerance;
-            const auto &values = solution.col_value;
-            for (int edge = 0; edge < lp.num_col_; ++edge) {
-                const double value = values[edge];
+            std::vector<double> values(lp.edges);
+            for (int edge = 0; edge < lp.edges; ++edge) {
+                const int row = lp.location[edge];
+                if (row < 0) continue;
+                const double value = lp.constant[row];
                 if (!std::isfinite(value) || value < -kProofTolerance ||
                     value > upperBound + kProofTolerance) return false;
+                values[edge] = value;
                 const double fraction = std::abs(value - std::round(value));
                 if (fraction > largest) {
                     largest = fraction;
@@ -669,23 +872,24 @@ struct RouteSearch {
             }
             const auto cuts = connectivityCuts(graph, values, cancellation);
             if (!cuts.empty()) {
-                if (!addCuts(highs, cuts)) return false;
+                for (const auto &cut : cuts) {
+                    if (lp.add(cut, {}, 1) < 0) return false;
+                }
                 continue;
             }
             if (split < 0) return false;
 
-            // The two intervals partition every possible integer count. A
-            // route meeting the parent bound makes its sibling unnecessary.
-            const double low = lp.col_lower_[split], high = lp.col_upper_[split];
-            const double pivot = std::floor(values[split]);
-            if (pivot < low || pivot >= high) return false;
-            const auto child = [&](double from, double to) {
-                return highs.changeColBounds(split, from, to) == HighsStatus::kOk &&
-                       explore(depth + 1);
-            };
-            const bool proved = child(low, pivot) &&
-                                (incumbent() <= bound || child(pivot + 1, high));
-            return highs.changeColBounds(split, low, high) == HighsStatus::kOk && proved;
+            // Partition all integer counts into x <= floor and x >= floor+1.
+            // Relax each branch row back to a bound valid for the whole search.
+            const int floor = static_cast<int>(std::floor(values[split]));
+            const int lowerBranch = lp.add({}, {split}, -floor);
+            if (lowerBranch < 0 || !explore(depth + 1)) return false;
+            lp.relax(lowerBranch, -upperBound);
+            if (incumbent() <= bound) return true;
+            const int upperBranch = lp.add({split}, {}, floor + 1);
+            if (upperBranch < 0 || !explore(depth + 1)) return false;
+            lp.relax(upperBranch, 0);
+            return true;
         }
         return false;
     }
@@ -743,6 +947,37 @@ PrismOptimizerResult solve(int width, int height, const uint8_t *open, int start
     int upperBound = route.empty() ? universalBound
         : std::min(universalBound, static_cast<int>(route.size()));
 
+    std::vector<uint8_t> best;
+    if (!route.empty() && static_cast<int>(route.size()) <= upperBound) {
+        for (int edge : route) best.push_back(graph.edges[edge].direction);
+    }
+    // Release the dense dictionary before constructing the sparse fallback.
+    const bool proved = RouteSearch{graph, cancellation, upperBound, best,
+        SwipeTableau(static_cast<int>(graph.edges.size()), upperBound)}.prove();
+    cancellation.poll();
+    const int moves = static_cast<int>(best.size());
+    if (proved) {
+        if (best.empty()) return failure(PrismOptimizerStatusInfeasible);
+        const auto replay = verifiedHint(graph, best.data(), moves, cancellation);
+        if (static_cast<int>(replay.size()) != moves)
+            return failure(PrismOptimizerStatusUnproven);
+        cancellation.poll();
+        if (capacity < moves)
+            return {PrismOptimizerStatusInsufficientCapacity, -1, moves, static_cast<double>(moves)};
+        std::copy(best.begin(), best.end(), output);
+        return {PrismOptimizerStatusOptimal, moves, moves, static_cast<double>(moves)};
+    }
+
+    // Discard all branch restrictions. A shorter replayed route can still
+    // tighten the global bound and warm-start the unrestricted MIP.
+    if (moves > 0 && moves < upperBound) {
+        auto improved = verifiedHint(graph, best.data(), moves, cancellation);
+        if (!improved.empty()) {
+            upperBound = static_cast<int>(improved.size());
+            route = std::move(improved);
+        }
+    }
+
     Highs highs;
     const auto option = [&highs](const char *name, auto value) {
         return highs.setOptionValue(name, value) == HighsStatus::kOk;
@@ -769,36 +1004,6 @@ PrismOptimizerResult solve(int width, int height, const uint8_t *open, int start
     }
 
     cancellation.poll();
-    if (highs.passModel(makeModel(graph, upperBound, cancellation)) != HighsStatus::kOk)
-        return failure(PrismOptimizerStatusInternalError);
-    RouteSearch search{graph, highs, cancellation, upperBound, {}};
-    if (!route.empty() && static_cast<int>(route.size()) <= upperBound) {
-        for (int edge : route) search.best.push_back(graph.edges[edge].direction);
-    }
-    const bool proved = search.explore(0);
-    cancellation.poll();
-    if (proved) {
-        if (search.best.empty()) return failure(PrismOptimizerStatusInfeasible);
-        const int moves = search.incumbent();
-        const auto replay = verifiedHint(graph, search.best.data(), moves, cancellation);
-        if (static_cast<int>(replay.size()) != moves)
-            return failure(PrismOptimizerStatusUnproven);
-        cancellation.poll();
-        if (capacity < moves)
-            return {PrismOptimizerStatusInsufficientCapacity, -1, moves, static_cast<double>(moves)};
-        std::copy(search.best.begin(), search.best.end(), output);
-        return {PrismOptimizerStatusOptimal, moves, moves, static_cast<double>(moves)};
-    }
-
-    // Discard all branch restrictions. A shorter replayed route can still
-    // tighten the global bound and warm-start the unrestricted MIP.
-    if (search.incumbent() < upperBound) {
-        auto improved = verifiedHint(graph, search.best.data(), search.incumbent(), cancellation);
-        if (!improved.empty()) {
-            upperBound = static_cast<int>(improved.size());
-            route = std::move(improved);
-        }
-    }
     if (highs.passModel(makeModel(graph, upperBound, cancellation)) != HighsStatus::kOk)
         return failure(PrismOptimizerStatusInternalError);
     HighsSolution warmStart;

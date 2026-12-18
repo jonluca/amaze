@@ -73,13 +73,16 @@ makes another required cell unreachable, the search mask can omit the first
 cell. With at most 1,048,576 possible stop and mask combinations, breadth-first
 search finds the exact solution directly.
 
-Larger problems use a HiGHS model with one traversal count per swipe edge.
-The bridge finds violated connectivity cuts by testing whether a unit of flow
-can reach each independent coverage requirement from the current stop.
-The branch search reuses the same linear program and connectivity cuts across
-branches. It checks lower bounds using integer arithmetic. If a bound cannot
-be certified or the branch search reaches its work limit, the complete model
-goes to the unrestricted HiGHS integer solver.
+The bridge uses graph dominators to identify mandatory stops. A route must
+enter each such stop and each reversible pair containing it from outside
+the stop or pair. These constraints rule out isolated cycles early.
+
+Larger problems use one traversal count per swipe edge. A specialized dual
+simplex solver reuses its tableau across branches. Unit-flow checks find
+additional connectivity cuts. The search certifies bounds against the
+original inequalities using integer arithmetic. If a bound cannot be
+certified or the search reaches its work limit, the complete model goes to
+the unrestricted HiGHS integer solver.
 Four greedy route candidates can tighten the upper bound and seed the search.
 Both algorithms replay the final route with the initial painted cells before
 returning Optimal. All paths poll cancellation. See the

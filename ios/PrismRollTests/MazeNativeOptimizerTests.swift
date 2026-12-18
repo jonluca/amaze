@@ -78,6 +78,23 @@ final class MazeNativeOptimizerTests: XCTestCase {
         }
     }
 
+    func testBranchHeavyBoardsKeepTheirMinimumUnderRotation() {
+        // Rotating the board preserves every legal walk, but changes edge
+        // ordering, simplex pivots and which branch bounds must be restored.
+        for (number, minimum) in [(405, 88), (905, 85)] {
+            var level = MazeLevel.generate(number: number, mode: .endless)
+            for turn in 1...4 {
+                let height = level.height
+                func rotate(_ cell: GridCell) -> GridCell {
+                    GridCell(row: cell.column, column: height - 1 - cell.row)
+                }
+                level = board(width: height, height: level.width,
+                              cells: Set(level.openCells.map(rotate)), start: rotate(level.start))
+                assertOptimal(level, expected: minimum, context: "Classic \(number), rotation \(turn)")
+            }
+        }
+    }
+
     func testStoredHintsCannotConstrainTheProvedMinimum() {
         let cells = Set((0..<2).flatMap { row in
             (0..<2).map { GridCell(row: row, column: $0) }

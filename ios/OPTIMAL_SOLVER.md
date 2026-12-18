@@ -1,8 +1,9 @@
 # Exact native move optimization
 
 `MazeOptimality` calls `MazeNativeOptimizer` and the source-built
-`CPrismOptimizer` package. Small states use breadth-first search and larger
-ones use HiGHS with connectivity cuts. Both algorithms minimize swipes.
+`CPrismOptimizer` package. Small states use breadth-first search. Larger
+ones use a specialized dual simplex solver within branch and cut, with
+HiGHS as the fallback. All paths minimize swipes.
 There is no time, search-node, or difficulty cutoff. Work continues until
 the optimum is proved, the caller cancels, or a failure is reported.
 
@@ -66,8 +67,28 @@ The model minimizes `sum(x[e])` under three constraints.
    first swipe over that cell reaches the sink. Every cut separating the start
    from this sink must therefore have at least one outgoing traversal.
 
-The solver adds only violated connectivity constraints. It first solves the
-continuous relaxation, using the current traversal values as edge capacities.
+### Mandatory stops and first arrivals
+
+A stop **dominates** another stop if every path from the start to the
+second stop passes through the first. The start dominates itself. For each
+other stop, intersect its predecessors' dominator sets and add the stop
+itself. Starting with all stops and repeating until the sets stabilize
+computes these sets using 256-bit masks.
+
+For each unpainted cell, consider all swipes that could paint it. Each
+swipe must visit its source's dominators and its destination. Any stop
+common to all those alternatives is mandatory. The first arrival at that
+stop cannot come from a source it dominates. Restricting its arrival
+constraint to the remaining incoming edges often forces a particular swipe.
+
+Two stops linked in both directions can satisfy separate arrival constraints
+by cycling in isolation. If either stop is mandatory and neither is the
+start, a route must enter the pair from outside. The solver requires at
+least one incoming edge from a source dominated by neither stop.
+
+### Separating additional cuts
+
+The solver uses the continuous relaxation's traversal values as edge capacities.
 If less than one unit of flow can reach a sink, the residual graph identifies
 cuts with capacity below one. Each new row includes every edge across the cut,
 even edges currently assigned zero. The solver adds the rows in a batch and
@@ -95,37 +116,53 @@ the answer or cause an otherwise solvable board to be rejected.
 ## Exact search and response time
 
 For breadth-first search the solver also removes requirements implied by
-reachability. Temporarily block all swipes that paint A. If some other required
-cell B becomes unreachable from the current stop, every route painting B must
-paint A. The solver can drop A from the search mask. Removing requirements one
-at a time keeps a representative when two cells imply each other.
+reachability. Temporarily block all swipes that satisfy A. If some other
+requirement B becomes unreachable from the current stop, every route
+satisfying B must satisfy A. The solver can drop A from the search mask.
+Removing requirements one at a time keeps a representative when two
+requirements imply each other. This works for both paint and first arrivals.
 
 When the number of reachable stops times the number of possible masks fits
 in 2²⁰ states, breadth-first search finds the minimum directly. Each edge
 costs one swipe. This is particularly useful after much of a board is painted.
 Larger problems use the integer model above, retaining the coverage rows
 before the reachability reduction to strengthen its continuous relaxation.
-Flow checks need only the independent requirements. Every path to a cell
-also reaches each prerequisite, so a flow can be truncated at the first
-swipe over that prerequisite. An initial traversal of edges with capacity
+Flow checks need only the independent requirements. Every path satisfying
+a requirement also reaches its prerequisites, so a flow can be truncated at
+the first swipe satisfying each prerequisite. An initial traversal of edges with capacity
 at least one also identifies requirements that already have enough flow.
 
-The native branch-and-cut search reuses one HiGHS simplex basis and the
-connectivity cuts across branches. It splits a fractional edge count into
-two disjoint integer ranges at its floor. Both branches are searched unless
-a certified lower bound rules out a shorter route.
+The dual simplex tableau starts with one nonbasic variable per swipe edge
+and one basic slack per inequality. Nonnegative edge costs make the initial
+dictionary dual feasible. Each cut adds one slack without changing the
+reduced costs. The solver pivots to repair negative slacks and reuses
+the resulting basis. For balance it only needs lower bounds on net arrivals,
+since the sum of net arrivals is zero.
 
-To check a bound, the solver rounds the LP row multipliers `y` to fixed
-point and writes the objective as `y(Ax) + (c − yA)x`. Minimizing each term
-over the corresponding row or column bounds gives a lower bound for any
-choice of multipliers. The solver evaluates it using 128-bit integers and
-rounds up only because swipe counts are integral. For an infeasible branch,
-a positive lower bound on the zero objective certifies a contradiction.
+The search splits a fractional edge count into two disjoint integer ranges
+at its floor. Both branches are searched unless a certified lower bound
+rules out a shorter route. On return, the solver relaxes the branch row
+to a globally valid bound and keeps the connectivity cuts.
 
-If a certificate is unavailable, or after 512 LP solves or 64 recursion
-levels, the solver restarts the complete problem in the uncapped HiGHS
-integer optimizer. The restart discards branch restrictions. It may reuse
-a shorter route after replay to tighten the upper bound.
+To check a bound, the solver takes nonnegative row prices `y` from the
+tableau and rounds them to fixed point. With `Ax >= b`, `x >= 0` and
+`sum(x) <= U`, any such prices give the following bound.
+
+```text
+cᵀx = yᵀAx + (c − Aᵀy)ᵀx
+    ≥ yᵀb + U · min(0, min_j (c − Aᵀy)_j)
+```
+
+The solver evaluates this expression on the original integer inequalities
+using 128-bit arithmetic. It rounds up because swipe counts are integral.
+A failed pivot can certify infeasibility only if the same check gives a
+strictly positive lower bound with the objective set to zero.
+
+The specialized search allows 512 relaxations, 4,096 pivots, 1,024 rows
+and 64 recursion levels. If it needs more work or cannot certify the result,
+the solver releases the dense tableau and restarts the complete problem in
+the uncapped HiGHS integer optimizer. The restart discards branch restrictions.
+It may reuse a shorter route after replay to tighten the upper bound.
 
 ## Accepting a proof
 
@@ -196,37 +233,49 @@ replays cold halfway and detour solutions. These measurements include
 native proof and replay and exclude level generation. The app can still look
 up a bundled starting count without running the search.
 
-Two macOS arm64 Release runs on December 18, 2026 gave the following
-wall times for those 111 initial proofs. Each column shows both runs.
+Two paired macOS arm64 Release runs on December 18, 2026 compared
+the previous certified branch search (`a742e79`) with the specialized
+solver. Each column shows both runs. The 1,000-board runs used
+`--reprove-catalog`. Both benchmarks bypass the bundled route cache.
 
-| Solver | Median | p95 | Total |
-| --- | ---: | ---: | ---: |
-| Previous connectivity cuts with HiGHS MIP | 17.90 / 18.19 ms | 158.38 / 157.99 ms | 4.48 / 4.56 s |
-| Reusable LP with certified branch bounds | 4.95 / 4.77 ms | 16.28 / 16.15 ms | 0.69 / 0.67 s |
+| Sample | Solver | Median | p95 | Total |
+| --- | --- | ---: | ---: | ---: |
+| 111 boards | Previous HiGHS relaxation | 4.60 / 4.59 ms | 15.98 / 16.04 ms | 0.66 / 0.66 s |
+| 111 boards | Dominators and dual simplex | 0.60 / 0.60 ms | 3.06 / 2.98 ms | 0.12 / 0.12 s |
+| 1,000 Classic levels | Previous HiGHS relaxation | 8.34 / 8.11 ms | 24.65 / 20.33 ms | 11.15 / 9.84 s |
+| 1,000 Classic levels | Dominators and dual simplex | 1.29 / 1.29 ms | 5.32 / 5.35 ms | 1.93 / 1.93 s |
 
-All 111 minima matched in both runs. Other work was running on the Mac, so
-timings vary. Physical iPhone latency remains unmeasured. Large integer
-problems can still take seconds, and gameplay stays independent of that work.
+All minima matched. These runs were sequential with the test suite idle.
+Other activity on the Mac can affect timings. Physical iPhone latency
+remains unmeasured. Large integer problems can still take seconds, and
+gameplay stays independent of that work.
 
 Across all 1,000 Classic levels, the first hint for each level took
 **69 µs** at the median and **83 µs** at p95, including replay and suffix
-indexing. No opening started a native solve. Independently proving all
-1,000 minima again took 10.41 seconds of solver and replay time.
+indexing. No opening started a native solve.
 
 A fresh solve of each Classic board found three stored routes that were
 one swipe longer than necessary. The corrected counts are **88** on level
 471, **90** on 603, and **86** on 811. An independent OR-Tools CP-SAT model
 with traversal balance, coverage and connectivity flow confirmed all three
 minima. The regenerated routes bring the catalog total to **85,690 swipes**,
-with no changes to geometry or starts. Cold solves from the halfway point
-of all 1,000 saved routes matched their remaining lengths.
+with no changes to geometry or starts.
+
+To compare identical mid-game states even when two shortest routes differ,
+replay half of each saved route and give the resulting position and paint
+mask to `PrismOptimizerSolveState` without a hint. In one native C++ sweep
+of these 1,000 states, total solve time fell from 2.09 s to 0.23 s.
+Both versions matched all 1,000 remaining lengths.
 
 The native C API matched a literal-grid breadth-first oracle on all **59,049**
 valid 3×3 board, position and paint combinations, with 41,959 feasible and
-17,090 infeasible states. Running the same exhaustive comparison with BFS
-disabled checked the integer solver separately. Every returned route was
-replayed. The harness also checks cancellation, malformed paint, a null paint
-buffer and insufficient output capacity.
+17,090 infeasible states. The same exhaustive comparison passed with BFS
+disabled and again with both BFS and the specialized search disabled to
+exercise the HiGHS fallback. Every returned route was replayed. The harness
+also checks cancellation, malformed paint, a null paint buffer and insufficient
+output capacity. The engine suite checks all four rotations of levels 405 and
+905 without supplied hints, since the new edge ordering changes the pivot
+and branch choices while preserving the minimum.
 
 Run these checks from the repository root.
 

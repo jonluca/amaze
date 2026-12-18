@@ -1,9 +1,46 @@
 import Foundation
 import GoogleMobileAds
+import MarketplaceKit
+import StoreKit
 
 struct AdConfiguration {
     let rewardedUnitID: String
     let interstitialUnitID: String
+
+    enum Distribution {
+        case appStore, testFlight, unknown
+    }
+
+    /// Only a confirmed beta install can bypass the earned-video requirement.
+    static func distribution() async -> Distribution {
+#if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("--simulate-testflight") ? .testFlight : .appStore
+#else
+        if #available(iOS 17.4, *) {
+            return distribution(from: try? await AppDistributor.current)
+        }
+        // Earlier iOS 17 versions run TestFlight in StoreKit's sandbox.
+        guard case .verified(let transaction)? = try? await AppTransaction.shared else { return .unknown }
+        return distribution(environment: transaction.environment)
+#endif
+    }
+
+    @available(iOS 17.4, *)
+    static func distribution(from distributor: AppDistributor?) -> Distribution {
+        switch distributor {
+        case .appStore: .appStore
+        case .testFlight: .testFlight
+        default: .unknown
+        }
+    }
+
+    static func distribution(environment: AppStore.Environment) -> Distribution {
+        switch environment {
+        case .production: .appStore
+        case .sandbox: .testFlight
+        default: .unknown
+        }
+    }
 
     /// Apply before SDK initialization. UMP continues to own the user's TCF/GPP choices.
     @MainActor

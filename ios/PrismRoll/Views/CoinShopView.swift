@@ -7,7 +7,7 @@ struct CoinShopView: View {
     @EnvironmentObject private var ads: AdService
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var videoStatus: String?
+    @State private var rewardStatus: String?
 
     var body: some View {
         NavigationStack {
@@ -22,38 +22,40 @@ struct CoinShopView: View {
                     .padding(.vertical, 4)
                 }
 
-                Section {
-                    if ads.canShowRewarded {
-                        Button(action: watchVideo) {
-                            offerLayout {
-                                Label("\(GameStore.videoCoinReward) coins", systemImage: "play.rectangle")
-                                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 12) }
-                                Text("Watch ad").foregroundStyle(Palette.violet)
+                if ads.allowsAdvertising || ads.instantRewards {
+                    Section {
+                        if ads.canOfferReward {
+                            Button(action: claimCoins) {
+                                offerLayout {
+                                    Label("\(GameStore.videoCoinReward) coins", systemImage: ads.instantRewards ? "gift" : "play.rectangle")
+                                    if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 12) }
+                                    Text(ads.instantRewards ? "Claim" : "Watch ad").foregroundStyle(Palette.violet)
+                                }
+                                .frame(minHeight: 36, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .frame(minHeight: 36, alignment: .leading)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .disabled((purchases.isBusy && !ads.instantRewards) || store.isRewardPending || ads.isPresenting || ads.isPrivacyFormPresenting)
+                            .accessibilityLabel(ads.instantRewards ? "Claim \(GameStore.videoCoinReward) coins" : "Watch an ad for \(GameStore.videoCoinReward) coins")
+                            .accessibilityIdentifier(ads.instantRewards ? "claimTestFlightCoins" : "watchCoinAd")
+                        } else {
+                            Label(ads.rewardedAvailability == .loading ? "Loading a video…" : "No video available right now.",
+                                  systemImage: "play.rectangle")
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Check for a video") { ads.prepare() }
+                                .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || ads.rewardedAvailability == .loading)
+                                .accessibilityIdentifier("retryCoinAd")
                         }
-                        .buttonStyle(.plain)
-                        .disabled(purchases.isBusy || store.isRewardPending || ads.isPresenting || ads.isPrivacyFormPresenting)
-                        .accessibilityLabel("Watch an ad for \(GameStore.videoCoinReward) coins")
-                        .accessibilityIdentifier("watchCoinAd")
-                    } else {
-                        Label(ads.rewardedAvailability == .loading ? "Loading a video…" : "No video available right now.",
-                              systemImage: "play.rectangle")
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Check for a video") { ads.prepare() }
-                            .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || ads.rewardedAvailability == .loading)
-                            .accessibilityIdentifier("retryCoinAd")
+                        if let rewardStatus {
+                            Text(rewardStatus).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("coinAdStatus")
+                        }
+                    } header: {
+                        Text("Free coins")
+                    } footer: {
+                        if !ads.instantRewards { Text("Earn 50 coins per completed video.") }
                     }
-                    if let videoStatus {
-                        Text(videoStatus).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("coinAdStatus")
-                    }
-                } header: {
-                    Text("Free coins")
-                } footer: {
-                    Text("Earn 50 coins per completed video.")
                 }
 
                 Section {
@@ -119,15 +121,15 @@ struct CoinShopView: View {
             : AnyLayout(HStackLayout(spacing: 12))
     }
 
-    private func watchVideo() {
-        guard ads.canShowRewarded, let requestID = store.beginCoinReward() else { return }
-        videoStatus = nil
-        ads.presentRewarded(placement: .coinShop, onReward: {
-            let amount = store.claimCoinReward(requestID)
-            videoStatus = amount > 0 ? "Added \(amount) coins." : "Coins could not be saved. Please try again."
+    private func claimCoins() {
+        guard ads.canOfferReward, let requestID = store.beginCoinReward() else { return }
+        rewardStatus = nil
+        ads.requestReward(placement: .coinShop, onReward: { source in
+            let amount = store.claimCoinReward(requestID, source: source)
+            rewardStatus = amount > 0 ? "Added \(amount) coins." : "Coins could not be saved. Please try again."
         }, onDismiss: {
             store.finishReward()
-            if videoStatus == nil { videoStatus = "Complete a video to earn coins." }
+            if rewardStatus == nil && !ads.instantRewards { rewardStatus = "Complete a video to earn coins." }
         })
     }
 }

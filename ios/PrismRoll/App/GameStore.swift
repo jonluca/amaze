@@ -500,9 +500,9 @@ final class GameStore: ObservableObject {
         return id
     }
 
-    /// Called only by the ad SDK's earned-reward callback for this presentation.
+    /// Each reward request can credit the wallet once.
     @discardableResult
-    func claimCoinReward(_ id: UUID) -> Int {
+    func claimCoinReward(_ id: UUID, source: String = "rewarded_video") -> Int {
         guard isRewardPending, coinRewardRequestID == id else { return 0 }
         coinRewardRequestID = nil
         let (balance, overflow) = progress.points.addingReportingOverflow(Self.videoCoinReward)
@@ -510,7 +510,7 @@ final class GameStore: ObservableObject {
         let previous = progress
         progress.points = balance
         guard save() else { progress = previous; return 0 }
-        recordCurrencyEarned(Self.videoCoinReward, source: "rewarded_video")
+        recordCurrencyEarned(Self.videoCoinReward, source: source)
         return Self.videoCoinReward
     }
 
@@ -539,20 +539,20 @@ final class GameStore: ObservableObject {
         return .credited(amount)
     }
 
-    func applyReward(_ request: GameplayRewardRequest) {
+    func applyReward(_ request: GameplayRewardRequest, source: String = "rewarded_video") {
         guard request.runID == runID, rewardedRequestIDs.insert(request.id).inserted else { return }
         let wasFailed = isFailed
         switch request.kind {
         case .hint:
             guard request.position == run.position, request.moves == run.moves else { return }
-            showHint(source: "rewarded_video")
+            showHint(source: source)
         case .extraTime:
             guard clock != nil, !run.isComplete else { return }
             clock?.extend(by: 30)
         case .extraMoves:
             guard run.grantExtraMoves(count: 3) else { return }
         case .skip:
-            recordGameplayEvent("level_skipped", parameters: ["reason": "rewarded_video"])
+            recordGameplayEvent("level_skipped", parameters: ["reason": source])
             let next = run.level.number == Int.max ? Int.max : run.level.number + 1
             switch mode {
             case .endless: progress.endlessLevel = max(progress.endlessLevel, next)

@@ -46,9 +46,10 @@ struct CompletionView: View {
         if store.isDaily { return store.run.isComplete ? "Today’s challenge is in the books." : "A different route could be the one." }
         if store.isTimeRush {
             let progress = "\(store.timeRushMazesCompleted) of \(store.timeRushMazeCount) mazes painted."
-            return ads.canShowRewarded ? "\(progress) Add time to keep your place in the round." : progress
+            return ads.canOfferReward ? "\(progress) Add time to keep your place in the round." : progress
         }
         if store.run.isComplete { return "Every path painted. On to the next." }
+        if ads.instantRewards { return "Add moves to keep your painted paths." }
         return ads.canShowRewarded ? "Keep your painted paths with a bonus video." : "A different route could be the one."
     }
     private func primary(_ title: String, action: @escaping () -> Void) -> some View {

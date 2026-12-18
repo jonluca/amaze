@@ -9,7 +9,7 @@ struct RewardButton: View {
     let icon: String
     var body: some View {
         if isAvailable {
-            Button(action: watch) {
+            Button(action: claim) {
                 HStack(spacing: 10) {
                     if isPreparingHint {
                         ProgressView().controlSize(.small)
@@ -25,7 +25,7 @@ struct RewardButton: View {
                             Text("Finding best move")
                         } else if isIntroductoryHint {
                             Text("First 5 levels")
-                        } else {
+                        } else if !ads.instantRewards {
                             Label("Watch ad", systemImage: "play.rectangle.fill")
                         }
                     }
@@ -41,9 +41,10 @@ struct RewardButton: View {
             .tint(isIntroductoryHint ? Palette.violet : Palette.mint)
             .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 230)
             .controlSize(.regular)
-            .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || store.isRewardPending || isPreparingHint)
-            .accessibilityLabel(isIntroductoryHint ? "Free hint, first five Classic levels" : "\(kind == .hint ? "Show hint" : kind.title), Watch ad")
-            .accessibilityHint(isPreparingHint ? "Finding the shortest route from your current position." : isIntroductoryHint ? "Shows the next direction on a shortest route." : "Watch a video ad to receive this reward.")
+            .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || store.isRewardPending
+                      || (isPreparingHint && (!ads.instantRewards || store.isHintPending)))
+            .accessibilityLabel(rewardLabel)
+            .accessibilityHint(rewardHint)
             .accessibilityIdentifier("reward_\(kind.rawValue)")
         }
     }
@@ -51,12 +52,27 @@ struct RewardButton: View {
     private var isIntroductoryHint: Bool { kind == .hint && store.offersIntroductoryHints }
     private var isPreparingHint: Bool { kind == .hint && store.isPreparingOptimalHint }
 
+    private var rewardLabel: String {
+        if isIntroductoryHint { return "Free hint, first five Classic levels" }
+        let action = kind == .hint ? "Show hint" : kind.title
+        return ads.instantRewards ? action : "\(action), Watch ad"
+    }
+
+    private var rewardHint: String {
+        if isPreparingHint { return "Finding the shortest route from your current position." }
+        if isIntroductoryHint || ads.instantRewards {
+            return kind == .hint ? "Shows the next direction on a shortest route." : ""
+        }
+        return "Watch a video ad to receive this reward."
+    }
+
     private var isAvailable: Bool {
+        if kind == .skip && store.isDaily { return false }
         if isIntroductoryHint { return true }
 #if DEBUG
         if isTestHint { return true }
 #endif
-        return ads.canShowRewarded
+        return ads.canOfferReward
     }
 
 #if DEBUG
@@ -66,7 +82,13 @@ struct RewardButton: View {
     }
 #endif
 
-    private func watch() {
+    private func claim() {
+        if ads.instantRewards && kind == .hint {
+            let runID = store.runID
+            store.tick()
+            if store.runID == runID { store.showHint(source: "testflight") }
+            return
+        }
         if isIntroductoryHint { store.showHint(); return }
 #if DEBUG
         if isTestHint { store.showHint(); return }
@@ -75,12 +97,12 @@ struct RewardButton: View {
             Task { await store.prepareOptimalHint() }
             return
         }
-        guard ads.canShowRewarded else {
+        guard ads.canOfferReward else {
             ads.prepare()
             return
         }
         guard let request = store.rewardRequest(kind) else { return }
         store.beginReward()
-        ads.presentRewarded(onReward: { store.applyReward(request) }, onDismiss: { store.finishReward() })
+        ads.requestReward(onReward: { store.applyReward(request, source: $0) }, onDismiss: { store.finishReward() })
     }
 }

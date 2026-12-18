@@ -61,45 +61,47 @@ struct SettingsView: View {
                     Text("Earn achievements, compare completed mazes with friends, and keep your best scores on Game Center.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("No Ads") {
-                    if purchases.removesAds {
-                        Label("No Ads is active", systemImage: "checkmark.seal.fill")
-                            .foregroundStyle(Palette.cyan)
-                    } else if let product = purchases.product {
-                        Button {
-                            Task { await purchases.purchase() }
-                        } label: {
-                            purchaseLayout {
-                                Label("Remove between-level ads", systemImage: "sparkles")
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if dynamicTypeSize < .xxLarge { Spacer(minLength: 8) }
-                                Text(product.displayPrice).fontWeight(.bold)
-                                    .fixedSize()
+                if ads.allowsAdvertising {
+                    Section("No Ads") {
+                        if purchases.removesAds {
+                            Label("No Ads is active", systemImage: "checkmark.seal.fill")
+                                .foregroundStyle(Palette.cyan)
+                        } else if let product = purchases.product {
+                            Button {
+                                Task { await purchases.purchase() }
+                            } label: {
+                                purchaseLayout {
+                                    Label("Remove between-level ads", systemImage: "sparkles")
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if dynamicTypeSize < .xxLarge { Spacer(minLength: 8) }
+                                    Text(product.displayPrice).fontWeight(.bold)
+                                        .fixedSize()
+                                }
+                            }
+                            .disabled(purchases.isBusy)
+                            .accessibilityIdentifier("purchaseNoAds")
+                            Text("One-time purchase. Optional videos for hints, extra time, extra moves, and bonuses remain available.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(purchases.status).font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("purchaseStatus")
+                        purchaseLayout {
+                            Button("Restore purchases") { Task { await purchases.restore() } }
+                                .disabled(purchases.isBusy)
+                                .accessibilityIdentifier("restorePurchases")
+                            if dynamicTypeSize < .xxLarge { Spacer() }
+                            if purchases.isBusy { ProgressView().tint(Palette.violet) }
+                            else if purchases.product == nil && !purchases.removesAds {
+                                Button("Retry") { Task { await purchases.load() } }
                             }
                         }
-                        .disabled(purchases.isBusy)
-                        .accessibilityIdentifier("purchaseNoAds")
-                        Text("One-time purchase. Optional videos for hints, extra time, extra moves, and bonuses remain available.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text(purchases.status).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("purchaseStatus")
-                    purchaseLayout {
-                        Button("Restore purchases") { Task { await purchases.restore() } }
-                            .disabled(purchases.isBusy)
-                            .accessibilityIdentifier("restorePurchases")
-                        if dynamicTypeSize < .xxLarge { Spacer() }
-                        if purchases.isBusy { ProgressView().tint(Palette.violet) }
-                        else if purchases.product == nil && !purchases.removesAds {
-                            Button("Retry") { Task { await purchases.load() } }
+                        if purchases.removesAds {
+                            Text("Optional reward videos remain available when you choose to watch one.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if purchases.removesAds {
-                        Text("Optional reward videos remain available when you choose to watch one.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                 }
-                Section("Privacy & ads") {
+                Section(ads.allowsAdvertising ? "Privacy & ads" : "Privacy") {
                     Toggle("Share usage analytics", isOn: Binding(
                         get: { analytics.isEnabled }, set: analytics.setEnabled
                     ))
@@ -128,14 +130,18 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("supportWebsite")
                     }
-                    Text("Maze saves, coins, and collection stay on this device. Game Center syncs achievements and scores when signed in. Ads may appear between levels; reward videos are always optional.")
+                    Text("Maze saves, coins, and collection stay on this device. Game Center syncs achievements and scores when signed in.")
                         .font(.subheadline)
-                    if ads.privacyForm != nil {
-                        Button("Manage ad privacy", action: ads.presentPrivacyOptions)
-                            .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || ads.isUpdatingConsent)
-                            .accessibilityIdentifier("manageAdPrivacy")
+                    if ads.allowsAdvertising {
+                        Text("Ads may appear between levels. Reward videos are always optional.")
+                            .font(.subheadline)
+                        if ads.privacyForm != nil {
+                            Button("Manage ad privacy", action: ads.presentPrivacyOptions)
+                                .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || ads.isUpdatingConsent)
+                                .accessibilityIdentifier("manageAdPrivacy")
+                        }
+                        Text(ads.statusMessage).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(ads.statusMessage).font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
                     Text("Prism Roll · 1.0\nFind your flow. Paint your path.")

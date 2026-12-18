@@ -52,6 +52,8 @@ final class AdService: NSObject, ObservableObject {
         }
     }
 
+    @Published private var distribution: AdConfiguration.Distribution?
+    private let checkDistribution: () async -> AdConfiguration.Distribution
     private let configuration: AdConfiguration?
     private let privacy: AdPrivacy
     private let now: () -> Date
@@ -73,8 +75,10 @@ final class AdService: NSObject, ObservableObject {
     private var frequency = InterstitialFrequencyPolicy()
 
     init(configuration: AdConfiguration? = .current, now: @escaping () -> Date = Date.init,
-         analytics: (any AnalyticsRecording)? = nil, privacy: AdPrivacy = .google) {
+         analytics: (any AnalyticsRecording)? = nil, privacy: AdPrivacy = .google,
+         checkDistribution: @escaping () async -> AdConfiguration.Distribution = AdConfiguration.distribution) {
         self.configuration = configuration
+        self.checkDistribution = checkDistribution
         self.privacy = privacy
         self.now = now
         self.analytics = analytics ?? AnalyticsService.shared
@@ -82,10 +86,13 @@ final class AdService: NSObject, ObservableObject {
         if configuration == nil { rewardedAvailability = .unavailable }
     }
 
+    var allowsAdvertising: Bool { distribution == .appStore }
+    var instantRewards: Bool { distribution == .testFlight }
+    var canOfferReward: Bool { instantRewards || canShowRewarded }
     var canShowRewarded: Bool { rewardedAvailability == .ready && rewardedAd?.isFresh == true }
 
     private var canRequestAds: Bool {
-        !isPrivacyFormPresenting && privacy.currentForm() != .consent && privacy.canRequestAds()
+        allowsAdvertising && !isPrivacyFormPresenting && privacy.currentForm() != .consent && privacy.canRequestAds()
     }
 
     func setSoundEnabled(_ enabled: Bool) {
@@ -95,11 +102,7 @@ final class AdService: NSObject, ObservableObject {
     /// Call after the root view is visible, on foreground, and after level transitions.
     /// UMP is refreshed once per launch; failed requests can retry on a later call.
     func prepare() {
-        guard configuration != nil else {
-            statusMessage = "Ads are not configured. Enjoy uninterrupted play."
-            rewardedAvailability = .unavailable
-            return
-        }
+        guard distribution == nil || allowsAdvertising else { return }
         guard !isPrivacyFormPresenting, !isPresenting else { return }
         discardExpiredAds()
         if didUpdateConsent {
@@ -116,6 +119,14 @@ final class AdService: NSObject, ObservableObject {
                 isUpdatingConsent = false
                 updateRewardedAvailability()
             }
+            if distribution == nil {
+                distribution = await checkDistribution()
+            }
+            guard allowsAdvertising else { return }
+            guard configuration != nil else {
+                statusMessage = "Ads are not configured. Enjoy uninterrupted play."
+                return
+            }
             do {
                 try await privacy.refresh()
                 didUpdateConsent = true
@@ -129,9 +140,25 @@ final class AdService: NSObject, ObservableObject {
         updateRewardedAvailability()
     }
 
+    /// TestFlight uses the same reward and cleanup callbacks without a video or ad analytics.
+    func requestReward(placement: RewardedPlacement = .gameplay,
+                       onReward: @escaping (_ source: String) -> Void, onDismiss: @escaping () -> Void) {
+        if instantRewards {
+            onReward("testflight")
+            onDismiss()
+            return
+        }
+        guard allowsAdvertising else { onDismiss(); return }
+        presentRewarded(placement: placement, onReward: { onReward("rewarded_video") }, onDismiss: onDismiss)
+    }
+
     /// The callback runs only when Google's SDK reports the reward as earned.
     func presentRewarded(placement: RewardedPlacement = .gameplay,
                          onReward: @escaping () -> Void, onDismiss: @escaping () -> Void = {}) {
+        guard distribution == nil || allowsAdvertising else {
+            onDismiss()
+            return
+        }
         recordAdEvent("ad_requested", rewarded: true, placement: placement)
         discardExpiredAds()
         guard configuration != nil, !isPresenting, canRequestAds,
@@ -170,7 +197,7 @@ final class AdService: NSObject, ObservableObject {
     /// Session grace comes first, then four completions and 90 seconds after an ad.
     /// Unavailable ads never delay the next level or appear when loading finishes later.
     func presentInterstitial(onDismiss: @escaping () -> Void) {
-        guard configuration != nil, !interstitialsDisabled else {
+        guard allowsAdvertising, configuration != nil, !interstitialsDisabled else {
             onDismiss()
             return
         }
@@ -392,7 +419,7 @@ final class AdService: NSObject, ObservableObject {
 
     private func updateRewardedAvailability() {
         let availability: RewardedAdAvailability
-        if configuration == nil || isPresenting || isPrivacyFormPresenting {
+        if !allowsAdvertising || configuration == nil || isPresenting || isPrivacyFormPresenting {
             availability = .unavailable
         } else if rewardedAd?.isFresh == true && canRequestAds {
             availability = .ready

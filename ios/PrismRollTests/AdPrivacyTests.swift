@@ -1,11 +1,80 @@
 #if canImport(GoogleMobileAds)
 import Combine
 import GoogleMobileAds
+import MarketplaceKit
+import StoreKit
 import XCTest
 @testable import PrismRoll
 
 @MainActor
 final class AdPrivacyTests: XCTestCase {
+    func testOnlyConfirmedAppStoreDistributionAllowsProductionAds() throws {
+        guard #available(iOS 17.4, *) else { throw XCTSkip("AppDistributor requires iOS 17.4") }
+        XCTAssertEqual(AdConfiguration.distribution(from: .appStore), .appStore)
+        XCTAssertEqual(AdConfiguration.distribution(from: .testFlight), .testFlight)
+        XCTAssertEqual(AdConfiguration.distribution(from: .other), .unknown)
+        XCTAssertEqual(AdConfiguration.distribution(from: nil), .unknown)
+    }
+
+    func testLegacyStoreKitDistribution() {
+        XCTAssertEqual(AdConfiguration.distribution(environment: .production), .appStore)
+        XCTAssertEqual(AdConfiguration.distribution(environment: .sandbox), .testFlight)
+        XCTAssertEqual(AdConfiguration.distribution(environment: .xcode), .unknown)
+    }
+
+    func testUnknownDistributionCannotGrantInstantRewards() async {
+        let ads = AdService(configuration: nil, checkDistribution: { .unknown })
+        await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
+        XCTAssertFalse(ads.allowsAdvertising)
+        XCTAssertFalse(ads.canOfferReward)
+        var dismissed = 0
+        ads.requestReward(onReward: { _ in XCTFail("No beta or verified video") }, onDismiss: { dismissed += 1 })
+        XCTAssertEqual(dismissed, 1)
+    }
+
+    func testBetaInstallSkipsConsentAndBothAdFormatsEvenAfterEntitlementChanges() async {
+        let privacy = AdPrivacy(
+            refresh: { XCTFail("TestFlight should never request consent") },
+            currentForm: { XCTFail("TestFlight should never query ad privacy"); return nil },
+            present: { _ in XCTFail("TestFlight should never present a consent form") },
+            canRequestAds: { XCTFail("TestFlight should never check ad permissions"); return false }
+        )
+        var checks = 0
+        let ads = AdService(configuration: AdConfiguration(rewardedUnitID: "test", interstitialUnitID: "test"),
+                            privacy: privacy, checkDistribution: { checks += 1; return .testFlight })
+        var continued = 0
+        await waitForCompletion(ads.$isUpdatingConsent) {
+            ads.prepare()
+            ads.prepare()
+            XCTAssertFalse(ads.allowsAdvertising)
+            XCTAssertFalse(ads.canOfferReward)
+            ads.presentInterstitial { continued += 1 }
+            XCTAssertEqual(continued, 1)
+        }
+        ads.interstitialsDisabled = true
+        ads.interstitialsDisabled = false
+        ads.prepare()
+        ads.presentPrivacyOptions()
+        ads.presentInterstitial { continued += 1 }
+        ads.presentRewarded(onReward: { XCTFail("No video was watched") }, onDismiss: { continued += 1 })
+        XCTAssertEqual(continued, 3)
+        XCTAssertEqual(checks, 1)
+        XCTAssertFalse(ads.allowsAdvertising)
+        XCTAssertFalse(ads.isUpdatingConsent)
+        XCTAssertNil(ads.privacyForm)
+        XCTAssertFalse(ads.isPresenting)
+        XCTAssertFalse(ads.canShowRewarded)
+        XCTAssertTrue(ads.canOfferReward)
+        for placement in [AdService.RewardedPlacement.gameplay, .completionBonus, .coinShop] {
+            var callbacks = [String]()
+            ads.requestReward(placement: placement, onReward: { callbacks.append($0) },
+                              onDismiss: { callbacks.append("dismiss") })
+            XCTAssertEqual(callbacks, ["testflight", "dismiss"])
+            XCTAssertFalse(ads.isPresenting)
+        }
+        XCTAssertEqual(ads.rewardedAvailability, .unavailable)
+    }
+
     func testRequiredConsentWaitsForSettingsAndNeverInterruptsPlay() async {
         var form: AdPrivacy.Form? = .consent
         var presentations: [AdPrivacy.Form] = []
@@ -20,15 +89,17 @@ final class AdPrivacyTests: XCTestCase {
             canRequestAds: { false }
         )
         let ads = AdService(configuration: AdConfiguration(rewardedUnitID: "test", interstitialUnitID: "test"),
-                            privacy: privacy)
+                            privacy: privacy, checkDistribution: { .appStore })
         await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
+        XCTAssertTrue(ads.allowsAdvertising)
+        XCTAssertFalse(ads.canOfferReward)
         XCTAssertEqual(ads.privacyForm, .consent)
         XCTAssertFalse(ads.isPrivacyFormPresenting)
         XCTAssertEqual(ads.rewardedAvailability, .unavailable)
         var continued = 0
         ads.prepare()
         ads.presentInterstitial { continued += 1 }
-        ads.presentRewarded(onReward: { XCTFail("No reward without a video") }, onDismiss: { continued += 1 })
+        ads.requestReward(onReward: { _ in XCTFail("No reward without a video") }, onDismiss: { continued += 1 })
         XCTAssertEqual(continued, 2)
         XCTAssertEqual(refreshes, 1)
         XCTAssertTrue(presentations.isEmpty)
@@ -49,7 +120,7 @@ final class AdPrivacyTests: XCTestCase {
             canRequestAds: { false }
         )
         let ads = AdService(configuration: AdConfiguration(rewardedUnitID: "test", interstitialUnitID: "test"),
-                            privacy: privacy)
+                            privacy: privacy, checkDistribution: { .appStore })
         await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
         XCTAssertNil(ads.privacyForm)
         XCTAssertFalse(ads.isPrivacyFormPresenting)

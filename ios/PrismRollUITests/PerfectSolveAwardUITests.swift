@@ -2,6 +2,25 @@ import XCTest
 
 final class PerfectSolveAwardUITests: XCTestCase {
     @MainActor
+    func testTestFlightCompletionBonusIsInstantAndCanOnlyBeClaimedOnce() {
+        continueAfterFailure = false
+        let app = launch(testFlight: true)
+        _ = solveFirstMaze(app)
+        assertNextLevel(app)
+        app.tabBars.buttons["Levels"].tap()
+        let bonus = app.buttons["completionBonus_endless_1"]
+        XCTAssertTrue(bonus.waitForExistence(timeout: 5))
+        XCTAssertFalse(bonus.label.localizedCaseInsensitiveContains("Watch ad"))
+        bonus.tap()
+        XCTAssertFalse(bonus.exists)
+        app.tabBars.buttons["Play"].tap()
+        XCTAssertEqual(app.buttons["pointsBalance"].label, "100 coins")
+        app.tabBars.buttons["Levels"].tap()
+        XCTAssertTrue(app.buttons["journeyLevel_1"].waitForExistence(timeout: 5))
+        XCTAssertFalse(bonus.exists)
+    }
+
+    @MainActor
     func testOptimalFirstMazeAdvancesAutomaticallyAndKeepsItsAward() {
         let app = launch()
         let moves = solveFirstMaze(app)
@@ -61,9 +80,10 @@ final class PerfectSolveAwardUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch() -> XCUIApplication {
+    private func launch(testFlight: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--uitesting"]
+        if testFlight { app.launchArguments.append("--simulate-testflight") }
         app.launch()
         XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
         XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level 1")

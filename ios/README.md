@@ -110,6 +110,8 @@ The build 3 polish checkpoint passed 69 unit/state tests in `PolishTests-2`, the
 
 ## Advertising setup
 
+TestFlight players can use hints, skips, extra time, extra moves, and coin rewards without watching ads. Automatic ads and ad consent are disabled in TestFlight. Use `--simulate-testflight` in Debug to test this behavior.
+
 Debug uses Google's official test ad units. Release is configured with verified publisher-owned app, rewarded, and interstitial identifiers and rejects Google's sample identifiers. Every ad request asks for non-personalized ads; publisher first-party ID and personalization are disabled, and restricted data processing is enabled globally. Published regional messages select Google, but this does not imply Google-only worldwide demand. See [Ads/README.md](PrismRoll/Ads/README.md) for exact keys and configuration and [VALIDATION.md](VALIDATION.md) for US and European consent results.
 
 Version 1.0.0 (12) is now live on the App Store. Full ad serving also requires AdMob store linking, app-ads.txt verification, and Google readiness approval; public availability alone does not verify those account settings or establish the cause of every no-fill response. [Google app readiness](https://support.google.com/admob/answer/10564477?hl=en), [app verification](https://support.google.com/admob/answer/14538460?hl=en).

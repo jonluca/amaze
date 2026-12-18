@@ -1,5 +1,7 @@
-/// Offline native proofs for the first 1,000 Classic boards. Counts are bundled
-/// with exact geometry, so level-generation changes fall back to a fresh proof.
+import Foundation
+
+/// Offline native proofs for the first 1,000 Classic boards. Both counts and
+/// routes require exact geometry, so level changes fall back to a fresh proof.
 enum MazePerfectMoveCatalog {
     struct Entry: Sendable {
         let width: Int
@@ -37,5 +39,23 @@ enum MazePerfectMoveCatalog {
         }
         guard masks == (entry.mask0, entry.mask1, entry.mask2, entry.mask3) else { return nil }
         return entry.minimumMoves
+    }
+
+    // Swift initializes this only on the first matching route request.
+    private static let packedRoutes = Data(base64Encoded: encodedRoutes, options: .ignoreUnknownCharacters)
+    private static let directions: [MoveDirection] = [.up, .down, .left, .right]
+
+    /// Decode exactly the proved move count, then replay using the game rules
+    /// before any directions or suffixes can enter the cache.
+    static func optimalRoute(for level: MazeLevel) -> [MoveDirection]? {
+        guard let minimum = minimumMoves(for: level), minimum <= routeStride * 4,
+              let bytes = packedRoutes, bytes.count == routeStride * entries.count else { return nil }
+        let offset = (level.number - 1) * routeStride
+        let route = (0..<minimum).map { move in
+            let byte = bytes[offset + move / 4]
+            return directions[Int((byte >> (2 * (move % 4))) & 3)]
+        }
+        var run = MazeRun(level: level)
+        return run.installOptimalRoute(route) ? route : nil
     }
 }

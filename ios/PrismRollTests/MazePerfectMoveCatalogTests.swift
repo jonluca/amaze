@@ -3,12 +3,19 @@ import XCTest
 @testable import PrismRoll
 
 final class MazePerfectMoveCatalogTests: XCTestCase {
-    func testEveryCanonicalClassicLevelThroughOneThousandHasAProvenCount() {
+    func testEveryCanonicalClassicRouteCompletesAtItsProvenCount() throws {
         for number in 1...1_000 {
             let level = MazeLevel.generate(number: number, mode: .endless)
             let minimum = MazePerfectMoveCatalog.minimumMoves(for: level)
             XCTAssertNotNil(minimum, "Missing canonical Classic level \(number)")
             XCTAssertGreaterThan(minimum ?? 0, 0, "Invalid count for Classic level \(number)")
+            let route = try XCTUnwrap(MazePerfectMoveCatalog.optimalRoute(for: level), "Level \(number)")
+            XCTAssertEqual(route.count, minimum)
+            var run = MazeRun(level: level)
+            for direction in route {
+                XCTAssertFalse(run.move(direction, recomputeFallbackHint: false).isEmpty, "Level \(number)")
+            }
+            XCTAssertTrue(run.isComplete, "Level \(number)")
         }
     }
 
@@ -67,6 +74,7 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
         for level in altered {
             XCTAssertNil(MazePerfectMoveCatalog.minimumMoves(for: level),
                          "A catalog number alone cannot prove a different board")
+            XCTAssertNil(MazePerfectMoveCatalog.optimalRoute(for: level))
         }
         XCTAssertNil(MazePerfectMoveCatalog.minimumMoves(for: MazeLevel.generate(number: 1_001, mode: .endless)))
     }
@@ -78,6 +86,8 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
                                  solution: [.up, .up], moveLimit: 1, timeLimit: 0.001,
                                  coinCells: [level.start])
         XCTAssertEqual(MazePerfectMoveCatalog.minimumMoves(for: modified), 38)
+        XCTAssertEqual(MazePerfectMoveCatalog.optimalRoute(for: modified),
+                       MazePerfectMoveCatalog.optimalRoute(for: level))
     }
 
     func testEveryPartOfTheFullSizeOccupancyMaskMustMatch() {
@@ -91,7 +101,7 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
         }
     }
 
-    func testCatalogCountIsInstantButDoesNotPretendToSupplyAnOptimalRoute() async {
+    func testOpeningHintAndItsSuffixesUseBundledProofWithoutNativeWork() async {
         let recorder = NativeCallRecorder()
         let cache = MazeMinimumMoveCache(solver: { level, position, painted in
             recorder.solve(level: level, position: position, painted: painted)
@@ -107,13 +117,35 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
 
         guard case let .optimal(moves, route) = await cache.solution(
             for: level, position: level.start, painted: [level.start]
-        ) else { return XCTFail("Native guidance must still compute a proved route") }
-        XCTAssertEqual(recorder.callCount, 1)
+        ) else { return XCTFail("Missing bundled proof") }
+        XCTAssertEqual(recorder.callCount, 0)
         XCTAssertEqual(moves, 8)
         XCTAssertEqual(route.count, 8)
         var run = MazeRun(level: level)
-        for direction in route { run.move(direction) }
+        for (index, direction) in route.enumerated() {
+            run.move(direction)
+            let suffix = await cache.cachedSolution(for: level, position: run.position, painted: run.painted)
+            XCTAssertEqual(suffix, .optimal(moves: moves - index - 1, route: Array(route.dropFirst(index + 1))))
+        }
         XCTAssertTrue(run.isComplete)
+    }
+
+    func testReturnToStartWithMorePaintDoesNotUseBundledOpening() async {
+        let recorder = NativeCallRecorder()
+        let cache = MazeMinimumMoveCache(solver: { level, position, painted in
+            recorder.solve(level: level, position: position, painted: painted)
+        })
+        let level = MazeLevel.generate(number: 1, mode: .endless)
+        var run = MazeRun(level: level)
+        run.move(.down)
+        run.move(.up)
+        XCTAssertEqual(run.position, level.start)
+        XCTAssertGreaterThan(run.painted.count, 1)
+        guard case let .optimal(_, route) = await cache.solution(
+            for: level, position: run.position, painted: run.painted
+        ) else { return XCTFail("Missing current-state proof") }
+        XCTAssertEqual(recorder.callCount, 1)
+        XCTAssertTrue(run.installOptimalRoute(route))
     }
 
     func testCancelledCatalogMinimumRequestDoesNotStartNativeWork() async {
@@ -128,6 +160,14 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
         }
         let result = await request.value
         XCTAssertNil(result)
+        let opening = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await cache.solution(for: level, position: level.start, painted: [level.start])
+        }
+        let cancelled = await opening.value
+        let cached = await cache.cachedSolution(for: level, position: level.start, painted: [level.start])
+        XCTAssertNil(cancelled)
+        XCTAssertNil(cached)
         XCTAssertEqual(recorder.callCount, 0)
     }
 

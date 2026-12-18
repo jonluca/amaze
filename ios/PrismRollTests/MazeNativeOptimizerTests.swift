@@ -65,6 +65,19 @@ final class MazeNativeOptimizerTests: XCTestCase {
         }
     }
 
+    func testCorrectedClassicOptimaWithAndWithoutGeneratedHints() {
+        // The original catalog stored legal routes one swipe too long on
+        // these boards. An independent CP-SAT flow model proved the minima.
+        for (number, minimum) in [(471, 88), (603, 90), (811, 86)] {
+            let level = MazeLevel.generate(number: number, mode: .endless)
+            XCTAssertEqual(MazePerfectMoveCatalog.minimumMoves(for: level), minimum)
+            assertOptimal(level, expected: minimum)
+            let unhinted = board(width: level.width, height: level.height,
+                                 cells: level.openCells, start: level.start)
+            assertOptimal(unhinted, expected: minimum, context: "Classic \(number) without a hint")
+        }
+    }
+
     func testStoredHintsCannotConstrainTheProvedMinimum() {
         let cells = Set((0..<2).flatMap { row in
             (0..<2).map { GridCell(row: row, column: $0) }

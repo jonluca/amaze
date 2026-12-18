@@ -2,6 +2,7 @@
 """Independently replay saved Classic routes and compare the bundled Swift table."""
 
 import argparse
+import base64
 import json
 from pathlib import Path
 import re
@@ -15,6 +16,7 @@ SWIFT_ENTRY = re.compile(
     r"mask2: (0x[0-9a-f]+), mask3: (0x[0-9a-f]+), "
     r"minimumMoves: (\d+)\), // Level (\d+)"
 )
+SWIFT_ROUTES = re.compile(r'static let routeStride = (\d+)\s+static let encodedRoutes = """(.*?)"""', re.S)
 
 
 def require(condition: bool, message: str) -> None:
@@ -53,8 +55,15 @@ def verify_route(entry: dict) -> tuple:
 
 
 def verify_swift(entries: list[dict], path: Path) -> None:
-    matches = SWIFT_ENTRY.findall(path.read_text())
+    source = path.read_text()
+    matches = SWIFT_ENTRY.findall(source)
     require(len(matches) == len(entries), "Swift table does not contain the exact number of proof entries")
+    routes = SWIFT_ROUTES.search(source)
+    require(routes is not None, "Missing bundled routes")
+    stride = int(routes.group(1))
+    require(stride == (max(entry["minimumMoves"] for entry in entries) + 3) // 4, "Invalid route stride")
+    packed = base64.b64decode("".join(routes.group(2).split()), validate=True)
+    require(len(packed) == stride * len(entries), "Incorrect bundled route length")
     for proof, fields in zip(entries, matches, strict=True):
         grid = proof["grid"]
         expected_masks = [0] * 4
@@ -64,6 +73,13 @@ def verify_swift(entries: list[dict], path: Path) -> None:
         expected = (grid["width"], grid["height"], grid["startIndex"], *expected_masks,
                     proof["minimumMoves"], proof["number"])
         require(actual == expected, f"Swift geometry/count differs from proof: {proof['number']}")
+        offset = (proof["number"] - 1) * stride
+        bits = int.from_bytes(packed[offset:offset + stride], "little")
+        for direction in proof["route"]:
+            require(("up", "down", "left", "right")[bits & 3] == direction,
+                    f"Swift direction differs from proof: {proof['number']}")
+            bits >>= 2
+        require(bits == 0, f"Nonzero route padding: {proof['number']}")
 
 
 def main() -> None:

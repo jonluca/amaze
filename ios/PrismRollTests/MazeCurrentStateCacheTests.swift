@@ -3,7 +3,7 @@ import XCTest
 
 final class MazeCurrentStateCacheTests: XCTestCase {
     func testTwoRealNativeProofsCanRunConcurrently() async {
-        let cache = MazeMinimumMoveCache()
+        let cache = MazeMinimumMoveCache(useBundledRoutes: false)
         let medium = MazeLevel.generate(number: 16, mode: .endless)
         let large = MazeLevel.generate(number: 100, mode: .endless)
         async let mediumSolution = cache.solution(for: medium, position: medium.start, painted: [medium.start])
@@ -58,6 +58,29 @@ final class MazeCurrentStateCacheTests: XCTestCase {
         XCTAssertEqual(minimum(differentPosition), 1)
         let originalAgain = await cache.cachedSolution(for: level, position: origin, painted: [origin])
         XCTAssertEqual(minimum(originalAgain), 3)
+    }
+
+    func testCachedPaintMaskDistinguishesAllWordsAndRejectsOutOfRangeCoordinates() async {
+        let cache = MazeMinimumMoveCache()
+        let level = MazeLevel.generate(number: 100, mode: .endless)
+        let complete = await cache.solution(for: level, position: level.start, painted: level.openCells)
+        XCTAssertEqual(complete, .optimal(moves: 0, route: []))
+        for word in 0..<4 {
+            guard let cell = level.openCells.first(where: { $0.row / 4 == word && $0 != level.start }) else {
+                return XCTFail("Expected a painted cell in word \(word)")
+            }
+            let missing = level.openCells.subtracting([cell])
+            let partial = await cache.cachedSolution(for: level, position: level.start, painted: missing)
+            XCTAssertNil(partial)
+            // Flattening without a bounds check would give this cell the same bit.
+            let alias = GridCell(row: cell.row + 1, column: cell.column - 16)
+            let invalid = await cache.solution(for: level, position: level.start, painted: missing.union([alias]))
+            XCTAssertNil(invalid)
+        }
+        let outside = GridCell(row: Int.max, column: Int.min)
+        let invalid = await cache.cachedSolution(for: level, position: level.start,
+                                                 painted: level.openCells.union([outside]))
+        XCTAssertNil(invalid)
     }
 
     func testCompletedCurrentStateDoesNotOverwriteTheInitialPerfectTarget() async {

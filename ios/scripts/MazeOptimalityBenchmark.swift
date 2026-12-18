@@ -8,12 +8,13 @@ import Foundation
 @main
 struct MazeOptimalityBenchmark {
     static func main() async throws {
-        if CommandLine.arguments.contains("--catalog-only") {
-            try benchmarkBundledCatalog()
+        let openingHints = CommandLine.arguments.contains("--opening-hints")
+        if openingHints || CommandLine.arguments.contains("--catalog-only") {
+            try await benchmarkBundledCatalog(openingHints: openingHints)
             return
         }
         let currentStateOnly = CommandLine.arguments.contains("--current-state-only")
-        let reference: [(number: Int, minimum: Int)] = [
+        let sample: [(number: Int, minimum: Int)] = [
             (1, 8),
             (2, 19),
             (3, 17),
@@ -126,11 +127,25 @@ struct MazeOptimalityBenchmark {
             (1000000000, 89),
             (Int.max, 92)
         ]
+        // Catalog replay alone cannot detect a legal route that is too long.
+        // Reprove the counts with normal gameplay hints, bypassing all caches.
+        let reproveCatalog = CommandLine.arguments.contains("--reprove-catalog")
+        var reference = sample
+        if reproveCatalog {
+            precondition(!currentStateOnly && MazePerfectMoveCatalog.entries.count == 1_000)
+            reference = MazePerfectMoveCatalog.entries.enumerated().map { index, entry in
+                (index + 1, entry.minimumMoves)
+            }
+        }
         let clock = ContinuousClock()
         var results: [[String: Any]] = []
         var proved = 0
         for item in currentStateOnly ? [] : reference {
             let level = MazeLevel.generate(number: item.number, mode: .endless)
+            if reproveCatalog {
+                precondition(MazePerfectMoveCatalog.minimumMoves(for: level) == item.minimum,
+                             "Grid mismatch for level \(item.number)")
+            }
             let start = clock.now
             guard let minimum = MazeOptimality.minimumMoves(for: level) else {
                 fatalError("No exact result for level \(item.number)")
@@ -156,8 +171,12 @@ struct MazeOptimalityBenchmark {
         }
     }
 
-    private static func benchmarkBundledCatalog() throws {
+    private static func benchmarkBundledCatalog(openingHints: Bool) async throws {
         let clock = ContinuousClock()
+        let measurement = openingHints ? "opening-hint" : "bundled-count"
+        let cache = MazeMinimumMoveCache(solver: { _, _, _ in
+            fatalError("An opening hint unexpectedly started a native proof")
+        })
         var results: [[String: Any]] = []
         var lookupTimes: [Double] = []
         for number in 1...1_000 {
@@ -166,16 +185,26 @@ struct MazeOptimalityBenchmark {
             guard let minimum = MazePerfectMoveCatalog.minimumMoves(for: level) else {
                 fatalError("Missing bundled count for canonical Classic level \(number)")
             }
-            let elapsed = milliseconds(start.duration(to: clock.now))
+            let elapsed: Double
+            if openingHints {
+                let hintStart = clock.now
+                let solution = await cache.solution(for: level, position: level.start, painted: [level.start])
+                elapsed = milliseconds(hintStart.duration(to: clock.now))
+                guard case let .optimal(moves, route) = solution, moves == minimum, route.count == minimum
+                else { fatalError("Missing opening hint for level \(number)") }
+                verify(route: route, level: level, position: level.start, painted: [level.start])
+            } else {
+                elapsed = milliseconds(start.duration(to: clock.now))
+            }
             lookupTimes.append(elapsed)
             results.append([
-                "measurement": "bundled-count", "level": number,
+                "measurement": measurement, "level": number,
                 "minimum": minimum, "milliseconds": elapsed
             ])
         }
         lookupTimes.sort()
         let summary: [String: Any] = [
-            "measurement": "bundled-count-summary", "levels": lookupTimes.count,
+            "measurement": "\(measurement)-summary", "levels": lookupTimes.count,
             "medianMilliseconds": lookupTimes[lookupTimes.count / 2],
             "p95Milliseconds": lookupTimes[Int(Double(lookupTimes.count - 1) * 0.95)],
             "maximumMilliseconds": lookupTimes.last!
@@ -193,7 +222,8 @@ struct MazeOptimalityBenchmark {
         var results: [[String: Any]] = []
         for (number, reference) in [(1, 8), (16, 38), (100, 90), (1_000, 88), (Int.max, 92)] {
             let level = MazeLevel.generate(number: number, mode: .endless)
-            let cache = MazeMinimumMoveCache()
+            // The opening-hints benchmark measures offline lookup separately.
+            let cache = MazeMinimumMoveCache(useBundledRoutes: false)
             let initialStart = clock.now
             guard case let .optimal(moves, route) = await cache.solution(
                 for: level, position: level.start, painted: [level.start]

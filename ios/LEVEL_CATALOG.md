@@ -30,11 +30,11 @@ python3 ios/scripts/verify_perfect_counts.py
 
 ## Perfect counts and progress
 
-The first 1,000 Classic levels bundle exact native minimum counts, matched against
-the complete grid and starting cell before use. Live optimal directions are
-prepared asynchronously from the actual position and painted tiles. Gameplay
-never waits for a proof. Counts are accepted only after an exact optimum and a
-legal completing route have been verified.
+The first 1,000 Classic levels bundle exact minimum counts and shortest routes,
+matched against the complete grid and starting cell before use. At an untouched
+start, the app replays the route before caching it and its optimal suffixes.
+Uncached positions and paint patterns trigger a background proof. Gameplay
+never waits for a proof.
 
 The Levels tab shows completion checkmarks, best moves, and crowns for verified
 optimal runs. Progress records use mode and level number, with a stage index for

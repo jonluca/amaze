@@ -26,7 +26,28 @@ The goal is to completely cover the board in paint.
 The game itself is trivial (and in fact I wish it was harder, perhaps a limitation on the number of moves, or the amount of paint you can lay down, or a timer). So trivial, in fact, that I recreated it in javascript to play around with it. I adapted some of the code from [here](http://jsfiddle.net/n8j1s/4y22135r/) and made it a little more functional and changed it to Amaze!!!.  
 
 
-## Goal
+## Python solver
+
+The Python solver now finds a shortest sequence of swipes. Run `python3 amaze.py`
+with NumPy, NetworkX and termcolor installed to replay the example in **31 swipes**.
+
+For a custom board, set `game.board` on an `AmazeGame(size)` instance using 0 for
+walls, 1 for unpainted cells, 2 for the ball and 3 for painted cells. Call
+`game.solve_bfs()` to get a list of stops including the start, or `None` if no
+route covers the board. You can solve again after `make_move()`. Call
+`generate_graph()` after editing the layout or relocating the ball manually.
+
+Each swipe costs one move and paints every cell it crosses. If avoiding cell A
+makes cell B unreachable, any route that paints B also paints A. The solver
+uses this rule to reduce the example's 101 unpainted cells to 7 requirements.
+Breadth-first search packs the current stop and the remaining requirements
+into one integer, so a route can revisit a stop with different paint coverage.
+The number of states can still grow exponentially on large boards.
+
+The legacy `solve_dfs()` returns a walk between stops on some impossible
+boards, so use `solve_bfs()` to check solvability.
+
+## Original notes
 
 I wanted to see how easy it would be to build an AI that would A) solve the puzzle and B) see if I could find a way to actually find the *optimal* solution. The latter seems significantly more difficult than the former.
 

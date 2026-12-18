@@ -1,16 +1,15 @@
 # Exact native move optimization
 
-`MazeOptimality` now calls the native HiGHS integer optimizer through
-`MazeNativeOptimizer` and the source-built `CPrismOptimizer` package. Every
-supported board uses the same exact model, regardless of its level number or
-difficulty. There is no time, search-node, or difficulty cutoff and no
-approximate target. Work continues until the optimum is proved, the caller
-cancels, or a failure is reported.
+`MazeOptimality` calls `MazeNativeOptimizer` and the source-built
+`CPrismOptimizer` package. Small states use breadth-first search and larger
+ones use HiGHS with connectivity cuts. Both algorithms minimize swipes.
+There is no time, search-node, or difficulty cutoff. Work continues until
+the optimum is proved, the caller cancels, or a failure is reported.
 
-## Bundled Classic perfect counts
+## Bundled Classic perfect counts and hints
 
-The first **1,000 Classic levels** bundle their already-proved starting move
-counts in `MazePerfectMoveCatalog+Generated.swift`. `MazePerfectMoveCatalog`
+The first **1,000 Classic levels** bundle their proved starting counts
+and optimal routes in `MazePerfectMoveCatalog+Generated.swift`. `MazePerfectMoveCatalog`
 checks the mode, level number, dimensions, starting position and exact 256-cell
 occupancy mask before returning a count. These in-memory lookups perform no
 level generation, file access or native optimization, so a canonical level's
@@ -25,19 +24,18 @@ Across all 1,000 Classic levels in the Release lookup benchmark, the median was
 **1.292 µs**, p95 **1.708 µs**, and maximum **0.032667 ms**, excluding generation.
 These are measured development-Mac lookup times, not device latency guarantees.
 
-The offline counts do not stand in for move directions. An optimal hint still
-comes from a native route proof for the actual current position and painted
-cells. Other modes, levels beyond 1000, and any board whose geometry or start
-differs from the recorded Classic catalog continue through the exact solver.
-Changes to route hints, move allowances, timers or coin placement do not alter
-the grid's minimum.
+The generator packs four directions per byte, with the first swipe in the low
+bits. The current maximum of 100 moves requires 25 bytes per level, or 25,000
+bytes for the entire catalog before Base64 encoding. The first route request
+decodes the block lazily. A count lookup never decodes it.
 
-The native proof records and independent route-validation evidence are retained
-under `ios/Validation/PerfectCounts/`. Tests check all 1,000 canonical lookups,
-independent reference counts and current native proofs, fresh native proofs spread
-through the later catalog, and rejection of mismatched boards. Separate cache
-tests verify that perfect-count lookup starts no native work while requesting
-move directions still requires a proved route.
+The cache uses the bundled route only at the exact start with just that cell
+painted. It replays all directions through the game rules before indexing
+the route and its optimal suffixes. A player returning to the starting stop
+with more paint needs a different proof. On a cache miss, other states,
+unrecognized boards and malformed routes go to the native solver.
+The independent validator compares every direction to the proof records
+in `ios/Validation/PerfectCounts/`.
 
 ## Model and correctness
 
@@ -54,68 +52,97 @@ problem infeasible. A complete paint set has a zero-move optimum. Invalid
 positions and paint outside the board are rejected before native search.
 
 For every edge `e`, the integer variable `x[e] >= 0` counts its traversals.
-Minimize `sum(x[e])`, subject to:
+The model minimizes `sum(x[e])` under three constraints.
 
-1. **Coverage:** for every initially unpainted cell, the sum of traversals of
-   edges painting it is at least one. If the edges painting cell A are a subset
-   of those painting B, A's constraint already ensures B; redundant constraints
-   are removed.
-2. **One open or closed walk:** outgoing minus incoming traversal counts is
-   between zero and one at the start, and between minus one and zero elsewhere.
-   Integrality and total balance allow one endpoint, or a return to the start.
-3. **Connectivity:** continuous flow travels only along selected edges, with
-   `0 <= f[e] <= U*x[e]`. Every non-start node consumes one unit for each
-   selected departure: `incoming(f) - outgoing(f) = outgoing(x)`. This forces
-   all selected departures to be reachable from the start and rules out
-   disconnected cycles masquerading as a solution.
+1. **Coverage** requires at least one traversal over each unpainted cell.
+   If every edge painting A also paints B, A's constraint already ensures B
+   and the model can omit B.
+2. **Balance** limits departures minus arrivals to zero or one at the start
+   and minus one or zero elsewhere. This allows a single endpoint or a
+   return to the start.
+3. **Connectivity** requires each remaining cell to be reachable using the
+   selected edges. For each cell in turn, temporarily redirect the edges
+   that paint it to a virtual sink. The prefix of any covering walk through its
+   first swipe over that cell reaches the sink. Every cut separating the start
+   from this sink must therefore have at least one outgoing traversal.
 
-Every legal covering route within the valid upper bound satisfies these
-constraints. Conversely, their
-integer traversal counts form a connected Euler trail from the start;
-Hierholzer's algorithm reconstructs its swipe order. Coverage then makes that
-trail a complete solution. Thus the model's minimum equals the game's minimum.
-It optimizes corridor traversal counts instead of enumerating painted subsets.
+The solver adds only violated connectivity constraints. It first solves the
+continuous relaxation, using the current traversal values as edge capacities.
+If less than one unit of flow can reach a sink, the residual graph identifies
+cuts with capacity below one. Each new row includes every edge across the cut,
+even edges currently assigned zero. The solver adds the rows in a batch and
+checks for new cuts throughout the search. The model has one variable per
+swipe edge.
 
-`U` is a valid route-length upper bound, not a computational budget. A supplied
+For integer counts, each required cell must have a painting edge reachable
+from the start. By balance, any disconnected component consists of cycles.
+Removing those cycles leaves a covering walk and strictly lowers the objective,
+so an optimum has none. Hierholzer's algorithm reconstructs the Euler trail.
+Even if a cut were missed, a replayable trail matching the model's proved
+lower bound still certifies the true minimum, since every legal walk satisfies
+every cut.
+
+`U` bounds the length of a shortest route. A supplied
 hint contributes only after replay proves it finishes the current state. Native
 greedy routes with four directional tie orders can also tighten the bound after
 replay. Otherwise use `N*R`, where N is the number of reachable stops and R the
-number of unpainted cells: there are at most R first-paint events, and a segment between them can
-have its repeated-position loops removed. This bounds some shortest covering
+number of unpainted cells. There are at most R first-paint events. Between
+them, repeated-position loops can be removed. This bounds some shortest covering
 walk even when the graph is not strongly connected. The game's maximum 16×16
 board therefore needs at most 65,280 route slots. Invalid hints never change
 the answer or cause an otherwise solvable board to be rejected.
 
 ## Exact search and response time
 
-When the reduced coverage requirements and reachable stop positions fit in at
-most 2²⁰ theoretical states, native breadth-first search finds the minimum
-directly. Its mask tracks the inclusion-minimal coverage requirements rather
-than every painted tile, and each edge still costs one swipe. This is an exact
-fast path, particularly useful after much of the board is painted. Larger
-states use the uncapped integer model above. Sparse constraint assembly and
-validated feasible route bounds reduce its setup and proof work; heuristic
-routes never become answers without an optimality proof.
+For breadth-first search the solver also removes requirements implied by
+reachability. Temporarily block all swipes that paint A. If some other required
+cell B becomes unreachable from the current stop, every route painting B must
+paint A. The solver can drop A from the search mask. Removing requirements one
+at a time keeps a representative when two cells imply each other.
+
+When the number of reachable stops times the number of possible masks fits
+in 2²⁰ states, breadth-first search finds the minimum directly. Each edge
+costs one swipe. This is particularly useful after much of a board is painted.
+Larger problems use the integer model above, retaining the coverage rows
+before the reachability reduction to strengthen its continuous relaxation.
+Flow checks need only the independent requirements. Every path to a cell
+also reaches each prerequisite, so a flow can be truncated at the first
+swipe over that prerequisite. An initial traversal of edges with capacity
+at least one also identifies requirements that already have enough flow.
+
+The native branch-and-cut search reuses one HiGHS simplex basis and the
+connectivity cuts across branches. It splits a fractional edge count into
+two disjoint integer ranges at its floor. Both branches are searched unless
+a certified lower bound rules out a shorter route.
+
+To check a bound, the solver rounds the LP row multipliers `y` to fixed
+point and writes the objective as `y(Ax) + (c − yA)x`. Minimizing each term
+over the corresponding row or column bounds gives a lower bound for any
+choice of multipliers. The solver evaluates it using 128-bit integers and
+rounds up only because swipe counts are integral. For an infeasible branch,
+a positive lower bound on the zero objective certifies a contradiction.
+
+If a certificate is unavailable, or after 512 LP solves or 64 recursion
+levels, the solver restarts the complete problem in the uncapped HiGHS
+integer optimizer. The restart discards branch restrictions. It may reuse
+a shorter route after replay to tighten the upper bound.
 
 ## Accepting a proof
 
 HiGHS runs serially with unlimited time and node settings, zero relative and
-absolute MIP gaps, and feasibility tolerances of `1e-8`. A result is accepted
-only when the solver reports optimality, the traversal counts are integral,
+absolute MIP gaps, and feasibility tolerances of `1e-8`. The fallback accepts
+a result only when HiGHS reports optimality, the traversal counts are integral,
 and the reconstructed integer route length agrees with both its objective and
 the conservatively rounded global lower bound. C++ replays the route against
 the graph; Swift independently replays every direction through the game's
 cell-by-cell slide rules and checks completion at the reported move count.
 An incumbent alone cannot supply a perfect target or crown.
 
-The actor cache holds proved routes for 32 recent grids. A state lookup includes
-the current position and exact paint set; revisiting a stop with different paint
-cannot reuse the wrong answer. When a route is proved, its state suffixes are
-cached immediately, up to 256 moves ahead for unusually long routes. Every
-suffix is also optimal: a shorter
-completion from any intermediate state would shorten the original proved
-route. Following optimal guidance therefore reuses proof without another
-optimization. A deviation triggers an exact solve from the new state.
+The actor cache holds proved routes for 32 recent grids. A state key contains
+the stop and a 256-bit paint mask. Each coordinate is checked before setting
+its bit. The cache indexes up to 256 suffixes by updating the mask as it
+replays the route. Every suffix is optimal because a shorter completion
+would shorten the original proved route.
 
 Each grid retains at most 512 indexed states and 65,536 directions of shared
 route buffers. Suffixes share a proved route's storage; whole older proofs are
@@ -162,66 +189,58 @@ optional HiPO providers and GPU support are disabled.
 
 ## Validation and reproduction
 
-The final Release benchmark proved **111/111** canonical levels, matching the
-independent SciPy flow reference: levels 1–100, 150, 200, 250, 500, 1000, 1001,
-10000, 100000, 1000000, 1000000000 and `Int.max`. Representative minima are
-Level 16: **38**, Level 50: **58**, Level 100: **90**, and Level 1000: **88**.
+The standard Release benchmark proves 111 minima across levels 1–100,
+150, 200, 250, 500, 1000, 1001, 10000, 100000, 1000000, 1000000000 and
+`Int.max`. It also checks all 321 cached suffixes on five sample routes and
+replays cold halfway and detour solutions. These measurements include
+native proof and replay and exclude level generation. The app can still look
+up a bundled starting count without running the search.
 
-An independent literal-grid breadth-first oracle also checked all **2,304**
-nonempty 3×3 board/start combinations: **934 solvable** and **1,370 infeasible**,
-with complete agreement. Tests cover invalid hints, cancellation, route-buffer
-bounds, cache identity, failed-request retries and Swift gameplay replay.
-All native callbacks stayed on the caller thread; a 100 ms cancellation
-request returned at approximately 108 ms in the native harness.
+Two macOS arm64 Release runs on December 18, 2026 gave the following
+wall times for those 111 initial proofs. Each column shows both runs.
 
-For arbitrary current states, the native C API matched a literal-grid oracle
-on all **59,049** 3×3 geometry/position/paint-set combinations: **41,959 feasible**
-and **17,090 infeasible**. A separate build with the small-state BFS path
-disabled exercised the integer model on **3,473** evenly sampled states,
-including **2,463 feasible** and **1,010 infeasible** cases. Every returned route
-was replayed; invalid paint, missing current-position paint, cancellation, null
-paint buffers and insufficient output capacity were checked separately.
-
-The current Release state benchmark checked **321 cached suffix lookups**, all
-matching their proved remaining-move counts. Cold current-state solves at the
-halfway point also matched those suffix minima:
-
-| Level | Cold initial proof | Cold halfway proof | Cached suffix median / max |
+| Solver | Median | p95 | Total |
 | --- | ---: | ---: | ---: |
-| 1 | 0.20 ms | 0.01 ms | 0.58 / 0.83 µs |
-| 16 | 252.41 ms | 21.17 ms | 1.79 / 2.29 µs |
-| 100 | 419.26 ms | 55.81 ms | 3.46 / 5.79 µs |
-| 1000 | 485.51 ms | 347.79 ms | 3.33 / 6.21 µs |
-| `Int.max` | 1405.04 ms | 227.23 ms | 3.13 / 6.04 µs |
+| Previous connectivity cuts with HiGHS MIP | 17.90 / 18.19 ms | 158.38 / 157.99 ms | 4.48 / 4.56 s |
+| Reusable LP with certified branch bounds | 4.95 / 4.77 ms | 16.28 / 16.15 ms | 0.69 / 0.67 s |
 
-These cold timings measure native **route proofs**. Bundled perfect-count
-lookup for the first 1,000 canonical Classic levels does not run that search.
+All 111 minima matched in both runs. Other work was running on the Mac, so
+timings vary. Physical iPhone latency remains unmeasured. Large integer
+problems can still take seconds, and gameplay stays independent of that work.
 
-Cold detour proofs took **36.79 ms** on Level 100 and **237.93 ms** on Level 1000;
-each returned route was replayed to completion. The final focused Swift suites
-passed **24/24** catalog and cache tests, including all 1,000 bundled grid
-identities, fresh native catalog samples, actual simultaneous HiGHS routes for
-levels 16 and 100, and worker, cancellation, coalescing and priority tests.
+Across all 1,000 Classic levels, the first hint for each level took
+**69 µs** at the median and **83 µs** at p95, including replay and suffix
+indexing. No opening started a native solve. Independently proving all
+1,000 minima again took 10.41 seconds of solver and replay time.
 
-For reference, the earlier 111-level initial-state benchmark under concurrent
-build load had a median of **547 ms**, p95 **1.83 s**, maximum **3.74 s**, and peak
-process RSS **70.2 MiB**. That earlier baseline is separate from the current
-state measurements above. These are development-Mac measurements, not
-physical-iPhone latency guarantees.
-Integer optimization can still have expensive cases; removing artificial
-cutoffs does not make every proof instantaneous. UI and progression remain
-independent of that work.
+A fresh solve of each Classic board found three stored routes that were
+one swipe longer than necessary. The corrected counts are **88** on level
+471, **90** on 603, and **86** on 811. An independent OR-Tools CP-SAT model
+with traversal balance, coverage and connectivity flow confirmed all three
+minima. The regenerated routes bring the catalog total to **85,690 swipes**,
+with no changes to geometry or starts. Cold solves from the halfway point
+of all 1,000 saved routes matched their remaining lengths.
 
-From the repository root:
+The native C API matched a literal-grid breadth-first oracle on all **59,049**
+valid 3×3 board, position and paint combinations, with 41,959 feasible and
+17,090 infeasible states. Running the same exhaustive comparison with BFS
+disabled checked the integer solver separately. Every returned route was
+replayed. The harness also checks cancellation, malformed paint, a null paint
+buffer and insufficient output capacity.
+
+Run these checks from the repository root.
 
 ```sh
 swift run --package-path ios/EnginePackage -c release MazeOptimalityBenchmark /tmp/minima.json
 swift run --package-path ios/EnginePackage -c release MazeOptimalityBenchmark --current-state-only /tmp/current-states.json
 swift run --package-path ios/EnginePackage -c release MazeOptimalityBenchmark --catalog-only /tmp/bundled-counts.json
+swift run --package-path ios/EnginePackage -c release MazeOptimalityBenchmark --opening-hints /tmp/opening-hints.json
+swift run --package-path ios/EnginePackage -c release MazeOptimalityBenchmark --reprove-catalog /tmp/proved-counts.json
 python3 ios/Packages/PrismOptimizer/scripts/vendor_highs.py --check
 ios/Packages/PrismOptimizer/scripts/check_upstream_regressions.sh
 ios/Packages/PrismOptimizer/scripts/check_current_state_oracle.sh
-ios/Packages/PrismOptimizer/scripts/check_current_state_oracle.sh --force-mip
+ios/Packages/PrismOptimizer/scripts/check_current_state_oracle.sh --force-branch
+ios/Packages/PrismOptimizer/scripts/check_current_state_oracle.sh --force-mip-all
 ios/Packages/PrismOptimizer/scripts/check_apple_builds.sh
 ```
 
@@ -238,9 +257,13 @@ against a separate literal-grid breadth-first search.
 `--catalog-only` checks all 1,000 current Classic grids and measures only the
 bundled count lookup, excluding generation and any native route optimization.
 
-Local validation evidence is retained
-under `ios/artifacts/NativeOptimizer/`, with current-state logs and JSON under
-`CurrentState/`. Earlier native-package validation covered macOS arm64 Release,
-generic iOS arm64 Release and iOS Simulator arm64 Release; those build records
-predate the current-state changes. The current-state proof tests and timings
-reported here use macOS arm64 Release.
+`--opening-hints` measures the first hint request on each Classic level,
+including route decoding, replay and suffix indexing. It fails if a request
+starts native work. The regular cold benchmarks bypass bundled routes.
+
+`--reprove-catalog` checks each grid and compares all 1,000 bundled counts
+against fresh native solves using the generated hints. This catches
+suboptimal saved routes that a simple replay would accept.
+The oracle's `--force-branch` mode bypasses BFS. Both `--force-mip` and
+`--force-mip-all` also bypass the branch search to test the fallback directly.
+The former samples every seventeenth state, and the latter runs all states.

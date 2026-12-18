@@ -22,6 +22,27 @@ actor MazeMinimumMoveCache {
         let painted: Set<GridCell>
     }
 
+    // A suffix needs only an exact paint mask and a stop. Retaining a full
+    // Set for each step forces a copy whenever the route paints another cell.
+    private struct CachedState: Hashable {
+        var position: GridCell
+        private var painted = SIMD4<UInt64>.zero
+
+        init?(_ state: State) {
+            position = state.position
+            guard paint(state.painted) else { return nil }
+        }
+
+        mutating func paint(_ cells: some Sequence<GridCell>) -> Bool {
+            for cell in cells {
+                guard (0..<16).contains(cell.row), (0..<16).contains(cell.column) else { return false }
+                let bit = cell.row * 16 + cell.column
+                painted[bit / 64] |= UInt64(1) << (bit % 64)
+            }
+            return true
+        }
+    }
+
     private struct Key: Hashable, Sendable {
         let grid: Grid
         let state: State
@@ -41,8 +62,8 @@ actor MazeMinimumMoveCache {
 
     private struct Entry {
         let grid: Grid
-        var states: [State: Proof] = [:]
-        var order: [State] = []
+        var states: [CachedState: Proof] = [:]
+        var order: [CachedState] = []
         var proofOrder: [UUID] = []
     }
 
@@ -66,6 +87,7 @@ actor MazeMinimumMoveCache {
     // returns. Rapid swipes must not create overlapping abandoned solvers.
     private var runningWorkIDs: Set<UUID> = []
     private let workerLimit = 2
+    private let useBundledRoutes: Bool
     private let solver: @Sendable (MazeLevel, GridCell, Set<GridCell>) -> MazeNativeOptimizer.Result
     private let capacity = 32
     // Bound paint-set storage as well as grid count. Long routes still retain
@@ -76,12 +98,14 @@ actor MazeMinimumMoveCache {
     private let routeStorageCapacity = 65_536
 
     init(
+        useBundledRoutes: Bool = true,
         solver: @escaping @Sendable (MazeLevel, GridCell, Set<GridCell>) -> MazeNativeOptimizer.Result = {
             level, position, painted in
             MazeNativeOptimizer.solve(level: level, position: position, painted: painted,
                                       isCancelled: { Task.isCancelled })
         }
     ) {
+        self.useBundledRoutes = useBundledRoutes
         self.solver = solver
     }
 
@@ -126,6 +150,14 @@ actor MazeMinimumMoveCache {
         guard !Task.isCancelled else { return nil }
         let key = Key(grid: Grid(level), state: State(position: position, painted: painted))
         if let result = lookup(key) { return Task.isCancelled ? nil : result }
+        // A return to the starting stop after a detour can have a shorter
+        // completion. Only the untouched state matches the offline proof.
+        if useBundledRoutes, position == level.start, painted.count == 1, painted.contains(position),
+           let route = MazePerfectMoveCatalog.optimalRoute(for: level) {
+            guard !Task.isCancelled else { return nil }
+            remember(key: key, route: route)
+            return Task.isCancelled ? nil : .optimal(moves: route.count, route: route)
+        }
         let waiter = UUID()
         let result = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<MazeNativeOptimizer.Result?, Never>) in
@@ -203,7 +235,7 @@ actor MazeMinimumMoveCache {
 
     private func lookup(_ key: Key) -> MazeNativeOptimizer.Result? {
         guard let index = entries.firstIndex(where: { $0.grid == key.grid }),
-              let proof = entries[index].states[key.state] else { return nil }
+              let state = CachedState(key.state), let proof = entries[index].states[state] else { return nil }
         var entry = entries.remove(at: index)
         if let proofIndex = entry.proofOrder.firstIndex(of: proof.bufferID) {
             entry.proofOrder.remove(at: proofIndex)
@@ -239,14 +271,12 @@ actor MazeMinimumMoveCache {
     }
 
     private func remember(key: Key, route: [MoveDirection]) {
+        guard var state = CachedState(key.state) else { return }
         let existing = entries.firstIndex(where: { $0.grid == key.grid })
         var entry = existing.map { entries.remove(at: $0) } ?? Entry(grid: key.grid)
         let proofID = UUID()
         entry.proofOrder.append(proofID)
-        var position = key.state.position
-        var painted = key.state.painted
         for offset in 0...min(route.count, 256) {
-            let state = State(position: position, painted: painted)
             if entry.states[state] == nil {
                 if entry.order.count == stateCapacity {
                     entry.states.removeValue(forKey: entry.order.removeFirst())
@@ -255,12 +285,11 @@ actor MazeMinimumMoveCache {
             }
             entry.states[state] = Proof(bufferID: proofID, bufferCount: route.count, route: route[offset...])
             guard offset < route.count else { break }
-            let path = MazeSolver.path(from: position, direction: route[offset], in: key.grid.openCells)
-            guard let destination = path.last else { break }
-            position = destination
-            painted.formUnion(path)
+            let path = MazeSolver.path(from: state.position, direction: route[offset], in: key.grid.openCells)
+            guard let destination = path.last, state.paint(path) else { break }
+            state.position = destination
         }
-        trimProofStorage(&entry)
+        if entry.proofOrder.count > 1 { trimProofStorage(&entry) }
         if entries.count == capacity { entries.removeFirst() }
         entries.append(entry)
     }

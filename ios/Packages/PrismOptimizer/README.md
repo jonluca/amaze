@@ -68,14 +68,22 @@ painted cells can be disconnected from that position; only the remaining cells
 need to be reachable. `PrismOptimizerSolve` remains the compatible entry point
 for an untouched level. Supplied hints are replayed from the supplied state.
 
-The native bridge removes redundant coverage requirements and uses an exact
-breadth-first search when the requirement masks and reachable stop positions
-have at most 1,048,576 possible states. This makes small boards and endgames
-avoid integer-programming setup. Larger problems use the uncapped HiGHS model.
-Four greedy route candidates tighten its bounds and seed its search, but they
-are never reported as optimal without a proof. Both algorithms independently
-replay the final route with the initial painted cells before returning Optimal.
-Matrix rows are assembled sparsely, and all paths poll cancellation.
+The native bridge removes redundant coverage requirements. If avoiding a cell
+makes another required cell unreachable, the search mask can omit the first
+cell. With at most 1,048,576 possible stop and mask combinations, breadth-first
+search finds the exact solution directly.
+
+Larger problems use a HiGHS model with one traversal count per swipe edge.
+The bridge finds violated connectivity cuts by testing whether a unit of flow
+can reach each independent coverage requirement from the current stop.
+The branch search reuses the same linear program and connectivity cuts across
+branches. It checks lower bounds using integer arithmetic. If a bound cannot
+be certified or the branch search reaches its work limit, the complete model
+goes to the unrestricted HiGHS integer solver.
+Four greedy route candidates can tighten the upper bound and seed the search.
+Both algorithms replay the final route with the initial painted cells before
+returning Optimal. All paths poll cancellation. See the
+[proof and benchmarks](../../OPTIMAL_SOLVER.md) for details.
 
 ## Build checks
 

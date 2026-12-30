@@ -28,6 +28,25 @@ SOURCE_GROUPS = (
 )
 
 
+LICENSES = {
+    "LICENSE.txt": "HiGHS-MIT.txt",
+    "extern/pdqsort/license.txt": "pdqsort-Zlib.txt",
+    "extern/amd/License.txt": "AMD-BSD-3-Clause.txt",
+    "extern/metis/LICENSE.txt": "METIS-Apache-2.0.txt",
+    "extern/rcm/LICENSE": "RCM-MIT.txt",
+}
+
+
+def copy(source, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, destination)
+
+
+def file_manifest(root):
+    return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in root.rglob("*") if path.is_file()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, help="Use a previously downloaded archive")
@@ -68,35 +87,22 @@ def main():
 
         # Keep relative paths and bytes after the three declared upstream fixes.
         for relative in sorted(set(source_paths)):
-            destination = result / "src" / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(upstream / relative, destination)
-        for source in sorted((upstream / "highs").rglob("*")):
+            copy(upstream / relative, result / "src" / relative)
+        for source in (upstream / "highs").rglob("*"):
             if source.suffix not in {".h", ".hpp", ".hh"}:
                 continue
-            destination = include / source.relative_to(upstream / "highs")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
-            # Preserve local quoted-include resolution. Several solver
-            # components deliberately use the same header names (Model.h,
-            # Control.h), so a flat header-search order would change semantics.
-            local_header = result / "src/highs" / source.relative_to(upstream / "highs")
-            local_header.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, local_header)
-        for name in ("HighsExtrasApi.h", "HighsExtrasApiBinding.h", "HighsExtrasExternalDeps.h", "OrderingPrint.h"):
-            shutil.copyfile(upstream / "extern" / name, include / name)
-        # The upstream MIT build keeps these function declarations in its
-        # disabled extras dispatch table; no provider implementation is copied.
-        for name in ("amd/amd.h", "amd/SuiteSparse_config.h", "blas/mycblas.h", "metis/metis.h", "rcm/rcm.h"):
-            destination = include / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(upstream / "extern" / name, destination)
-        (include / "pdqsort").mkdir()
-        shutil.copyfile(upstream / "extern/pdqsort/pdqsort.h", include / "pdqsort/pdqsort.h")
-        # A few upstream sources use ../extern relative to the high-level
-        # include root rather than the normal pdqsort/pdqsort.h spelling.
-        (result / "extern/pdqsort").mkdir(parents=True)
-        shutil.copyfile(upstream / "extern/pdqsort/pdqsort.h", result / "extern/pdqsort/pdqsort.h")
+            # Keep local includes beside sources as several components have
+            # different headers named Model.h or Control.h.
+            relative = source.relative_to(upstream / "highs")
+            copy(source, include / relative)
+            copy(source, result / "src/highs" / relative)
+        # Extras dispatch needs declarations only. Both pdqsort include
+        # spellings occur upstream, one relative to the main include root.
+        for name in ("HighsExtrasApi.h", "HighsExtrasApiBinding.h", "HighsExtrasExternalDeps.h", "OrderingPrint.h",
+                     "amd/amd.h", "amd/SuiteSparse_config.h", "blas/mycblas.h", "metis/metis.h", "rcm/rcm.h",
+                     "pdqsort/pdqsort.h"):
+            copy(upstream / "extern" / name, include / name)
+        copy(upstream / "extern/pdqsort/pdqsort.h", result / "extern/pdqsort/pdqsort.h")
 
         # The optional HiPO external providers, compressed file reader, GPU, and
         # dynamic extras loading are absent. Internal HiPO wrappers remain in the
@@ -119,30 +125,25 @@ def main():
     export *
 }
 ''')
-        manifest = {str(path.relative_to(result)): hashlib.sha256(path.read_bytes()).hexdigest()
-                    for path in sorted(result.rglob("*")) if path.is_file()}
+        manifest = file_manifest(result)
         manifest_path = PACKAGE / "VendorManifest.json"
+        destination = PACKAGE / "Sources/CHighs"
+        licenses = PACKAGE / "Licenses"
         if args.check:
-            checked_in = PACKAGE / "Sources/CHighs"
-            actual_manifest = {str(path.relative_to(checked_in)): hashlib.sha256(path.read_bytes()).hexdigest()
-                               for path in sorted(checked_in.rglob("*")) if path.is_file()}
-            if actual_manifest != manifest or json.loads(manifest_path.read_text()) != manifest:
+            if file_manifest(destination) != manifest or json.loads(manifest_path.read_text()) != manifest:
                 raise SystemExit("Vendored HiGHS differs from the pinned reproducible subset")
+            for source, name in LICENSES.items():
+                if (licenses / name).read_bytes() != (upstream / source).read_bytes():
+                    raise SystemExit(f"Vendored license differs from the pin: {name}")
             print(f"Verified {len(manifest)} vendored files against HiGHS {VERSION} {COMMIT}")
             return
-        destination = PACKAGE / "Sources/CHighs"
         if destination.exists():
             shutil.rmtree(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(result, destination)
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-        licenses = PACKAGE / "Licenses"
-        licenses.mkdir(exist_ok=True)
-        shutil.copyfile(upstream / "LICENSE.txt", licenses / "HiGHS-MIT.txt")
-        shutil.copyfile(upstream / "extern/pdqsort/license.txt", licenses / "pdqsort-Zlib.txt")
-        shutil.copyfile(upstream / "extern/amd/License.txt", licenses / "AMD-BSD-3-Clause.txt")
-        shutil.copyfile(upstream / "extern/metis/LICENSE.txt", licenses / "METIS-Apache-2.0.txt")
-        shutil.copyfile(upstream / "extern/rcm/LICENSE", licenses / "RCM-MIT.txt")
+        for source, name in LICENSES.items():
+            copy(upstream / source, licenses / name)
         print(f"Vendored {len(manifest)} files from HiGHS {VERSION} {COMMIT}")
 
 

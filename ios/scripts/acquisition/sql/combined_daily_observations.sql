@@ -25,7 +25,7 @@ WITH ga_events AS (
 ), ga_counts AS (
   SELECT stream_id, platform, event_day, country_name, source_label, campaign_token, event_name,
     COUNT(*) AS event_count,
-    IF(COUNTIF(user_pseudo_id IS NOT NULL) > 0, COUNT(DISTINCT user_pseudo_id), NULL) AS observed_identities
+    NULLIF(COUNT(DISTINCT user_pseudo_id), 0) AS observed_identities
   FROM ga_events
   GROUP BY stream_id, platform, event_day, country_name, source_label, campaign_token, event_name
 ), ga_long AS (
@@ -46,7 +46,7 @@ WITH ga_events AS (
     territory AS territory_label, 'Apple storefront territory code' AS territory_definition,
     CAST(NULL AS STRING) AS campaign_token
   FROM `prism-roll.reporting.apple_acquisition_current`
-  WHERE event_date BETWEEN @start_date AND @end_date AND additive IS TRUE
+  WHERE app_id = '6809253424' AND event_date BETWEEN @start_date AND @end_date AND additive IS TRUE
   GROUP BY event_date, population, metric_name, source_type, territory
 )
 SELECT * FROM apple

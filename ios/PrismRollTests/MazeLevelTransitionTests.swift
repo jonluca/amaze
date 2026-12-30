@@ -5,11 +5,12 @@ import XCTest
 
 @MainActor
 final class MazeLevelTransitionTests: XCTestCase {
+    private lazy var view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+    private lazy var transition = MazeLevelTransition(view: view)
+
     func testOutgoingBoardStaysVisibleWhileReplacementStartsBelowViewport() throws {
-        let parent = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let view = UIView(frame: parent.bounds)
+        let parent = UIView(frame: view.bounds)
         parent.addSubview(view)
-        let transition = MazeLevelTransition(view: view)
         transition.begin(outgoingImage: UIImage())
 
         let outgoing = try XCTUnwrap(view.subviews.first as? UIImageView)
@@ -25,8 +26,6 @@ final class MazeLevelTransitionTests: XCTestCase {
     }
 
     func testReduceMotionRevealsDirectlyAndCompletesExactlyOnce() {
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let transition = MazeLevelTransition(view: view)
         var completions = 0
         transition.begin(outgoingImage: UIImage())
         transition.reveal(reduceMotion: true) { completions += 1 }
@@ -40,8 +39,6 @@ final class MazeLevelTransitionTests: XCTestCase {
     }
 
     func testCancellationDoesNotPublishReadinessForDiscardedReveal() {
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let transition = MazeLevelTransition(view: view)
         var completions = 0
         transition.begin(outgoingImage: UIImage())
         transition.reveal(reduceMotion: false) { completions += 1 }
@@ -55,8 +52,6 @@ final class MazeLevelTransitionTests: XCTestCase {
     }
 
     func testReplacementDiscardsOldCompletionAndFinishesNewOwnerOnce() {
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let transition = MazeLevelTransition(view: view)
         var discardedCompletions = 0
         var currentCompletions = 0
         transition.begin(outgoingImage: UIImage())
@@ -73,8 +68,6 @@ final class MazeLevelTransitionTests: XCTestCase {
     }
 
     func testResizeDuringRevealSettlesAndPublishesCurrentReadinessOnce() {
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let transition = MazeLevelTransition(view: view)
         var completions = 0
         transition.begin(outgoingImage: UIImage())
         transition.reveal(reduceMotion: false) { completions += 1 }
@@ -89,8 +82,6 @@ final class MazeLevelTransitionTests: XCTestCase {
     }
 
     func testResizeDuringPreparationPreservesSlideAndWaitsForReplacementFrame() throws {
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let transition = MazeLevelTransition(view: view)
         var completions = 0
         transition.begin(outgoingImage: UIImage())
         view.bounds.size = CGSize(width: 400, height: 320)
@@ -112,8 +103,6 @@ final class MazeLevelTransitionTests: XCTestCase {
     }
 
     func testPreparationHeightGrowthKeepsOldBoardTopAnchoredAndHonorsReduceMotion() throws {
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let transition = MazeLevelTransition(view: view)
         var completions = 0
         transition.begin(outgoingImage: UIImage())
         view.bounds.size = CGSize(width: 320, height: 470)
@@ -132,8 +121,6 @@ final class MazeLevelTransitionTests: XCTestCase {
     }
 
     func testPreparationWidthChangePreservesSnapshotAspectAndFitsShorterViewport() throws {
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let transition = MazeLevelTransition(view: view)
         transition.begin(outgoingImage: UIImage())
         let outgoing = try XCTUnwrap(view.subviews.first as? UIImageView)
 
@@ -154,10 +141,8 @@ final class MazeLevelTransitionTests: XCTestCase {
     }
 
     func testCompletionCanStartAnotherTransitionWithoutOldCleanupRemovingIt() {
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
-        let transition = MazeLevelTransition(view: view)
         transition.begin(outgoingImage: UIImage())
-        transition.reveal(reduceMotion: false) { transition.begin(outgoingImage: UIImage()) }
+        transition.reveal(reduceMotion: false) { [transition] in transition.begin(outgoingImage: UIImage()) }
         transition.finish()
 
         XCTAssertTrue(transition.isTransitioning)

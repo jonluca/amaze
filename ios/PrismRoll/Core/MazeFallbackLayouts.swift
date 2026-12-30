@@ -20,7 +20,8 @@ struct MazeFallbackLayouts {
         let choices = layouts(size: size)
         let remainder = variant % choices.count
         let base = choices[remainder < 0 ? remainder + choices.count : remainder]
-        let orientation = (orientation % 8 + 8) % 8
+        let orientation = orientation & 7
+        if orientation == 0 { return base }
         let transform: (GridCell) -> GridCell = { cell in
             var row = cell.row
             var column = orientation >= 4 ? size - 1 - cell.column : cell.column
@@ -28,12 +29,13 @@ struct MazeFallbackLayouts {
             return GridCell(row: row, column: column)
         }
         let origin = transform(GridCell(row: 1, column: 1))
-        let route = base.route.map { direction in
+        let directions = MoveDirection.allCases.map { direction in
             let next = transform(GridCell(row: 1, column: 1).neighbor(in: direction))
             return MoveDirection.allCases.first { origin.neighbor(in: $0) == next }!
         }
+        let mapping = Dictionary(uniqueKeysWithValues: zip(MoveDirection.allCases, directions))
         return MazeLayout(cells: Set(base.cells.map(transform)), start: transform(base.start),
-                          route: route, topology: base.topology)
+                          route: base.route.map { mapping[$0]! }, topology: base.topology)
     }
 
     private static func load(size: Int) -> [MazeLayout] {
@@ -45,10 +47,9 @@ struct MazeFallbackLayouts {
                 }
             }
             let start = cells.min()!
-            let route = MazeRoutePlanner.route(openCells: cells, start: start,
-                                               exactStateLimit: size <= 6 ? 10_000 : 0)!
-            return MazeLayout(cells: cells, start: start, route: route,
-                              topology: MazeTopology(openCells: cells, start: start))
+            let graph = MazeSlideGraph(cells)!
+            let route = MazeRoutePlanner.route(graph: graph, start: start, size: size)!
+            return MazeLayout(cells: cells, start: start, route: route, topology: MazeTopology(graph: graph, start: start))
         }
     }
 

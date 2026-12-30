@@ -3,34 +3,13 @@ import XCTest
 final class AutoAdvanceUITests: XCTestCase {
     @MainActor
     func testThreeClassicLevelsAdvanceWithoutAContinueButton() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        let app = launchGame()
         XCTAssertFalse(app.buttons["pauseGame"].exists)
         XCTAssertFalse(app.progressIndicators["Maze painted"].exists)
         for level in 1...3 {
             let title = String(format: "Level %d", level)
             XCTAssertEqual(app.staticTexts["levelTitle"].label, title)
-            for _ in 0..<80 {
-                if app.waitForMazeAdvanceAfterCompletion(from: title) { break }
-                if app.staticTexts["levelTitle"].label != title { break }
-                XCTAssertFalse(app.buttons["Keep rolling"].exists)
-                app.buttons["reward_hint"].tap()
-                // The last roll includes a completion beat. A hint tap can
-                // overlap progression; don't send this loop's swipe to a new maze.
-                if app.waitForMazeAdvanceAfterCompletion(from: title) { break }
-                if app.staticTexts["levelTitle"].label != title { break }
-                let direction = app.staticTexts["playInstructions"].label
-                let board = app.otherElements["mazeBoard"]
-                switch direction {
-                case "Swipe up": board.swipeUp(velocity: .fast)
-                case "Swipe down": board.swipeDown(velocity: .fast)
-                case "Swipe left": board.swipeLeft(velocity: .fast)
-                case "Swipe right": board.swipeRight(velocity: .fast)
-                default: XCTFail("Missing hint: \(direction)"); return
-                }
-            }
+            app.solveMaze()
             XCTAssertEqual(app.staticTexts["levelTitle"].label, String(format: "Level %d", level + 1))
             XCTAssertEqual(app.staticTexts["moveCount"].label, "0 moves")
             XCTAssertTrue(app.buttons.matching(identifier: "pointsBalance").firstMatch.label.contains("\(level * 50)"))
@@ -41,18 +20,12 @@ final class AutoAdvanceUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
         app.tabBars.buttons["Play"].tap()
         XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level 4")
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "three-levels-advanced-automatically"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        capture(app, "three-levels-advanced-automatically")
     }
 
     @MainActor
     func testTenPointFlicksCanReverseRepeatedlyOutsideTheBoard() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        let app = launchGame()
         app.buttons["reward_hint"].tap()
         let hint = app.staticTexts["playInstructions"].label
         let origin = app.staticTexts["levelTitle"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

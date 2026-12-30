@@ -40,14 +40,12 @@ enum ChallengeLink {
             && components.host?.lowercased() == "challenge"
             && ["", "/"].contains(components.path)
         guard isWebsite || isAppLink, let items = components.queryItems, items.count == 2,
-              items.filter({ $0.name == "v" }).count == 1,
-              items.filter({ $0.name == "p" }).count == 1,
-              let version = items.first(where: { $0.name == "v" })?.value else {
+              let version = items.first(where: { $0.name == "v" })?.value,
+              let encoded = items.first(where: { $0.name == "p" })?.value else {
             throw ChallengeLinkError.invalidLink
         }
         guard version == "1" else { throw ChallengeLinkError.unsupportedVersion }
-        guard let encoded = items.first(where: { $0.name == "p" })?.value,
-              !encoded.isEmpty, encoded.utf8.count <= 6_000,
+        guard !encoded.isEmpty, encoded.utf8.count <= 6_000,
               encoded.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0)
                   || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else {
             throw ChallengeLinkError.invalidLink
@@ -76,18 +74,10 @@ enum ChallengeLink {
         })
         let start = GridCell(row: payload.s / payload.w, column: payload.s % payload.w)
         let route = payload.r.compactMap { directionCodes[$0] }
-        guard cells.count >= 2, cells.contains(start), route.count == payload.r.count else {
+        guard cells.count >= 2, cells.contains(start), route.count == payload.r.utf8.count,
+              MazeSolver.covers(route, from: start, painted: [start], in: cells) else {
             throw ChallengeLinkError.invalidPuzzle
         }
-        var position = start
-        var painted: Set<GridCell> = [start]
-        for direction in route {
-            let path = MazeSolver.path(from: position, direction: direction, in: cells)
-            guard let destination = path.last else { throw ChallengeLinkError.invalidPuzzle }
-            position = destination
-            painted.formUnion(path)
-        }
-        guard painted == cells else { throw ChallengeLinkError.invalidPuzzle }
         let level = MazeLevel(number: 1, mode: .endless, width: payload.w, height: payload.h,
                               openCells: cells, start: start, solution: route, moveLimit: nil)
         let encoder = JSONEncoder()

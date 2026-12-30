@@ -23,7 +23,7 @@ enum MazePerfectMoveCatalog {
         guard level.width == entry.width, level.height == entry.height,
               (0..<level.height).contains(level.start.row),
               (0..<level.width).contains(level.start.column),
-              level.start.row * 16 + level.start.column == entry.startIndex else { return nil }
+              level.start.maskIndex == entry.startIndex else { return nil }
 
         guard let mask = MazeRouteState.mask(for: level.openCells, width: level.width, height: level.height),
               mask == entry.open else { return nil }
@@ -34,12 +34,11 @@ enum MazePerfectMoveCatalog {
     // original seeded solution, which need not be a shortest route.
     private static let packedSolutions = Data(base64Encoded: encodedSolutions, options: .ignoreUnknownCharacters)
     private static let packedRoutes = Data(base64Encoded: encodedRoutes, options: .ignoreUnknownCharacters)
-    private static let directions: [MoveDirection] = [.up, .down, .left, .right]
 
     private static func decode(_ bytes: Data, offset: Int, count: Int) -> [MoveDirection] {
         (0..<count).map { move in
             let byte = bytes[offset + move / 4]
-            return directions[Int((byte >> (2 * (move % 4))) & 3)]
+            return MazeSolver.directionOrder[Int((byte >> (2 * (move % 4))) & 3)]
         }
     }
 

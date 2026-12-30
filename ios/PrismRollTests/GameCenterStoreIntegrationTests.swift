@@ -5,9 +5,7 @@ import XCTest
 @MainActor
 final class GameCenterStoreIntegrationTests: XCTestCase {
     func testGamesLaunchRestartsFailedTimeRushAndRestoresSoloAfterDaily() throws {
-        let suite = "GameCenterActivity.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         var uptime: TimeInterval = 0
         let store = GameStore(defaults: defaults, uptime: { uptime },
                               completionVerifier: { _ in .undetermined }, optimalHintSolver: { _, _, _ in nil })
@@ -30,9 +28,7 @@ final class GameCenterStoreIntegrationTests: XCTestCase {
     }
 
     func testCompletedMazeUpdatesSavedReportingSnapshotAndRestoresIt() throws {
-        let suite = "GameCenterStore.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let store = GameStore(defaults: defaults, completionVerifier: { _ in .undetermined },
                               optimalHintSolver: { _, _, _ in nil })
         let route = store.run.level.solution

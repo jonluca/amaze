@@ -5,12 +5,7 @@ import XCTest
 final class StoreKitPurchaseUITests: XCTestCase {
     func testNoAdsOfferPurchaseRestoreAndRefundWithLocalStoreKit() throws {
         continueAfterFailure = false
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "PrismRoll-Local", withExtension: "storekit"))
-        let session = try SKTestSession(contentsOf: url)
-        session.resetToDefaultState()
-        session.clearTransactions()
-        session.disableDialogs = true
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let session = try makeStoreKitSession()
         let app = XCUIApplication()
         // Keep network ad/consent requests out of this isolated purchase-UI test.
         app.launchArguments = ["--no-ads"]
@@ -21,10 +16,10 @@ final class StoreKitPurchaseUITests: XCTestCase {
         scrollTo(purchase, in: app)
         XCTAssertTrue(purchase.waitForExistence(timeout: 15))
         XCTAssertTrue(purchase.label.contains("2.99"), "The displayed amount must come from the local fixture")
-        attach(app, name: "No Ads offer - simulated USD 2.99 - not production pricing")
+        capture(app, "No Ads offer - simulated USD 2.99 - not production pricing")
         purchase.tap()
         XCTAssertTrue(app.staticTexts["No Ads is active"].waitForExistence(timeout: 15))
-        attach(app, name: "No Ads active - verified local StoreKit purchase")
+        capture(app, "No Ads active - verified local StoreKit purchase")
 
         app.terminate()
         app.launch()
@@ -38,7 +33,7 @@ final class StoreKitPurchaseUITests: XCTestCase {
         let restoredStatus = NSPredicate(format: "label == %@", "No Ads restored.")
         expectation(for: restoredStatus, evaluatedWith: app.staticTexts["purchaseStatus"])
         waitForExpectations(timeout: 15)
-        attach(app, name: "No Ads restored after relaunch - local StoreKit")
+        capture(app, "No Ads restored after relaunch - local StoreKit")
 
         let transaction = try XCTUnwrap(session.allTransactions().first {
             $0.productIdentifier == "com.jonluca.prismroll.removeads"
@@ -46,7 +41,7 @@ final class StoreKitPurchaseUITests: XCTestCase {
         try session.refundTransaction(identifier: transaction.identifier)
         XCTAssertTrue(app.buttons["purchaseNoAds"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.staticTexts["No Ads is active"].exists)
-        attach(app, name: "No Ads revoked - local StoreKit refund")
+        capture(app, "No Ads revoked - local StoreKit refund")
     }
 
     private func scrollTo(_ element: XCUIElement, in app: XCUIApplication) {
@@ -58,12 +53,5 @@ final class StoreKitPurchaseUITests: XCTestCase {
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.48))
             origin.press(forDuration: 0.01, thenDragTo: end)
         }
-    }
-
-    private func attach(_ app: XCUIApplication, name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

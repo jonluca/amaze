@@ -21,10 +21,10 @@ extension GameCenterService {
                 DispatchQueue.main.async {
                     guard let self, self.sessionIsCurrent(session, playerID: playerID) else { return }
                     self.isSyncing = false
+                    defer { self.synchronize() }
                     guard error == nil else {
                         // A failed achievement fetch must not block leaderboard
                         // uploads. Retry the baseline on the next external trigger.
-                        self.synchronize()
                         return
                     }
                     let percentages = Dictionary((achievements ?? []).map { ($0.identifier, $0.percentComplete) },
@@ -32,7 +32,6 @@ extension GameCenterService {
                     self.ledger.mergeRemoteAchievements(percentages, playerID: playerID)
                     self.persistence.save(self.ledger)
                     self.baselineLoaded = true
-                    self.synchronize()
                 }
             }
             return
@@ -51,14 +50,13 @@ extension GameCenterService {
             DispatchQueue.main.async {
                 guard let self, self.sessionIsCurrent(session, playerID: playerID) else { return }
                 self.isSyncing = false
+                defer { self.synchronize() }
                 guard error == nil else {
                     self.failedReportResources.insert(operation.resourceKey)
-                    self.synchronize()
                     return
                 }
                 self.ledger.acknowledge(operation, playerID: playerID)
                 self.persistence.save(self.ledger)
-                self.synchronize()
             }
         }
         switch operation {

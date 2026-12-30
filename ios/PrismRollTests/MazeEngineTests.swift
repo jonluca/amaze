@@ -2,6 +2,13 @@ import XCTest
 @testable import PrismRoll
 
 final class MazeEngineTests: XCTestCase {
+    func testSlideStopsAtTheIntegerBoundary() {
+        let start = GridCell(row: Int.max - 1, column: 0)
+        let end = GridCell(row: Int.max, column: 0)
+        let wrapped = GridCell(row: Int.min, column: 0)
+        XCTAssertEqual(MazeSolver.path(from: start, direction: .down, in: [start, end, wrapped]), [end])
+    }
+
     func testHundredsOfLevelsHaveDeterministicExecutableSolutions() {
         for number in 1...350 {
             for mode in GameMode.allCases {
@@ -90,6 +97,16 @@ final class MazeEngineTests: XCTestCase {
         })
         XCTAssertTrue(run.move(blocked).isEmpty)
         XCTAssertEqual(run, original)
+    }
+
+    func testFallbackStillCoversLegacyGridsBeyondTheCompactMask() throws {
+        let start = GridCell(row: 0, column: 8)
+        let cells = Set((0...16).map { GridCell(row: 0, column: $0) })
+        let route = try XCTUnwrap(MazeSolver.coveringRoute(openCells: cells, position: start, painted: [start]))
+        XCTAssertEqual(route, [.left, .right])
+        XCTAssertTrue(MazeSolver.covers(route, from: start, painted: [start], in: cells))
+        let disconnected = cells.union([GridCell(row: 3, column: 18)])
+        XCTAssertNil(MazeSolver.coveringRoute(openCells: disconnected, position: start, painted: [start]))
     }
 
     func testHintRouteFinishesAfterRandomPlayerDeviations() {

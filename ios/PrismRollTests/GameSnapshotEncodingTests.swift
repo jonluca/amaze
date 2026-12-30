@@ -1,4 +1,3 @@
-#if canImport(UIKit)
 import XCTest
 @testable import PrismRoll
 
@@ -11,20 +10,14 @@ final class GameSnapshotEncodingTests: XCTestCase {
         snapshot = try JSONDecoder().decode(GameSnapshot.self, from: oldData)
         var run = try XCTUnwrap(snapshot.runs["endless"])
         let forward = try XCTUnwrap(run.hintDirection)
-        let backward: MoveDirection
-        switch forward {
-        case .up: backward = .down
-        case .down: backward = .up
-        case .left: backward = .right
-        case .right: backward = .left
-        }
+        let backward = forward.opposite
         for index in 0..<300 {
             XCTAssertFalse(run.move(index.isMultiple(of: 2) ? forward : backward).isEmpty)
             snapshot.runs["endless"] = run
             snapshot.clocks["timed"]?.remainingSeconds -= 0.01
             let data = try encoder.encode(snapshot)
             let restored = try JSONDecoder().decode(GameSnapshot.self, from: data)
-            assertEqual(restored, snapshot)
+            XCTAssertEqual(restored, snapshot)
             XCTAssertEqual(restored.runs["endless"]?.moves, index + 1)
         }
     }
@@ -62,7 +55,7 @@ final class GameSnapshotEncodingTests: XCTestCase {
             mutate(&snapshot.progress)
             XCTAssertNotEqual(snapshot.progress, previous, "Each case must exercise an actual progress change")
             let restored = try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot))
-            assertEqual(restored, snapshot)
+            XCTAssertEqual(restored, snapshot)
         }
     }
 
@@ -75,12 +68,26 @@ final class GameSnapshotEncodingTests: XCTestCase {
         snapshot.dailyActive = true
         snapshot.mode = .challenge
         snapshot.dailyRun = MazeRun(level: .generate(number: 123, mode: .challenge))
-        assertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
+        XCTAssertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
         snapshot.dailyID = nil
         snapshot.dailyRun = nil
         snapshot.dailyActive = false
         snapshot.clocks.removeAll()
-        assertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
+        XCTAssertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
+    }
+
+    func testTimerRoundsPartialSecondsAndBoundsExtremeRestoredValues() {
+        var clock = TimedRunState(remainingSeconds: 0.1, hasStarted: true)
+        XCTAssertEqual(clock.displaySeconds, 1)
+        clock.consume(0.1)
+        XCTAssertEqual(clock.displaySeconds, 0)
+        clock.remainingSeconds = Double.greatestFiniteMagnitude
+        clock.extend(by: Double.greatestFiniteMagnitude)
+        XCTAssertEqual(clock.displaySeconds, Int.max)
+        XCTAssertEqual(clock.rewardedExtensions, 0)
+        clock.rewardedExtensions = Int.max
+        clock.extend(by: 30)
+        XCTAssertEqual(clock.rewardedExtensions, Int.max)
     }
 
     func testTimeRushCourseStageAndSharedClockSurviveEveryTransition() throws {
@@ -98,15 +105,15 @@ final class GameSnapshotEncodingTests: XCTestCase {
             snapshot.runs["timed"] = run
             snapshot.clocks["timed"] = TimedRunState(remainingSeconds: 60 - Double(stage) * 8.5, hasStarted: true)
             let restored = try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot))
-            assertEqual(restored, snapshot)
+            XCTAssertEqual(restored, snapshot)
             XCTAssertEqual(restored.timeRushSession?.course, course)
             XCTAssertEqual(restored.timeRushSession?.stageIndex, stage)
             XCTAssertEqual(restored.runs["timed"]?.level, restored.timeRushSession?.currentLevel)
         }
         snapshot.mode = .endless
-        assertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
+        XCTAssertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
         snapshot.timeRushSession = nil
-        assertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
+        XCTAssertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
     }
 
     func testFailedEncodingCannotLeakCachedProgressIntoTheNextSave() throws {
@@ -119,7 +126,7 @@ final class GameSnapshotEncodingTests: XCTestCase {
         XCTAssertThrowsError(try encoder.encode(snapshot))
         snapshot.progress = originalProgress
         snapshot.clocks["timed"]?.remainingSeconds = 10
-        assertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
+        XCTAssertEqual(try JSONDecoder().decode(GameSnapshot.self, from: encoder.encode(snapshot)), snapshot)
     }
 
     private func makeSnapshot() -> GameSnapshot {
@@ -129,17 +136,4 @@ final class GameSnapshotEncodingTests: XCTestCase {
         ], clocks: ["timed": TimedRunState(remainingSeconds: 45, hasStarted: true)], mode: .endless,
         dailyRun: nil, dailyID: nil, dailyActive: false, themeID: "aurora")
     }
-
-    private func assertEqual(_ actual: GameSnapshot, _ expected: GameSnapshot, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(actual.progress, expected.progress, file: file, line: line)
-        XCTAssertEqual(actual.runs, expected.runs, file: file, line: line)
-        XCTAssertEqual(actual.clocks, expected.clocks, file: file, line: line)
-        XCTAssertEqual(actual.mode, expected.mode, file: file, line: line)
-        XCTAssertEqual(actual.dailyRun, expected.dailyRun, file: file, line: line)
-        XCTAssertEqual(actual.dailyID, expected.dailyID, file: file, line: line)
-        XCTAssertEqual(actual.dailyActive, expected.dailyActive, file: file, line: line)
-        XCTAssertEqual(actual.themeID, expected.themeID, file: file, line: line)
-        XCTAssertEqual(actual.timeRushSession, expected.timeRushSession, file: file, line: line)
-    }
 }
-#endif

@@ -3,9 +3,7 @@ import XCTest
 final class PrismRollUITests: XCTestCase {
     @MainActor
     func testAccessibilityTextKeepsBoardAndControlsReachable() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        let app = launchGame(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         let controls = app.scrollViews["accessiblePlayControls"]
         XCTAssertTrue(controls.waitForExistence(timeout: 15), "Use the actual accessibility text-size layout")
         let board = app.otherElements["mazeBoard"]
@@ -25,15 +23,12 @@ final class PrismRollUITests: XCTestCase {
         XCTAssertTrue(hint.isHittable)
         hint.tap()
         XCTAssertTrue(board.isHittable, "Scrolling controls must leave the board available for swipes")
-        capture(app, name: "13-accessibility-text")
+        capture(app, "13-accessibility-text")
     }
 
     @MainActor
     func testShortFlicksOutsideBoardAndNativeControls() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        let app = launchGame()
         XCTAssertTrue(app.staticTexts["levelTitle"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.tabBars.buttons["Play"].exists)
         XCTAssertTrue(app.segmentedControls["modePicker"].exists)
@@ -69,26 +64,23 @@ final class PrismRollUITests: XCTestCase {
         app.segmentedControls["modePicker"].buttons["Time Rush"].tap()
         XCTAssertTrue(app.staticTexts["timeRemaining"].exists)
         XCTAssertEqual(app.staticTexts["moveCount"].label, "0 moves", "A native picker tap must not also swipe the maze")
-        capture(app, name: "12-native-play")
+        capture(app, "12-native-play")
     }
 
     @MainActor
     func testPlayProgressionShopAndRelaunch() throws {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting", "--ui-test-coins", "400"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
-        capture(app, name: "01-first-level")
-        solve(app)
+        let app = launchGame(extra: ["--ui-test-coins", "400"])
+        capture(app, "01-first-level")
+        app.solveMaze(velocity: .slow)
         XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level 2")
         XCTAssertFalse(app.buttons["Keep rolling"].exists)
         XCTAssertTrue(app.buttons.matching(identifier: "pointsBalance").firstMatch.label.contains("450"))
-        capture(app, name: "02-completed")
-        solve(app)
+        capture(app, "02-completed")
+        app.solveMaze(velocity: .slow)
         XCTAssertTrue(app.buttons.matching(identifier: "pointsBalance").firstMatch.label.contains("500"))
         app.tabBars.buttons["Collection"].tap()
         XCTAssertTrue(app.buttons["worldPicker"].waitForExistence(timeout: 3))
-        capture(app, name: "03-collection")
+        capture(app, "03-collection")
         let affordableSkin = app.buttons["skin_mint"]
         XCTAssertTrue(affordableSkin.exists)
         XCTAssertTrue(affordableSkin.label.contains("500 coins"))
@@ -103,24 +95,22 @@ final class PrismRollUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "pointsBalance").firstMatch.label.contains("0"))
         app.tabBars.buttons["Levels"].tap()
         XCTAssertTrue(app.staticTexts["journeyHeading"].waitForExistence(timeout: 3))
-        capture(app, name: "04-journey")
+        capture(app, "04-journey")
         app.buttons["journeyLevel_1"].tap()
-        solve(app)
+        app.solveMaze(velocity: .slow)
         XCTAssertTrue(app.buttons.matching(identifier: "pointsBalance").firstMatch.label.contains("0"), "Replay must not farm points")
     }
 
     @MainActor
     func testChallengeAndSettings() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
+        let app = launchGame()
         app.segmentedControls["modePicker"].buttons["Limited Moves"].tap()
         XCTAssertTrue(app.otherElements["movesRemaining"].exists)
-        capture(app, name: "05-challenge")
-        solve(app)
+        capture(app, "05-challenge")
+        app.solveMaze(velocity: .slow)
         XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level 2")
         XCTAssertFalse(app.buttons["Keep rolling"].exists)
-        capture(app, name: "06-challenge-complete")
+        capture(app, "06-challenge-complete")
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.switches["hapticsToggle"].exists)
         app.switches["hapticsToggle"].tap()
@@ -128,32 +118,8 @@ final class PrismRollUITests: XCTestCase {
     }
 
     @MainActor
-    private func solve(_ app: XCUIApplication) {
-        let board = app.otherElements["mazeBoard"]
-        let initialLevel = app.staticTexts["levelTitle"].label
-        for _ in 0..<80 {
-            if app.waitForMazeAdvanceAfterCompletion(from: initialLevel) { return }
-            if app.staticTexts["levelTitle"].label != initialLevel { return }
-            app.buttons["reward_hint"].tap()
-            if app.waitForMazeAdvanceAfterCompletion(from: initialLevel) { return }
-            if app.staticTexts["levelTitle"].label != initialLevel { return }
-            let hint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Swipe '")).firstMatch.label
-            switch hint {
-            case "Swipe up": board.swipeUp(velocity: .slow)
-            case "Swipe down": board.swipeDown(velocity: .slow)
-            case "Swipe left": board.swipeLeft(velocity: .slow)
-            case "Swipe right": board.swipeRight(velocity: .slow)
-            default: XCTFail("No useful hint: \(hint)"); return
-            }
-        }
-        XCTFail("Did not finish in 80 swipes")
-    }
-
-    @MainActor
     func testChallengeFailureAndRetry() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
+        let app = launchGame()
         app.segmentedControls["modePicker"].buttons["Limited Moves"].tap()
         let budgetLabel = app.otherElements["movesRemaining"].label
         let budget = Int(budgetLabel.split(separator: " ")[0]) ?? 0
@@ -162,14 +128,7 @@ final class PrismRollUITests: XCTestCase {
         let hint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Swipe '")).firstMatch.label
         let board = app.otherElements["mazeBoard"]
         for index in 0..<budget {
-            let outward = index.isMultiple(of: 2)
-            switch hint {
-            case "Swipe up": outward ? board.swipeUp() : board.swipeDown()
-            case "Swipe down": outward ? board.swipeDown() : board.swipeUp()
-            case "Swipe left": outward ? board.swipeLeft() : board.swipeRight()
-            case "Swipe right": outward ? board.swipeRight() : board.swipeLeft()
-            default: XCTFail("Invalid first hint"); return
-            }
+            board.followHint(index.isMultiple(of: 2) ? hint : reverseHint(hint), velocity: .default)
         }
         XCTAssertTrue(app.buttons["retryLevel"].exists)
         XCTAssertTrue(app.buttons.matching(identifier: "pointsBalance").firstMatch.label.contains("0"))
@@ -181,38 +140,28 @@ final class PrismRollUITests: XCTestCase {
 
     @MainActor
     func testTimeRushExpiresAndRetries() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting", "--short-timer"]
-        app.launch()
+        let app = launchGame(extra: ["--short-timer"])
         app.segmentedControls["modePicker"].buttons["Time Rush"].tap()
         XCTAssertEqual(app.staticTexts["timeRemaining"].label, "00:02")
-        capture(app, name: "07-time-rush")
+        capture(app, "07-time-rush")
         app.buttons["reward_hint"].tap()
         let hint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Swipe '")).firstMatch.label
         let board = app.otherElements["mazeBoard"]
-        switch hint {
-        case "Swipe up": board.swipeUp()
-        case "Swipe down": board.swipeDown()
-        case "Swipe left": board.swipeLeft()
-        case "Swipe right": board.swipeRight()
-        default: XCTFail("Missing hint"); return
-        }
+        board.followHint(hint, velocity: .default)
         XCTAssertTrue(app.staticTexts["Out of time."].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["reward_extraTime"].exists)
         XCTAssertTrue(app.buttons.matching(identifier: "pointsBalance").firstMatch.label.contains("0"))
-        capture(app, name: "08-time-expired")
+        capture(app, "08-time-expired")
         app.buttons["retryLevel"].tap()
         XCTAssertEqual(app.staticTexts["timeRemaining"].label, "00:02")
     }
 
     @MainActor
     func testDailyRewardsThemesAndRelaunch() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
+        let app = launchGame()
         app.tabBars.buttons["Challenges"].tap()
         XCTAssertTrue(app.buttons["claimDaily"].isEnabled)
-        capture(app, name: "09-daily-challenges")
+        capture(app, "09-daily-challenges")
         app.buttons["claimDaily"].tap()
         app.alerts.buttons["Got it"].tap()
         XCTAssertFalse(app.buttons["claimDaily"].isEnabled)
@@ -220,7 +169,7 @@ final class PrismRollUITests: XCTestCase {
         app.buttons["playDaily"].tap()
         XCTAssertTrue(app.staticTexts["Today’s maze"].exists)
         XCTAssertTrue(app.otherElements["movesRemaining"].exists)
-        capture(app, name: "10-daily-maze")
+        capture(app, "10-daily-maze")
         app.tabBars.buttons["Collection"].tap()
         app.buttons["worldPicker"].tap()
         app.buttons["theme_timber"].tap()
@@ -228,7 +177,7 @@ final class PrismRollUITests: XCTestCase {
             app.navigationBars.buttons["Collection"].tap()
         }
         app.tabBars.buttons["Play"].tap()
-        capture(app, name: "11-timber-theme")
+        capture(app, "11-timber-theme")
         app.terminate()
         app.launchArguments = ["--no-ads"]
         app.launch()
@@ -236,13 +185,5 @@ final class PrismRollUITests: XCTestCase {
         app.tabBars.buttons["Challenges"].tap()
         XCTAssertFalse(app.buttons["claimDaily"].isEnabled)
         XCTAssertTrue(app.buttons.matching(identifier: "pointsBalance").firstMatch.label.contains("25"))
-    }
-
-    @MainActor
-    private func capture(_ app: XCUIApplication, name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

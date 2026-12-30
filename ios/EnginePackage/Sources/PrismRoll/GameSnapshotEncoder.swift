@@ -1,0 +1,1 @@
+../../../PrismRoll/App/GameSnapshotEncoder.swift

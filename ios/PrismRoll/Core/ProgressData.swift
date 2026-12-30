@@ -38,19 +38,12 @@ struct ProgressData: Codable, Equatable, Sendable {
         let masks: [UInt64]
 
         init?(_ level: MazeLevel) {
-            guard (1...16).contains(level.width), (1...16).contains(level.height),
-                  (0..<level.height).contains(level.start.row),
-                  (0..<level.width).contains(level.start.column) else { return nil }
+            guard level.openCells.contains(level.start),
+                  let mask = MazeRouteState.mask(for: level.openCells, width: level.width, height: level.height) else { return nil }
             width = level.width
             height = level.height
-            startIndex = level.start.row * 16 + level.start.column
-            var occupancy = [UInt64](repeating: 0, count: 4)
-            for cell in level.openCells {
-                guard (0..<height).contains(cell.row), (0..<width).contains(cell.column) else { return nil }
-                let index = cell.row * 16 + cell.column
-                occupancy[index / 64] |= UInt64(1) << (index % 64)
-            }
-            masks = occupancy
+            startIndex = level.start.maskIndex
+            masks = [mask[0], mask[1], mask[2], mask[3]]
         }
     }
 
@@ -103,6 +96,8 @@ struct ProgressData: Codable, Equatable, Sendable {
         dailyChallenges = try values.decodeIfPresent(DailyStreak.self, forKey: .dailyChallenges) ?? DailyStreak()
     }
 
+    static let dailyRewards = [25, 30, 35, 40, 45, 50, 55]
+
     var dailyStreak: Int { dailyLogin.count }
     var lastDailyRewardDate: Date? { dailyLogin.lastClaimedAt }
     var dailyChallengeStreak: Int { dailyChallenges.count }
@@ -146,10 +141,13 @@ struct ProgressData: Codable, Equatable, Sendable {
     }
 
     func hasOptimalCompletion(number: Int, mode: GameMode) -> Bool {
-        guard hasCompleted(number: number, mode: mode) else { return false }
         let key = completionKey(number: number, mode: mode)
+        return rewardedLevelKeys.contains(key) && isOptimal(key, mode: mode)
+    }
+
+    private func isOptimal(_ key: String, mode: GameMode) -> Bool {
         if mode == .timed {
-            return (0..<5).allSatisfy { stage in
+            return (0..<TimeRushCourse.stageCount).allSatisfy { stage in
                 levelRecords["\(key):stage:\(stage)"]?.hasOptimalCompletion == true
             }
         }
@@ -169,10 +167,10 @@ struct ProgressData: Codable, Equatable, Sendable {
     mutating func recordCompletedRun(
         _ run: MazeRun, optimality: MazeOptimality.Result = .undetermined, stageIndex: Int? = nil
     ) {
-        guard run.isComplete else { return }
+        guard run.isComplete, run.moves > 0 || run.level.openCells.count == 1 else { return }
         var key = completionKey(for: run.level)
         if run.level.mode == .timed {
-            guard let stageIndex, (0..<5).contains(stageIndex) else { return }
+            guard let stageIndex, (0..<TimeRushCourse.stageCount).contains(stageIndex) else { return }
             key += ":stage:\(stageIndex)"
         }
         let board = RecordedBoard(run.level)
@@ -192,7 +190,7 @@ struct ProgressData: Codable, Equatable, Sendable {
     }
 
     func canClaimAdBonus(number: Int, mode: GameMode) -> Bool {
-        let key = "\(mode.rawValue):\(number)"
+        let key = completionKey(number: number, mode: mode)
         return rewardedLevelKeys.contains(key) && !bonusLevelKeys.contains(key)
     }
 
@@ -201,30 +199,51 @@ struct ProgressData: Codable, Equatable, Sendable {
     mutating func completeLevel(_ level: MazeLevel) -> Int {
         let key = completionKey(for: level)
         guard rewardedLevelKeys.insert(key).inserted else { return 0 }
-        points += 50
         if completedLevels < Int.max { completedLevels += 1 }
+        unlockNextLevel(after: level)
+        let award = points > Int.max - 50 ? Int.max - points : 50
+        points += award
+        return award
+    }
+
+    func unlockedLevel(in mode: GameMode) -> Int {
+        switch mode {
+        case .endless: endlessLevel
+        case .challenge: challengeLevel
+        case .timed: timedLevel
+        }
+    }
+
+    mutating func unlockNextLevel(after level: MazeLevel) {
         let nextLevel = level.number == Int.max ? Int.max : level.number + 1
         switch level.mode {
         case .endless: endlessLevel = max(endlessLevel, nextLevel)
         case .challenge: challengeLevel = max(challengeLevel, nextLevel)
         case .timed: timedLevel = max(timedLevel, nextLevel)
         }
-        return 50
+    }
+
+    /// Legacy saves can include stage or malformed keys. Only canonical positive
+    /// level IDs count towards the journey, milestones and Game Center.
+    private func completionKeys(in mode: GameMode) -> some Sequence<String> {
+        let prefix = "\(mode.rawValue):"
+        return rewardedLevelKeys.lazy.filter { key in
+            guard key.hasPrefix(prefix) else { return false }
+            let suffix = key.dropFirst(prefix.count)
+            guard let number = Int(suffix) else { return false }
+            return number > 0 && suffix == String(number)
+        }
     }
 
     func completedLevelCount(in mode: GameMode) -> Int {
-        rewardedLevelKeys.lazy.filter { $0.hasPrefix("\(mode.rawValue):") }.count
+        completionKeys(in: mode).reduce(0) { count, _ in count + 1 }
     }
 
-    /// Actual completion IDs, never the highest unlocked level or legacy aggregate count.
-    func completedLevelNumbers(in mode: GameMode) -> Set<Int> {
-        let prefix = "\(mode.rawValue):"
-        return Set(rewardedLevelKeys.compactMap { key in
-            guard key.hasPrefix(prefix) else { return nil }
-            let suffix = key.dropFirst(prefix.count)
-            guard let number = Int(suffix), number > 0, suffix == String(number) else { return nil }
-            return number
-        })
+    func completionCounts(in mode: GameMode) -> (total: Int, perfect: Int) {
+        completionKeys(in: mode).reduce(into: (total: 0, perfect: 0)) { counts, key in
+            counts.total += 1
+            if isOptimal(key, mode: mode) { counts.perfect += 1 }
+        }
     }
 
     var completedDailyChallengeCount: Int { completedDailyChallengeIDs.count }
@@ -232,11 +251,13 @@ struct ProgressData: Codable, Equatable, Sendable {
     /// Each level has one collectible allowance, even if a later update changes its layout.
     @discardableResult
     mutating func awardCollectedCoins(for run: MazeRun) -> Int {
+        guard !run.level.coinCells.isEmpty else { return 0 }
         let prefix = completionKey(for: run.level)
         var claimed = max(0, collectedCoinCounts[prefix, default: 0])
         guard claimed < MazeLevel.maximumCoinCount else { return 0 }
         var award = 0
         for cell in run.collectedCoinCells.sorted() where claimed < MazeLevel.maximumCoinCount {
+            guard points <= Int.max - award - MazeLevel.coinValue else { break }
             let key = "\(prefix):\(cell.row),\(cell.column)"
             if collectedCoinKeys.insert(key).inserted {
                 claimed += 1
@@ -253,18 +274,25 @@ struct ProgressData: Codable, Equatable, Sendable {
     }
 
     func canClaimDailyReward(at date: Date = Date(), calendar: Calendar = .current) -> Bool {
-        dailyLogin.nextCount(at: date, calendar: calendar) != nil
+        dailyRewardAmount(at: date, calendar: calendar) > 0
     }
 
     func dailyRewardAmount(at date: Date = Date(), calendar: Calendar = .current) -> Int {
-        guard let streak = dailyLogin.nextCount(at: date, calendar: calendar) else { return 0 }
-        return 25 + 5 * min(streak - 1, 6)
+        dailyReward(for: dailyLogin.nextCount(at: date, calendar: calendar))
+    }
+
+    private func dailyReward(for streak: Int?) -> Int {
+        guard let streak, streak > 0 else { return 0 }
+        let award = Self.dailyRewards[min(streak, Self.dailyRewards.count) - 1]
+        return points <= Int.max - award ? award : 0
     }
 
     @discardableResult
     mutating func claimDailyReward(at date: Date = Date(), calendar: Calendar = .current) -> Int {
-        guard let streak = dailyLogin.claim(at: date, calendar: calendar) else { return 0 }
-        let award = 25 + 5 * min(streak - 1, 6)
+        var updated = dailyLogin
+        let award = dailyReward(for: updated.claim(at: date, calendar: calendar))
+        guard award > 0 else { return 0 }
+        dailyLogin = updated
         points += award
         return award
     }
@@ -286,7 +314,7 @@ struct ProgressData: Codable, Equatable, Sendable {
     mutating func completeDailyChallenge(
         _ challenge: DailyChallenge, at date: Date = Date(), calendar: Calendar = .current
     ) -> Int {
-        guard challenge.id == DailyCalendar.dayID(for: date, calendar: calendar),
+        guard points <= Int.max - challenge.reward, challenge.id == DailyCalendar.dayID(for: date, calendar: calendar),
               !completedDailyChallengeIDs.contains(challenge.id),
               dailyChallenges.claim(at: date, calendar: calendar) != nil else { return 0 }
         completedDailyChallengeIDs.insert(challenge.id)
@@ -311,7 +339,7 @@ struct ProgressData: Codable, Equatable, Sendable {
     @discardableResult
     mutating func claimAdBonus(level: MazeLevel) -> Int {
         let key = completionKey(for: level)
-        guard rewardedLevelKeys.contains(key), bonusLevelKeys.insert(key).inserted else { return 0 }
+        guard points <= Int.max - 50, rewardedLevelKeys.contains(key), bonusLevelKeys.insert(key).inserted else { return 0 }
         points += 50
         return 50
     }

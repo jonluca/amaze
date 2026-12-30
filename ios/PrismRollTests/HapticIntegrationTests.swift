@@ -74,8 +74,7 @@ final class HapticIntegrationTests: XCTestCase {
         let start = run.position
         let path = run.move(direction)
         XCTAssertFalse(path.isEmpty)
-        return GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                             painted: run.painted, isComplete: run.isComplete, moves: run.moves)
+        return GameMoveEvent(runID: runID, start: start, path: path, run: run)
     }
 }
 #endif

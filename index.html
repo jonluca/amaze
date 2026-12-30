@@ -7,24 +7,24 @@
 <body>
 <h1>Amaze!!! Clone</h1>
 <!--Code adapted from http://jsfiddle.net/n8j1s/4y22135r/-->
-<canvas id="GameBoardCanvas" width="500px" height="500px" style="border: 2px solid;">
-</canvas>
-<div>Number of Moves: <p id="numMoves">0</p></div>
-<div>Total Paint (including duplicates): <p id="numPaint">0</p></div>
-<div>Time: <label id="minutes">00</label>:<label id="seconds">00</label></div>
-<div>
-    <label for="instructions">Instructions (U,D,L,R) one per line</label><textarea id="instructions"></textarea>
-    <button id="go">Submit</button>
-</div>
-</body>
-<script
-        src="https://code.jquery.com/jquery-4.0.0.min.js"
-        integrity="sha256-OaVG6prZf4v69dPg6PhVattBXkcOWQB62pdZ3ORyrao="
-        crossorigin="anonymous"></script>
+<canvas id="GameBoardCanvas" width="500" height="500" style="border: 2px solid;"></canvas>
+<div>Number of Moves: <span id="numMoves">0</span></div>
+<div>Total Paint (including duplicates): <span id="numPaint">0</span></div>
+<div>Time: <span id="time">00:00</span></div>
+<label for="instructions">Instructions (U, D, L, R) one per line</label>
+<textarea id="instructions"></textarea>
+<button id="go">Submit</button>
 <script>
-    const canvas = $('#GameBoardCanvas');
-    let isInMotion = false;
-    //The game board 0 = walls, 1 = path, -1 = start
+    const canvas = document.getElementById("GameBoardCanvas");
+    const ctx = canvas.getContext("2d");
+    const instructions = document.getElementById("instructions");
+    const go = document.getElementById("go");
+    const moves = document.getElementById("numMoves");
+    const paint = document.getElementById("numPaint");
+    const timer = document.getElementById("time");
+    const keys = { ArrowUp: "U", ArrowDown: "D", ArrowLeft: "L", ArrowRight: "R" };
+    const directions = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
+    // 0 = wall, 1 = unpainted, 2 = painted
     const board = [
         [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1],
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1], [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1],
@@ -34,212 +34,91 @@
         [1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0], [1, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0],
         [1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0]
     ];
-    const player = {
-        x: 0,
-        y: 12
-    };
-    let numMoves = 0;
-    let numPaint = 0;
+    const size = canvas.width / board.length;
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    let x, y, remaining, startTime, numMoves, numPaint;
 
-    const minutesLabel = document.getElementById("minutes");
-    const secondsLabel = document.getElementById("seconds");
-    let totalSeconds = 0;
-    let interval = setInterval(setTime, 1000);
-
-    function setTime() {
-        ++totalSeconds;
-        secondsLabel.innerHTML = pad(totalSeconds % 60);
-        minutesLabel.innerHTML = pad(parseInt(totalSeconds / 60));
+    function updateTime() {
+        const elapsed = Math.floor((performance.now() - startTime) / 1000);
+        timer.textContent = [Math.floor(elapsed / 60), elapsed % 60]
+            .map(value => String(value).padStart(2, "0")).join(":");
     }
 
-    function pad(val) {
-        const valString = val + "";
-        if (valString.length < 2) {
-            return "0" + valString;
-        } else {
-            return valString;
-        }
+    function drawCell(column, row) {
+        ctx.fillStyle = ["black", "white", "#b598f1"][board[row][column]];
+        const left = Math.round(column * size);
+        const top = Math.round(row * size);
+        ctx.fillRect(left, top, Math.round((column + 1) * size) - left, Math.round((row + 1) * size) - top);
     }
 
-    //Draw the game board
-    function draw() {
-        const width = canvas.width();
-        const blockSize = width / board.length;
-        const ctx = canvas[0].getContext('2d');
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, width, width);
-        ctx.fillStyle = "black";
-        //Loop through the board array drawing the walls and the goal
-        for (let y = 0; y < board.length; y++) {
-            for (let x = 0; x < board[y].length; x++) {
-                //Draw a wall
-                if (board[y][x] === 0) {
-                    ctx.fillRect(x * blockSize, y * blockSize, blockSize, blockSize);
-                }
-            }
-        }
-        //Draw the player
-        ctx.beginPath();
-
-        ctx.fillStyle = "#b598f1";
-        //Loop through the board array drawing the walls and the goal
-        for (let y = 0; y < board.length; y++) {
-            for (let x = 0; x < board[y].length; x++) {
-                //Draw a wall
-                if (board[y][x] === 2) {
-                    ctx.fillRect(x * blockSize, y * blockSize, blockSize, blockSize);
-                }
-            }
-        }
-        //Draw the player
-        ctx.beginPath();
-        const half = blockSize / 2;
+    function drawPlayer() {
         ctx.fillStyle = "#715e97";
-        ctx.arc(player.x * blockSize + half, player.y * blockSize + half, half, 0, 2 * Math.PI);
+        ctx.beginPath();
+        ctx.arc((x + 0.5) * size, (y + 0.5) * size, size / 2, 0, 2 * Math.PI);
         ctx.fill();
     }
 
-    //Check to see if the new space is inside the board and not a wall
-    function canMove(x, y) {
-        return (y >= 0) && (y < board.length) && (x >= 0) && (x < board[y].length) && (board[y][x] !== 0);
-    }
-
-    function moveInDirection(x, y) {
-        isInMotion = true;
-        player.x += x;
-        player.y += y;
-        board[player.y][player.x] = 2;
-        numPaint++;
-        $("#numPaint").text(numPaint);
-        if (canMove(player.x + x, player.y + y)) {
-            setTimeout(() => {
-                moveInDirection(x, y);
-                draw();
-            }, 10);
-        } else {
-            isInMotion = false;
-            checkWinState();
-        }
-    }
-
-    function checkWinState() {
-        for (let y = 0; y < board.length; y++) {
-            for (let x = 0; x < board[y].length; x++) {
-                //Draw a wall
-                if (board[y][x] === 1) {
-                    return;
-                }
-            }
-        }
-        alert('win');
-        resetBoard();
-    }
-
     function resetBoard() {
-        player.x = 0;
-        player.y = 12;
-        numMoves = 0;
-        numPaint = 0;
-        // if we got here we won
-        for (let y = 0; y < board.length; y++) {
-            for (let x = 0; x < board[y].length; x++) {
-                //Draw a wall
-                if (board[y][x] === 2) {
-                    board[y][x] = 1;
+        x = 0;
+        y = board.length - 1;
+        remaining = 0;
+        for (const [row, cells] of board.entries()) {
+            for (const [column, cell] of cells.entries()) {
+                if (cell) {
+                    cells[column] = row === y && column === x ? 2 : 1;
+                    if (cells[column] === 1) remaining++;
                 }
+                drawCell(column, row);
             }
         }
-        $("#numMoves").text(numMoves);
-        $("#numPaint").text(numPaint);
-        clearInterval(interval);
-        totalSeconds = 0;
-        interval = setInterval(setTime, 1000);
-        setTime();
-        draw();
+        drawPlayer();
+        moves.textContent = numMoves = 0;
+        paint.textContent = numPaint = 0;
+        startTime = performance.now();
+        updateTime();
     }
 
-    $(document).keydown(function (e) {
-        if (isInMotion) {
-            return;
+    async function play(sequence) {
+        if (go.disabled) return;
+        go.disabled = true;
+        try {
+            for (const direction of sequence) {
+                if (!Object.hasOwn(directions, direction)) continue;
+                const [dx, dy] = directions[direction];
+                if (!board[y + dy]?.[x + dx]) continue;
+                moves.textContent = ++numMoves;
+                do {
+                    drawCell(x, y);
+                    x += dx;
+                    y += dy;
+                    if (board[y][x] === 1) remaining--;
+                    board[y][x] = 2;
+                    paint.textContent = ++numPaint;
+                    drawCell(x, y);
+                    drawPlayer();
+                    await wait(10);
+                } while (board[y + dy]?.[x + dx]);
+                if (!remaining) {
+                    updateTime();
+                    alert("You won!");
+                    resetBoard();
+                    break;
+                }
+                if (sequence.length > 1) await wait(500);
+            }
+        } finally {
+            go.disabled = false;
         }
-        board[player.y][player.x] = 2;
+    }
 
-        if ((e.which === 38) && canMove(player.x, player.y - 1)) { //Up arrow
-            moveInDirection(0, -1);
-            numMoves++;
-            e.preventDefault();
-
-        } else if ((e.which === 40) && canMove(player.x, player.y + 1)) { // down arrow
-            moveInDirection(0, 1);
-            numMoves++;
-            e.preventDefault();
-
-        } else if ((e.which === 37) && canMove(player.x - 1, player.y)) {//left arrow
-            moveInDirection(-1, 0);
-            numMoves++;
-            e.preventDefault();
-
-        } else if ((e.which === 39) && canMove(player.x + 1, player.y)) {//right arrow
-            moveInDirection(1, 0);
-            numMoves++;
-            e.preventDefault();
-
-        }
-        board[player.y][player.x] = 2;
-        draw();
-        $("#numMoves").text(numMoves);
-        $("#numPaint").text(numPaint);
+    document.addEventListener("keydown", event => {
+        if (event.target === instructions || !Object.hasOwn(keys, event.key)) return;
+        event.preventDefault();
+        play([keys[event.key]]);
     });
-
-    $("#go").on('click', ev => {
-        const instructions = $("#instructions").val();
-        let arr = instructions.split('\n');
-
-        let interval = setInterval(() => {
-            if (isInMotion) {
-                return;
-            }
-            if (arr.length === 0) {
-                clearInterval(interval);
-                return;
-            }
-            numMoves++;
-            $("#numMoves").text(numMoves);
-            $("#numPaint").text(numPaint);
-            const move = arr.shift();
-            switch (move) {
-                case 'U':
-                    if (canMove(player.x, player.y - 1)) {
-                        moveInDirection(0, -1);
-                    } else {
-                        console.log('error')
-                    }
-                    break;
-                case 'D':
-                    if (canMove(player.x, player.y + 1)) {
-                        moveInDirection(0, 1);
-                    } else {
-                        console.log('error')
-                    }
-                    break;
-                case 'R':
-                    if (canMove(player.x + 1, player.y)) {
-                        moveInDirection(1, 0);
-                    } else {
-                        console.log('error')
-                    }
-                    break;
-                case 'L':
-                    if (canMove(player.x - 1, player.y)) {
-                        moveInDirection(-1, 0);
-                    } else {
-                        console.log('error')
-                    }
-                    break;
-            }
-        }, 500)
-    });
-
-    draw();
+    go.addEventListener("click", () => play(instructions.value.trim().toUpperCase().split(/\s+/)));
+    resetBoard();
+    setInterval(updateTime, 1000);
 </script>
+</body>
 </html>

@@ -90,19 +90,18 @@ final class MazeHapticEngineWorker: @unchecked Sendable {
 
     func suspend(sessionID: UUID) {
         queue.async {
-            guard self.sessionID == sessionID else { return }
-            self.sessionID = nil
-            self.intent = .idle
-            self.releaseHardware()
+            if self.sessionID == sessionID { self.endSession() }
         }
     }
 
     func shutdown() {
-        queue.async {
-            self.sessionID = nil
-            self.intent = .idle
-            self.releaseHardware()
-        }
+        queue.async { self.endSession() }
+    }
+
+    private func endSession() {
+        sessionID = nil
+        intent = .idle
+        releaseHardware()
     }
 
     private func ensureStarted() {
@@ -129,7 +128,8 @@ final class MazeHapticEngineWorker: @unchecked Sendable {
             hardware.start { [weak self] error in
                 self?.queue.async { [weak self] in
                     guard let self, self.sessionID == sessionID,
-                          self.hardwareID == hardwareID, self.startID == startID else { return }
+                          self.hardwareID == hardwareID, self.startID == startID,
+                          let hardware = self.hardware else { return }
                     self.startID = nil
                     if let error {
                         self.fail(error, operation: "start engine")

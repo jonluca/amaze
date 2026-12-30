@@ -4,9 +4,8 @@ import UIKit
 @MainActor
 enum BallMaterialFactory {
     static func color(hex: String) -> UIColor {
-        let value = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0xFF647C
-        return UIColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
-                       blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+        let rgb = Palette.rgb(hex, fallback: 0xFF647C)
+        return UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
     }
 
     static func make(for skin: BallSkin) async -> SCNMaterial {
@@ -18,39 +17,20 @@ enum BallMaterialFactory {
         material.locksAmbientWithDiffuse = true
         material.specular.contents = UIColor.white
         material.specular.intensity = 0.85
-        material.shininess = 0.86
         material.reflective.contents = reflection
-        material.reflective.intensity = skin.pattern == "rings" ? 0.4 : 0.18
-        material.emission.contents = material.diffuse.contents
-        material.emission.intensity = 0.075
-        switch skin.pattern {
-        case "solar":
-            material.emission.intensity = 0.20
-            material.shininess = 0.68
-            material.reflective.intensity = 0.12
-        case "plasma":
-            material.emission.intensity = 0.24
-            material.shininess = 0.94
-            material.reflective.intensity = 0.24
-        case "supernova":
-            material.emission.intensity = 0.22
-            material.shininess = 0.78
-            material.reflective.intensity = 0.16
-        case "singularity":
-            material.emission.intensity = 0.26
-            material.shininess = 0.98
-            material.reflective.intensity = 0.11
-        case "tesseract":
-            material.emission.intensity = 0.24
-            material.shininess = 0.96
-            material.reflective.intensity = 0.29
-        case "genesis":
-            material.emission.intensity = 0.19
-            material.shininess = 0.92
-            material.reflective.intensity = 0.32
-        default:
-            break
+        material.emission.contents = texture
+        let finish: (emission: CGFloat, shininess: CGFloat, reflection: CGFloat) = switch skin.pattern {
+        case "solar": (0.20, 0.68, 0.12)
+        case "plasma": (0.24, 0.94, 0.24)
+        case "supernova": (0.22, 0.78, 0.16)
+        case "singularity": (0.26, 0.98, 0.11)
+        case "tesseract": (0.24, 0.96, 0.29)
+        case "genesis": (0.19, 0.92, 0.32)
+        default: (0.075, 0.86, skin.pattern == "rings" ? 0.4 : 0.18)
         }
+        material.emission.intensity = finish.emission
+        material.shininess = finish.shininess
+        material.reflective.intensity = finish.reflection
         return material
     }
 

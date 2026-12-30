@@ -49,29 +49,37 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def save_json(path, value):
+def save_text(path, contents):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+    temp.write_text(contents, encoding="utf-8")
     temp.replace(path)
 
 
+def save_json(path, value):
+    save_text(path, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+
+
 def load_json(path):
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def parse_rows(data, app_id):
     reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")), delimiter="\t")
-    if not reader.fieldnames or "Date" not in reader.fieldnames or "App Apple Identifier" not in reader.fieldnames:
+    fields = reader.fieldnames or []
+    if len(set(fields)) != len(fields) or not {"Date", "App Apple Identifier"}.issubset(fields):
         raise ValueError("Unexpected report header; no canonical data published")
+    numbers = NUMERIC_FIELDS.intersection(fields)
     rows = []
     for row in reader:
         if None in row or any(value is None for value in row.values()):
             raise ValueError("Malformed TSV row")
         if row["App Apple Identifier"] != app_id:
             raise ValueError("Report contains a different app")
-        date.fromisoformat(row["Date"])
-        for field in NUMERIC_FIELDS & row.keys():
+        # Partition replacement and reporting windows compare dates lexically.
+        if date.fromisoformat(row["Date"]).isoformat() != row["Date"]:
+            raise ValueError("Expected a YYYY-MM-DD report date")
+        for field in numbers:
             row[field] = int(row[field]) if row[field] != "" else None
         rows.append(row)
     return rows
@@ -84,6 +92,10 @@ def validate_fields(key, rows):
                 "opt_in": {"Downloading Users", "Users Opting-In"}}[key]
     if any(not required <= row.keys() for row in rows):
         raise ValueError(f"Unexpected {key} report fields")
+
+
+def sorted_rows(rows):
+    return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True))
 
 
 def canonicalize(instances):
@@ -100,7 +112,7 @@ def canonicalize(instances):
             previous = partitions.get(key)
             if previous and previous["processing_date"] == instance["processing_date"]:
                 # IDs cannot break an undocumented same-processing-date tie safely.
-                if sorted(map(lambda r: json.dumps(r, sort_keys=True), previous["rows"])) != sorted(map(lambda r: json.dumps(r, sort_keys=True), rows)):
+                if sorted_rows(previous["rows"]) != sorted_rows(rows):
                     raise ValueError(f"Conflicting same-processing-date batches for {key}")
                 continue
             partitions[key] = {"report_key": instance["report_key"], "date": day,
@@ -117,7 +129,7 @@ def metric_fingerprint(partitions):
     for partition in partitions:
         rows = [{k: v for k, v in row.items() if k != "App Name"} for row in partition["rows"]]
         normalized.append({"report_key": partition["report_key"], "date": partition["date"],
-                           "rows": sorted(rows, key=lambda r: json.dumps(r, sort_keys=True))})
+                           "rows": sorted_rows(rows)})
     return digest(json.dumps(normalized, sort_keys=True).encode())
 
 
@@ -125,7 +137,8 @@ def row_measures(key, row):
     """Explicit additive whitelist; uniqueness and opt-in users stay row scoped."""
     if key == "discovery":
         event = row["Event"].casefold()
-        metric = {"impression": "impression_events", "tap": "tap_events"}.get(event, "page_view_events" if event == "page view" else "discovery_other_events")
+        metric = {"impression": "impression_events", "tap": "tap_events",
+                  "page view": "page_view_events"}.get(event, "discovery_other_events")
         if event == "page view" and row["Page Type"].casefold() == "product page":
             metric = "product_page_view_events"
         return [(metric, row["Counts"], True), ("unique_counts_in_row", row["Unique Counts"], False)]
@@ -145,6 +158,7 @@ def observations(partitions, app_id, request_id):
     for partition in partitions:
         key = partition["report_key"]
         for index, row in enumerate(partition["rows"]):
+            raw_fields = json.dumps(row, sort_keys=True, ensure_ascii=False)
             for metric, value, additive in row_measures(key, row):
                 output.append({
                     "app_id": app_id, "request_id": request_id, "report_key": key,
@@ -156,35 +170,34 @@ def observations(partitions, app_id, request_id):
                     "event_type": row.get("Event") or row.get("Download Type") or key,
                     "metric_name": metric, "metric_value": value, "additive": additive,
                     "population": "Apple opted-in usage" if key == "sessions" else "Apple first-time downloaders" if key == "opt_in" else "Apple App Store aggregate",
-                    "raw_fields_json": json.dumps(row, sort_keys=True, ensure_ascii=False),
+                    "raw_fields_json": raw_fields,
                 })
     return output
 
 
-def summarize(partitions, days=7):
-    data = observations(partitions, APP_ID, REQUEST_ID)
-    dates = [r["event_date"] for r in data]
-    end = max(dates) if dates else None
+def summarize(partitions, days=7, *, data=None):
+    if data is None:
+        data = observations(partitions, APP_ID, REQUEST_ID)
+    end = max((row["event_date"] for row in data), default=None)
     start = (date.fromisoformat(end) - timedelta(days=days - 1)).isoformat() if end else None
-    selected = [r for r in data if start <= r["event_date"] <= end] if end else []
-    grouped = {}
-    for row in selected:
-        if not row["additive"]:
+    grouped, totals = {}, {}
+
+    def add(target, key, value):
+        # One suppressed value makes the entire sum unknown.
+        current = target.get(key, 0)
+        target[key] = None if current is None or value is None else current + value
+
+    for row in data:
+        if not row["additive"] or row["event_date"] < start:
             continue
         key = (row["event_date"], row["source_type"], row["territory"], row["metric_name"])
-        group = grouped.setdefault(key, {"values": [], "missing": False})
-        group["missing"] |= row["metric_value"] is None
-        if row["metric_value"] is not None:
-            group["values"].append(row["metric_value"])
+        add(grouped, key, row["metric_value"])
+        add(totals, row["metric_name"], row["metric_value"])
     aggregates = [{"event_date": k[0], "source_type": k[1], "territory": k[2], "metric_name": k[3],
-                   "metric_value": None if v["missing"] else sum(v["values"])}
-                  for k, v in sorted(grouped.items(), key=lambda x: tuple(str(v) for v in x[0]))]
-    def total(metric):
-        values = [r["metric_value"] for r in selected if r["metric_name"] == metric]
-        return sum(values) if values and all(v is not None for v in values) else None
+                   "metric_value": grouped[k]} for k in sorted(grouped, key=lambda key: tuple(map(str, key)))]
     opt_in_rows = []
     for partition in partitions:
-        if partition["report_key"] != "opt_in" or not start <= partition["date"] <= end:
+        if partition["report_key"] != "opt_in" or not start or not start <= partition["date"] <= end:
             continue
         for row in partition["rows"]:
             denominator, numerator = row["Downloading Users"], row["Users Opting-In"]
@@ -193,10 +206,10 @@ def summarize(partitions, days=7):
                 "rate_in_row": numerator / denominator if denominator and numerator is not None and 0 <= numerator <= denominator else None})
     return {"window_start": start, "window_end": end, "window_days": days,
             "window_basis": "Latest published report Date label; missing dates are not filled with zeros; timezone not inferred",
-            "observed_metrics": {"impression_events": total("impression_events"),
-                "first_time_downloads": total("download_first_time_download"),
-                "product_page_view_events": total("product_page_view_events"),
-                "session_events": total("session_events"), "session_duration_seconds": total("session_duration_seconds"),
+            "observed_metrics": {"impression_events": totals.get("impression_events"),
+                "first_time_downloads": totals.get("download_first_time_download"),
+                "product_page_view_events": totals.get("product_page_view_events"),
+                "session_events": totals.get("session_events"), "session_duration_seconds": totals.get("session_duration_seconds"),
                 "unique_users": None, "active_devices": None, "opt_in_rate": None,
                 "conversion_rate": None, "retention": None},
             "by_date_source_territory": aggregates, "opt_in_rows": opt_in_rows,
@@ -231,10 +244,11 @@ def segment_cache(root, segment_id, metadata=None, raw_source=None, app_id=APP_I
     manifest = folder / "manifest.json"
     if manifest.exists():
         value = load_json(manifest)
-        raw, decoded = folder / "report.txt.gz", folder / "report.txt"
-        if digest(raw.read_bytes()) != value["raw_sha256"] or digest(decoded.read_bytes()) != value["decoded_sha256"]:
+        decoded = (folder / "report.txt").read_bytes()
+        if (value["segment_id"] != segment_id or digest(decoded) != value["decoded_sha256"]
+                or digest((folder / "report.txt.gz").read_bytes()) != value["raw_sha256"]):
             raise ValueError(f"Cached segment {segment_id} failed hash verification")
-        return value, parse_rows(decoded.read_bytes(), app_id)
+        return value, parse_rows(decoded, app_id)
     if raw_source is None:
         return None
     raw_bytes = raw_source.read_bytes()
@@ -282,10 +296,10 @@ def retain_history(previous_results, results):
     for result in results:
         old = previous.get(result["report_key"], {})
         instances = {i["instance_id"]: i for i in old.get("instances", [])}
-        visible = {i["instance_id"] for i in result["instances"]}
-        instances.update({i["instance_id"]: i for i in result["instances"]})
+        visible = {i["instance_id"]: i for i in result["instances"]}
+        instances.update(visible)
         merged.append({**result, "live_daily_instance_count": len(visible),
-                       "historical_instances_retained": len(set(instances) - visible),
+                       "historical_instances_retained": len(instances) - len(visible),
                        "instances": list(instances.values())})
     return merged
 
@@ -297,8 +311,7 @@ def collect_report(key, spec, asc, root, request_id, app_id):
         raise ValueError(f"{key}: configured report ID name changed; inspect before collecting")
     links = asc.call(["reports", "links", "--report-id", report_id, "--paginate", "--output", "json"], key + "-instances")
     instances, downloaded, skipped = [], 0, 0
-    for link in links["data"]:
-        instance_id = link["id"]
+    for instance_id in dict.fromkeys(link["id"] for link in links["data"]):
         instance = asc.call(["instances", "view", "--instance-id", instance_id, "--output", "json"], instance_id + "-instance")["data"]
         attributes = instance["attributes"]
         date.fromisoformat(attributes["processingDate"])
@@ -309,8 +322,8 @@ def collect_report(key, spec, asc, root, request_id, app_id):
         if not segments:
             raise ValueError(f"{instance_id}: published daily instance has no segments")
         rows, manifests = [], []
-        for segment in segments:
-            segment_id = segment["id"]
+        # Paginated links can repeat. Deduplicate IDs, never rows within distinct segments.
+        for segment_id in dict.fromkeys(segment["id"] for segment in segments):
             cached = segment_cache(root, segment_id, app_id=app_id)
             if cached is None:
                 target = asc.evidence / (segment_id + ".txt.gz")
@@ -331,14 +344,17 @@ def collect_report(key, spec, asc, root, request_id, app_id):
 
 
 def write_csv(path, rows, columns):
-    with path.open("w", newline="") as stream:
+    with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
 
 
+def show(value):
+    return "Unavailable" if value is None else str(value)
+
+
 def render_report(summary):
-    show = lambda value: "Unavailable" if value is None else str(value)
     text = f"# Prism Roll acquisition baseline\n\nChecked {summary['checked_at_utc']}. Apple aggregate data only.\n\n"
     text += f"Published Date window: {summary['window_start']} to {summary['window_end']}. Missing dates are not zeros.\n\n"
     text += "| Metric | Observed value |\n| --- | ---: |\n"
@@ -358,7 +374,9 @@ def render_report(summary):
 
 
 def write_dashboard(path, summary):
-    esc = lambda v: html.escape("Unavailable" if v is None else str(v))
+    def esc(value):
+        return html.escape(show(value))
+
     cards = "".join(f"<article><small>{esc(k.replace('_', ' '))}</small><strong>{esc(v)}</strong></article>" for k, v in summary["observed_metrics"].items())
     rows = "".join("<tr>" + "".join(f"<td>{esc(row[k])}</td>" for k in ["event_date", "source_type", "territory", "metric_name", "metric_value"]) + "</tr>" for row in summary["by_date_source_territory"])
     notes = "".join(f"<li>{esc(note)}</li>" for note in CAVEATS)
@@ -404,7 +422,7 @@ def run(args):
             instances = [instance for result in results for instance in result["instances"]]
             partitions = canonicalize(instances)
             obs = observations(partitions, args.app, args.request_id)
-            summary = summarize(partitions, args.days)
+            summary = summarize(partitions, args.days, data=obs)
             fingerprint = digest(json.dumps(partitions, sort_keys=True).encode())
             # A regenerated partition with identical rows is a provenance change only.
             metrics_fingerprint = metric_fingerprint(partitions)
@@ -422,18 +440,19 @@ def run(args):
             save_json(folder / "ingestion-manifest.json", results)
             columns = list(obs[0]) if obs else ["app_id", "request_id", "report_key", "event_date", "processing_date", "granularity", "instance_id", "row_index", "source_type", "territory", "device", "app_version", "page_type", "event_type", "metric_name", "metric_value", "additive", "population", "raw_fields_json"]
             write_csv(folder / "observations.csv", obs, columns)
-            with (folder / "observations.jsonl").open("w") as stream:
+            with (folder / "observations.jsonl").open("w", encoding="utf-8") as stream:
                 for row in obs:
                     stream.write(json.dumps(row, ensure_ascii=False) + "\n")
             write_csv(folder / "daily-source-territory.csv", summary["by_date_source_territory"], ["event_date", "source_type", "territory", "metric_name", "metric_value"])
             (folder / "report.md").write_text(render_report(summary))
             write_dashboard(folder / "dashboard.html", summary)
-            save_json(root / "latest.json", {"app_id": args.app, "request_id": args.request_id, "checked_at_utc": summary["checked_at_utc"], "run": str(folder.relative_to(root)),
-                "summary": str((folder / "summary.json").relative_to(root)), "dashboard": str((folder / "dashboard.html").relative_to(root)),
-                "canonical_sha256": fingerprint, "data_changed": summary["data_changed"],
-                "metrics_sha256": metrics_fingerprint, "metrics_changed": summary["metrics_changed"]})
-            target = str((folder / "dashboard.html").relative_to(root))
-            (root / "dashboard.html").write_text(f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={target}"><title>Prism Roll acquisition</title><a href="{target}">Open latest acquisition dashboard</a>')
+            run_path = folder.relative_to(root)
+            target = str(run_path / "dashboard.html")
+            latest = {key: summary[key] for key in ("app_id", "request_id", "checked_at_utc", "canonical_sha256",
+                                                     "data_changed", "metrics_sha256", "metrics_changed")}
+            save_text(root / "dashboard.html", f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={target}"><title>Prism Roll acquisition</title><a href="{target}">Open latest acquisition dashboard</a>')
+            save_json(root / "latest.json", {**latest, "run": str(run_path),
+                                           "summary": str(run_path / "summary.json"), "dashboard": target})
             return {**{key: summary[key] for key in ["checked_at_utc", "daily_instance_count", "new_segments_downloaded", "historical_segments_seeded", "canonical_row_count", "data_changed", "observed_metrics"]}, "output": str(folder)}
         except Exception as error:
             save_json(folder / "failure.json", {"checked_at_utc": stamp(), "error": str(error),

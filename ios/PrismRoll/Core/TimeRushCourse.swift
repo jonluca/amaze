@@ -2,6 +2,8 @@ import Foundation
 
 /// Five increasingly complex mazes share one clock and the solo difficulty curve.
 struct TimeRushCourse: Codable, Equatable, Sendable {
+    static let stageCount = 5
+
     let number: Int
     let levels: [MazeLevel]
     let timeLimit: Double
@@ -10,12 +12,12 @@ struct TimeRushCourse: Codable, Equatable, Sendable {
 
     static func generate(number: Int) -> TimeRushCourse {
         let number = max(1, number)
-        let completed = (number - 1).multipliedReportingOverflow(by: 5)
+        let completed = (number - 1).multipliedReportingOverflow(by: stageCount)
         // Seed identity is separate from difficulty, so even saturated progression
         // produces five different boards without overflowing an Int.
         let seedBase = Int((UInt64(number) &* 0x52555348434F5552) & UInt64(Int.max - 7))
         var stages: [MazeLevel] = []
-        for stage in 0..<5 {
+        for stage in 0..<stageCount {
             let next = completed.partialValue.addingReportingOverflow(stage + 1)
             let difficultyNumber = completed.overflow || next.overflow ? Int.max : next.partialValue
             var level = MazeLevel.generate(
@@ -32,21 +34,19 @@ struct TimeRushCourse: Codable, Equatable, Sendable {
             stages.append(level)
         }
 
-        let timeLimit = currentTimeLimit(number: number, levels: stages)
-        let levels = stages.map { level in
-            MazeLevel(number: number, mode: .timed, width: level.width, height: level.height,
-                openCells: level.openCells, start: level.start, solution: level.solution,
-                moveLimit: nil, timeLimit: timeLimit)
-        }
-        return TimeRushCourse(number: number, levels: levels, timeLimit: timeLimit)
+        return paced(number: number, levels: stages)
     }
 
     /// Apply current pacing to a fresh attempt without changing its saved mazes.
     /// An active run keeps its own remaining clock until the player restarts.
     func retimed() -> TimeRushCourse {
-        let limit = Self.currentTimeLimit(number: number, levels: levels)
+        Self.paced(number: number, levels: levels)
+    }
+
+    private static func paced(number: Int, levels: [MazeLevel]) -> TimeRushCourse {
+        let limit = currentTimeLimit(number: number, levels: levels)
         let updated = levels.map { level in
-            MazeLevel(number: level.number, mode: level.mode, width: level.width, height: level.height,
+            MazeLevel(number: number, mode: level.mode, width: level.width, height: level.height,
                 openCells: level.openCells, start: level.start, solution: level.solution,
                 moveLimit: level.moveLimit, timeLimit: limit, coinCells: level.coinCells)
         }

@@ -4,57 +4,64 @@ import UIKit
 actor ProceduralTextures {
     private typealias RGB = (Double, Double, Double)
 
+    private typealias RGBA = (Double, Double, Double, Double)
+
     static let shared = ProceduralTextures()
     private var cache: [String: UIImage] = [:]
 
     func ball(for skin: BallSkin) -> UIImage {
         let key = "ball:\(skin.id):\(skin.hex):\(skin.accentHex):\(skin.pattern)"
         if let image = cache[key] { return image }
-        let base = components(skin.hex)
-        let accent = components(skin.accentHex)
-        let width: Int
+        let base = Palette.rgb(skin.hex)
+        let accent = Palette.rgb(skin.accentHex)
+        let shade: (Double, Double, Double, Double) -> RGB
         switch skin.pattern {
-        case "solar", "plasma", "supernova", "singularity", "tesseract", "genesis":
-            width = 1024
-        default:
-            width = 512
-        }
-        let image = raster(width: width, height: width / 2) { u, v in
-            let phi = u * .pi * 2
-            let theta = v * .pi
-            let x = sin(theta) * cos(phi)
-            let y = cos(theta)
-            let z = sin(theta) * sin(phi)
-            let cloud = sin(x * 6 + sin(y * 5)) * cos(z * 7 - y * 3)
-            let tint: RGB
-            switch skin.pattern {
-            case "marble":
+        case "marble":
+            shade = { x, y, z, _ in
+                let cloud = self.cloud(x, y, z)
                 let vein = abs(sin(x * 11 + y * 5 + 3 * sin(z * 5 + x * 2) + cloud))
-                tint = mix(base, accent, pow(vein, 28) * 0.82 + (cloud + 1) * 0.09)
-            case "stripe":
-                let stripe = sin(phi * 5 + y * 6 + sin(y * 3))
-                tint = mix(base, accent, stripe > 0.32 ? 0.95 : (stripe > 0.19 ? 0.5 : 0.02))
-            case "rings":
-                let ring = abs(sin(y * 10 + x * 0.8))
-                tint = mix(base, accent, ring < 0.20 ? 1 : (ring < 0.27 ? 0.45 : 0.02))
-            case "speckle":
-                let fine = sin(x * 197 + z * 131) * sin(y * 173 - z * 83)
-                tint = mix(base, accent, fine > 0.80 ? 0.98 : (cloud + 1) * 0.12)
-            case "solar":
-                tint = solar(base, accent, x: x, y: y, z: z)
-            case "plasma":
-                tint = plasma(base, accent, x: x, y: y, z: z)
-            case "supernova":
-                tint = supernova(base, accent, x: x, y: y, z: z)
-            case "singularity":
-                tint = singularity(base, accent, x: x, y: y, z: z)
-            case "tesseract":
-                tint = tesseract(base, accent, x: x, y: y, z: z)
-            case "genesis":
-                tint = genesis(base, accent, x: x, y: y, z: z)
-            default:
-                tint = mix(base, accent, (cloud + 1) * 0.035)
+                return self.mix(base, accent, pow(vein, 28) * 0.82 + (cloud + 1) * 0.09)
             }
+        case "stripe":
+            shade = { _, y, _, phi in
+                let stripe = sin(phi * 5 + y * 6 + sin(y * 3))
+                return self.mix(base, accent, stripe > 0.32 ? 0.95 : (stripe > 0.19 ? 0.5 : 0.02))
+            }
+        case "rings":
+            shade = { x, y, _, _ in
+                let ring = abs(sin(y * 10 + x * 0.8))
+                return self.mix(base, accent, ring < 0.20 ? 1 : (ring < 0.27 ? 0.45 : 0.02))
+            }
+        case "speckle":
+            shade = { x, y, z, _ in
+                let fine = sin(x * 197 + z * 131) * sin(y * 173 - z * 83)
+                return self.mix(base, accent, fine > 0.80 ? 0.98 : (self.cloud(x, y, z) + 1) * 0.12)
+            }
+        case "solar": shade = { x, y, z, _ in self.solar(base, accent, x: x, y: y, z: z) }
+        case "plasma": shade = { x, y, z, _ in self.plasma(base, accent, x: x, y: y, z: z) }
+        case "supernova": shade = { x, y, z, _ in self.supernova(base, accent, x: x, y: y, z: z) }
+        case "singularity": shade = { x, y, z, _ in self.singularity(base, accent, x: x, y: y, z: z) }
+        case "tesseract": shade = { x, y, z, _ in self.tesseract(base, accent, x: x, y: y, z: z) }
+        case "genesis": shade = { x, y, z, _ in self.genesis(base, accent, x: x, y: y, z: z) }
+        default: shade = { x, y, z, _ in self.mix(base, accent, (self.cloud(x, y, z) + 1) * 0.035) }
+        }
+        let width = ["solar", "plasma", "supernova", "singularity", "tesseract", "genesis"].contains(skin.pattern) ? 1024 : 512
+        // Reuse the same longitude for each column and latitude for each row.
+        let height = width / 2
+        let longitudes = (0..<width).map { column in
+            let phi = Double(column) / Double(width) * .pi * 2
+            return (phi, cos(phi), sin(phi))
+        }
+        let latitudes = (0..<height).map { row in
+            let theta = Double(row) / Double(height) * .pi
+            return (cos(theta), sin(theta))
+        }
+        let image = raster(width: width, height: height) { column, row in
+            let (phi, cosPhi, sinPhi) = longitudes[column]
+            let (y, radius) = latitudes[row]
+            let x = radius * cosPhi
+            let z = radius * sinPhi
+            let tint = shade(x, y, z, phi)
             return (tint.0, tint.1, tint.2, 1)
         }
         cache[key] = image
@@ -130,6 +137,10 @@ actor ProceduralTextures {
         return mix(gold, (1, 1, 0.97), stars * 0.9)
     }
 
+    private func cloud(_ x: Double, _ y: Double, _ z: Double) -> Double {
+        sin(x * 6 + sin(y * 5)) * cos(z * 7 - y * 3)
+    }
+
     private func mix(_ base: RGB, _ accent: RGB, _ amount: Double) -> RGB {
         (base.0 + (accent.0 - base.0) * amount,
          base.1 + (accent.1 - base.1) * amount,
@@ -137,8 +148,7 @@ actor ProceduralTextures {
     }
 
     func timber() -> UIImage {
-        if let image = cache["wood"] { return image }
-        let image = raster(width: 512, height: 512) { u, v in
+        texture("wood", width: 512, height: 512) { u, v in
             let bend = sin(v * 11) * 0.009 + sin(v * 29 + u * 8) * 0.003
             let growth = sin((u + bend) * 175 + sin(v * 8) * 0.7)
             let grain = pow(abs(growth), 16)
@@ -148,24 +158,18 @@ actor ProceduralTextures {
             let tone = 1 - grain * 0.18 + fine + bands - knot * 0.12
             return (0.83 * tone, 0.59 * tone, 0.34 * tone, 1)
         }
-        cache["wood"] = image
-        return image
     }
 
     func contactShadow() -> UIImage {
-        if let image = cache["contact-shadow"] { return image }
-        let image = raster(width: 128, height: 128) { u, v in
+        texture("contact-shadow", width: 128, height: 128) { u, v in
             let radius = hypot((u - 0.5) * 2, (v - 0.5) * 2)
             let alpha = pow(max(0, 1 - radius), 2.2) * 0.8
             return (0, 0, 0, alpha)
         }
-        cache["contact-shadow"] = image
-        return image
     }
 
     func studioReflection() -> UIImage {
-        if let image = cache["studio"] { return image }
-        let image = raster(width: 512, height: 256) { u, v in
+        texture("studio", width: 512, height: 256) { u, v in
             let key = exp(-pow(abs((u - 0.22) / 0.14), 6) - pow(abs((v - 0.30) / 0.11), 6))
             let cool = exp(-pow(abs((u - 0.72) / 0.035), 4) - pow(abs((v - 0.5) / 0.22), 6))
             let strip = exp(-pow(abs((u - 0.6) / 0.20), 6) - pow(abs((v - 0.09) / 0.019), 4))
@@ -173,20 +177,22 @@ actor ProceduralTextures {
                     0.15 + key * 0.81 + cool * 0.6 + strip * 0.47,
                     0.22 + key * 0.74 + cool * 0.76 + strip * 0.72, 1)
         }
-        cache["studio"] = image
+    }
+
+    private func texture(_ key: String, width: Int, height: Int, pixel: (Double, Double) -> RGBA) -> UIImage {
+        if let image = cache[key] { return image }
+        let image = raster(width: width, height: height) { column, row in
+            pixel(Double(column) / Double(width), Double(row) / Double(height))
+        }
+        cache[key] = image
         return image
     }
 
-    private func components(_ hex: String) -> (Double, Double, Double) {
-        let value = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0
-        return (Double((value >> 16) & 0xFF) / 255, Double((value >> 8) & 0xFF) / 255, Double(value & 0xFF) / 255)
-    }
-
-    private func raster(width: Int, height: Int, pixel: (Double, Double) -> (Double, Double, Double, Double)) -> UIImage {
+    private func raster(width: Int, height: Int, pixel: (Int, Int) -> RGBA) -> UIImage {
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         for row in 0..<height {
             for column in 0..<width {
-                let rgba = pixel(Double(column) / Double(width), Double(row) / Double(height))
+                let rgba = pixel(column, row)
                 let index = (row * width + column) * 4
                 let alpha = min(1, max(0, rgba.3))
                 pixels[index] = UInt8(min(255, max(0, rgba.0 * alpha * 255)))

@@ -3,7 +3,7 @@ import XCTest
 final class UXPlaytestUITests: XCTestCase {
     @MainActor
     func testJourneyContinuesAndRestartProtectsPaintedPaths() {
-        let app = launch()
+        let app = launchGame()
         moveWithHint(app)
         let board = app.otherElements["mazeBoard"]
         let painted = board.value as? String
@@ -31,7 +31,7 @@ final class UXPlaytestUITests: XCTestCase {
 
     @MainActor
     func testRestartPromptPausesTimeRush() {
-        let app = launch()
+        let app = launchGame()
         app.segmentedControls["modePicker"].buttons["Time Rush"].tap()
         moveWithHint(app)
         app.buttons["Restart round"].tap()
@@ -49,10 +49,10 @@ final class UXPlaytestUITests: XCTestCase {
 
     @MainActor
     func testDailyReplayStartsANewRunWithoutPayingTwice() {
-        let app = launch()
+        let app = launchGame()
         app.tabBars.buttons["Challenges"].tap()
         app.buttons["playDaily"].tap()
-        solve(app)
+        app.solveMaze()
         let coins = app.buttons.matching(identifier: "pointsBalance").firstMatch.label
         XCTAssertTrue(coins.contains("100"))
         app.tabBars.buttons["Challenges"].tap()
@@ -60,14 +60,14 @@ final class UXPlaytestUITests: XCTestCase {
         app.buttons["playDaily"].tap()
         XCTAssertFalse(app.buttons["nextLevel"].exists)
         XCTAssertEqual(app.staticTexts["moveCount"].label, "0 moves")
-        solve(app)
+        app.solveMaze()
         XCTAssertEqual(app.buttons.matching(identifier: "pointsBalance").firstMatch.label, coins)
         capture(app, "daily-replayed-without-duplicate-coins")
     }
 
     @MainActor
     func testSkinPurchaseCancellationAndEquippingStayInCollection() {
-        let app = launch(extra: ["--ui-test-coins", "500"])
+        let app = launchGame(extra: ["--ui-test-coins", "500"])
         app.tabBars.buttons["Collection"].tap()
         let skin = app.buttons["skin_mint"]
         XCTAssertTrue(skin.waitForExistence(timeout: 3))
@@ -90,7 +90,7 @@ final class UXPlaytestUITests: XCTestCase {
 
     @MainActor
     func testLargeTextKeepsAllModesPlayableAndUnavailableRewardsHidden() {
-        let app = launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
+        let app = launchGame(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
         let board = app.otherElements["mazeBoard"]
         XCTAssertGreaterThan(board.frame.height, 100)
         for mode in ["Classic", "Time Rush", "Limited Moves"] {
@@ -114,44 +114,8 @@ final class UXPlaytestUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(extra: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"] + extra
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
-        return app
-    }
-
-    @MainActor
     private func moveWithHint(_ app: XCUIApplication) {
         app.buttons["reward_hint"].tap()
-        let direction = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Swipe '")).firstMatch.label
-        let board = app.otherElements["mazeBoard"]
-        switch direction {
-        case "Swipe up": board.swipeUp(velocity: .fast)
-        case "Swipe down": board.swipeDown(velocity: .fast)
-        case "Swipe left": board.swipeLeft(velocity: .fast)
-        case "Swipe right": board.swipeRight(velocity: .fast)
-        default: XCTFail("No direction available: \(direction)")
-        }
-    }
-
-    @MainActor
-    private func solve(_ app: XCUIApplication) {
-        let initialLevel = app.staticTexts["levelTitle"].label
-        for _ in 0..<80 {
-            if app.waitForMazeAdvanceAfterCompletion(from: initialLevel) { return }
-            if app.staticTexts["levelTitle"].label != initialLevel { return }
-            moveWithHint(app)
-        }
-        XCTFail("Maze did not finish")
-    }
-
-    @MainActor
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        app.otherElements["mazeBoard"].followHint(app.staticTexts["playInstructions"].label)
     }
 }

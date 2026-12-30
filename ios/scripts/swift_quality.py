@@ -17,17 +17,20 @@ CACHE = ROOT / ".cache" / "swift-quality"
 SOURCES = ["ios/PrismRoll", "ios/PrismRollTests", "ios/PrismRollUITests", "ios/scripts"]
 
 
-def tool_version(binary):
-    return subprocess.check_output([str(binary), "--version"], text=True).strip()
+def verify_version(binary, expected):
+    actual = subprocess.check_output([str(binary), "--version"], text=True).strip()
+    if actual != expected:
+        raise RuntimeError(f"{binary.name}: expected {expected}, found {actual}")
 
 
 def install_tool(name, specification):
-    binary = CACHE / name / specification["version"] / name
+    version = specification["version"]
+    binary = CACHE / name / version / name
     if not binary.exists():
         binary.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=binary.parent) as temporary:
             archive = Path(temporary) / "download.zip"
-            print(f"Installing {name} {specification['version']} from its official release", flush=True)
+            print(f"Installing {name} {version} from its official release", flush=True)
             subprocess.run([
                 "curl", "--fail", "--location", "--silent", "--show-error", "--retry", "3",
                 "--output", str(archive), specification["url"],
@@ -40,13 +43,11 @@ def install_tool(name, specification):
             with zipfile.ZipFile(archive) as package:
                 candidate.write_bytes(package.read(name))
             candidate.chmod(0o755)
-            if tool_version(candidate) != specification["version"]:
-                raise RuntimeError(f"{name}: downloaded executable has an unexpected version")
+            verify_version(candidate, version)
             os.replace(candidate, binary)
-    actual = tool_version(binary)
-    if actual != specification["version"]:
-        raise RuntimeError(f"{name}: expected {specification['version']}, found {actual}")
-    print(f"Using {name} {actual}", flush=True)
+    else:
+        verify_version(binary, version)
+    print(f"Using {name} {version}", flush=True)
     return str(binary)
 
 

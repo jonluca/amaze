@@ -4,12 +4,12 @@ import UIKit
 extension GameCenterService {
     func installAuthenticationHandler() {
         status = "Connecting to Game Center…"
-        GKLocalPlayer.local.authenticateHandler = { [weak self] controller, error in
-            DispatchQueue.main.async { self?.handleAuthentication(controller: controller, error: error) }
+        GKLocalPlayer.local.authenticateHandler = { [weak self] controller, _ in
+            DispatchQueue.main.async { self?.handleAuthentication(controller: controller) }
         }
     }
 
-    func handleAuthentication(controller: UIViewController?, error: Error?) {
+    private func handleAuthentication(controller: UIViewController?) {
         if let controller {
             clearAuthenticatedPlayer()
             pendingAuthenticationController = controller
@@ -18,32 +18,24 @@ extension GameCenterService {
         }
         pendingAuthenticationController = nil
         if presentation?.kind == .authentication { presentation = nil }
-        guard GKLocalPlayer.local.isAuthenticated else {
-            clearAuthenticatedPlayer()
-            status = signedOutMessage
-            return
-        }
         acceptAuthenticatedPlayer()
         presentPendingController()
     }
 
     func acceptAuthenticatedPlayer() {
         let player = GKLocalPlayer.local
-        guard player.isAuthenticated else { clearAuthenticatedPlayer(); return }
         let playerID = player.gamePlayerID
-        guard !playerID.isEmpty else { return }
-        if activePlayerID != playerID {
+        guard player.isAuthenticated, !playerID.isEmpty else { clearAuthenticatedPlayer(); return }
+        let changedPlayer = activePlayerID != playerID
+        if changedPlayer {
             // In-flight callbacks carry the previous UUID and can no longer
             // acknowledge reports or drive work for a newly signed-in player.
             sessionID = UUID()
             isSyncing = false
             baselineLoaded = false
             activePlayerID = playerID
-            if let latestSnapshot {
-                ledger.activate(playerID: playerID, snapshot: latestSnapshot)
-                persistence.save(ledger)
-            }
-        } else if ledger.accounts[playerID] == nil, let latestSnapshot {
+        }
+        if let latestSnapshot, changedPlayer || ledger.accounts[playerID] == nil {
             ledger.activate(playerID: playerID, snapshot: latestSnapshot)
             persistence.save(ledger)
         }

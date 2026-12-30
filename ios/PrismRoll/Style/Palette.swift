@@ -1,6 +1,11 @@
 import SwiftUI
 
 enum Palette {
+    static func rgb(_ hex: String, fallback: UInt64 = 0) -> (red: Double, green: Double, blue: Double) {
+        let value = UInt64(hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted), radix: 16) ?? fallback
+        return (Double((value >> 16) & 255) / 255, Double((value >> 8) & 255) / 255, Double(value & 255) / 255)
+    }
+
     static let background = Color(hex: "0C1222")
     static let ink = Color(hex: "F5F6FF")
     static let secondary = Color(hex: "91A0BE")

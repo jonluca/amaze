@@ -3,10 +3,7 @@ import XCTest
 final class MilestoneProgressionUITests: XCTestCase {
     @MainActor
     func testClaimAdvancesFromFiveToTwentyFiveInlineAndSurvivesRelaunch() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        let app = launchGame(extra: englishLocale)
         for level in 1...5 { solveLevel(level, in: app) }
         let startingCoins = balance(in: app)
 
@@ -45,22 +42,7 @@ final class MilestoneProgressionUITests: XCTestCase {
     private func solveLevel(_ level: Int, in app: XCUIApplication) {
         let title = "Level \(level)"
         XCTAssertEqual(app.staticTexts["levelTitle"].label, title)
-        for _ in 0..<80 {
-            if app.waitForMazeAdvanceAfterCompletion(from: title) { break }
-            if app.staticTexts["levelTitle"].label != title { break }
-            app.buttons["reward_hint"].tap()
-            if app.waitForMazeAdvanceAfterCompletion(from: title) { break }
-            if app.staticTexts["levelTitle"].label != title { break }
-            let instruction = app.staticTexts["playInstructions"].label
-            let board = app.otherElements["mazeBoard"]
-            switch instruction {
-            case "Swipe up": board.swipeUp(velocity: .fast)
-            case "Swipe down": board.swipeDown(velocity: .fast)
-            case "Swipe left": board.swipeLeft(velocity: .fast)
-            case "Swipe right": board.swipeRight(velocity: .fast)
-            default: XCTFail("Missing hint: \(instruction)"); return
-            }
-        }
+        app.solveMaze()
         XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level \(level + 1)")
     }
 
@@ -80,13 +62,5 @@ final class MilestoneProgressionUITests: XCTestCase {
             return -1
         }
         return value
-    }
-
-    @MainActor
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

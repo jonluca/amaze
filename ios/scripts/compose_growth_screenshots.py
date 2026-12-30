@@ -4,6 +4,7 @@
 Requires Pillow. Screens remain unmodified apart from proportional scaling and
 rounded outer corners. Source PNGs and export dimensions stay in the manifest.
 """
+from functools import lru_cache
 from pathlib import Path
 import argparse
 import hashlib
@@ -24,26 +25,29 @@ FONT = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 REGULAR = "/System/Library/Fonts/Supplemental/Arial.ttf"
 
 
+@lru_cache(maxsize=24)
 def font(size, bold=True):
     return ImageFont.truetype(FONT if bold else REGULAR, int(size))
 
 
+@lru_cache(maxsize=1)
 def background(width, height):
     # Smooth dusk tones taken from the app's existing violet visual language.
     small = Image.new("RGB", (width // 4, height // 4))
     pixels = small.load()
+    horizontal = [((x / small.width - .8) / .8) ** 2 for x in range(small.width)]
     for y in range(small.height):
-        for x in range(small.width):
-            glow = math.exp(-(((x / small.width - .8) / .8) ** 2 +
-                              ((y / small.height - .65) / .55) ** 2) * 2)
+        vertical = ((y / small.height - .65) / .55) ** 2
+        for x, distance in enumerate(horizontal):
+            glow = math.exp(-(distance + vertical) * 2)
             pixels[x, y] = (int(15 + 26 * glow), int(13 + 22 * glow), int(35 + 62 * glow))
     return small.resize((width, height), Image.Resampling.BICUBIC).convert("RGBA")
 
 
 def compose(source, output, shot, family):
     width, height = (1320, 2868) if family == "iphone" else (2064, 2752)
-    name, title, subline, accent = shot
-    canvas = background(width, height)
+    _, title, subline, accent = shot
+    canvas = background(width, height).copy()
     draw = ImageDraw.Draw(canvas)
     left = 112 if family == "iphone" else 155
     top = 74 if family == "iphone" else 90
@@ -61,7 +65,8 @@ def compose(source, output, shot, family):
     subline_y = 452 if family == "iphone" else 535
     subline_font = font(41 if family == "iphone" else 47, False)
     draw.text((left, subline_y), subline, font=subline_font, fill="#BDB7D2")
-    image = Image.open(source).convert("RGB")
+    with Image.open(source) as raw:
+        image = raw.convert("RGB")
     shot_width = 1034 if family == "iphone" else 1510
     shot_height = round(image.height * shot_width / image.width)
     image = image.resize((shot_width, shot_height), Image.Resampling.LANCZOS)
@@ -87,25 +92,23 @@ def compose(source, output, shot, family):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
-    args = parser.parse_args()
+    folder = parser.parse_args().root / "screenshots"
     manifest = []
     for family in ("iphone", "ipad"):
         for shot in SHOTS:
-            source = args.root / "screenshots" / "raw" / family / (shot[0] + ".png")
+            source = folder / "raw" / family / (shot[0] + ".png")
             if source.exists():
-                output = args.root / "screenshots" / family / (shot[0] + ".jpg")
+                output = folder / family / (shot[0] + ".jpg")
                 manifest.append(compose(source, output, shot, family))
-    (args.root / "screenshots" / "composition-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    previews = []
-    for entry in manifest:
-        image = Image.open(entry["file"])
-        image.thumbnail((264, 574), Image.Resampling.LANCZOS)
-        previews.append(image)
-    if previews:
-        sheet = Image.new("RGB", (264 * min(6, len(previews)), 574 * math.ceil(len(previews) / 6)), "#0F0D23")
-        for i, image in enumerate(previews):
-            sheet.paste(image, ((i % 6) * 264, (i // 6) * 574))
-        sheet.save(args.root / "screenshots" / "contact-sheet.jpg", quality=94)
+    if not manifest:
+        parser.error(f"No matching PNG captures under {folder / 'raw'}")
+    (folder / "composition-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    sheet = Image.new("RGB", (264 * min(6, len(manifest)), 574 * math.ceil(len(manifest) / 6)), "#0F0D23")
+    for index, entry in enumerate(manifest):
+        with Image.open(entry["file"]) as image:
+            image.thumbnail((264, 574), Image.Resampling.LANCZOS)
+            sheet.paste(image, ((index % 6) * 264, (index // 6) * 574))
+    sheet.save(folder / "contact-sheet.jpg", quality=94)
     print(f"Composed {len(manifest)} screenshots")
 
 

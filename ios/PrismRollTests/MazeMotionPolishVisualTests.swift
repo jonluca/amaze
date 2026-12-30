@@ -9,28 +9,20 @@ final class MazeMotionPolishVisualTests: XCTestCase {
     func testRenderMotionAndCompletionStatesForVisualReview() async throws {
         try SnapshotAssertions.requireReferenceEnvironment()
         let viewport = CGSize(width: 480, height: 384)
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
         let runID = UUID()
         var run = MazeRun(level: loopLevel())
-        await prepare(renderer, run: run, runID: runID)
+        await prepareRenderer(renderer, run: run, runID: runID)
         renderer.resize(to: viewport)
         renderer.scene.background.contents = UIColor(red: 0.94, green: 0.96, blue: 1, alpha: 1)
-        let snapshotter = SCNRenderer(device: nil, options: nil)
-        snapshotter.scene = renderer.scene
-        snapshotter.pointOfView = renderer.cameraNode
-        let prepared = await withCheckedContinuation { continuation in
-            snapshotter.prepare(renderer.preparationResources) { success in
-                continuation.resume(returning: success)
-            }
-        }
-        XCTAssertTrue(prepared)
+        let snapshotter = await snapshotter(for: renderer)
         let impact = try XCTUnwrap(renderer.scene.rootNode.childNode(withName: "ball-impact", recursively: true))
         var clock: TimeInterval = 0
         var previews: [(String, UIImage)] = []
         _ = snapshotter.snapshot(atTime: clock, with: viewport, antialiasingMode: .multisampling4X)
 
-        move(.right, run: &run, renderer: renderer, runID: runID)
+        renderMove(.right, run: &run, renderer: renderer, runID: runID)
         advance(renderer, by: 0.05, clock: &clock)
         XCTAssertGreaterThan(renderer.pendingMoveCount, 0)
         XCTAssertTrue(visibleNodes(named: "ball-trail-particle", in: renderer.scene.rootNode).count > 0)
@@ -47,10 +39,10 @@ final class MazeMotionPolishVisualTests: XCTestCase {
         capture("Round again · arrival +0.250 s", at: clock, renderer: snapshotter, viewport: viewport, previews: &previews)
 
         for direction: MoveDirection in [.down, .left] {
-            move(direction, run: &run, renderer: renderer, runID: runID)
+            renderMove(direction, run: &run, renderer: renderer, runID: runID)
             advance(renderer, by: 0.35, clock: &clock)
         }
-        move(.up, run: &run, renderer: renderer, runID: runID)
+        renderMove(.up, run: &run, renderer: renderer, runID: runID)
         XCTAssertTrue(run.isComplete)
         XCTAssertTrue(renderer.isComplete)
         XCTAssertFalse(renderer.resultReady)
@@ -91,25 +83,6 @@ final class MazeMotionPolishVisualTests: XCTestCase {
                      "Replay must detach completion coins from the previous run")
         XCTAssertEqual(impact.simdScale, SIMD3<Float>(repeating: 1))
         try saveMontage(previews, viewport: viewport)
-    }
-
-    private func prepare(_ renderer: MazeSceneRenderer, run: MazeRun, runID: UUID) async {
-        renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
-        let ready = expectation(description: "Motion review materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: run.level, position: run.position, painted: run.painted,
-                        skin: BallSkin.catalog[0], isComplete: false, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
-        renderer.onResourcesReady = nil
-    }
-
-    private func move(_ direction: MoveDirection, run: inout MazeRun, renderer: MazeSceneRenderer, runID: UUID) {
-        let start = run.position
-        let path = run.move(direction)
-        XCTAssertFalse(path.isEmpty)
-        renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                       painted: run.painted, isComplete: run.isComplete, moves: run.moves))
     }
 
     private func advance(_ renderer: MazeSceneRenderer, by duration: TimeInterval, clock: inout TimeInterval) {

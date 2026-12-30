@@ -9,9 +9,8 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     private let smallPack = "com.jonluca.prismroll.coins.1000"
 
     func testConsentChangesNeverBackfillSuppressedPurchases() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
-        let defaults = makeDefaults()
+        try makeStoreKitSession()
+        let defaults = try makeGameDefaults()
         let transport = RecordingPurchaseAnalyticsTransport()
         let analytics = makeAnalytics(defaults, transport)
         analytics.setEnabled(false)
@@ -37,9 +36,8 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     }
 
     func testRevenueIsDeduplicatedAcrossRecoveryAndServiceRecreation() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
-        let defaults = makeDefaults()
+        try makeStoreKitSession()
+        let defaults = try makeGameDefaults()
         let firstTransport = RecordingPurchaseAnalyticsTransport()
         let first = makeAnalytics(defaults, firstTransport)
         first.setEnabled(true)
@@ -59,8 +57,7 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     }
 
     func testDebugAndTestsCannotSendPurchaseRevenueEvenWithSavedConsent() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        try makeStoreKitSession()
         let transaction = try await buyTransaction()
         let runtimes = [
             AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: true),
@@ -68,7 +65,7 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
             AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false, isRunningTests: true)
         ]
         for runtime in runtimes {
-            let defaults = makeDefaults()
+            let defaults = try makeGameDefaults()
             defaults.set(true, forKey: AnalyticsService.consentDefaultsKey)
             let transport = RecordingPurchaseAnalyticsTransport()
             let analytics = AnalyticsService(defaults: defaults, transport: transport, runtime: runtime)
@@ -80,11 +77,10 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     }
 
     func testHistoricalRestoresAndExistingOptInMigrationDoNotBackfillRevenue() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        try makeStoreKitSession()
         let historicalPurchase = try await buyTransaction()
         for alreadyEnabled in [false, true] {
-            let defaults = makeDefaults()
+            let defaults = try makeGameDefaults()
             if alreadyEnabled { defaults.set(true, forKey: AnalyticsService.consentDefaultsKey) }
             let transport = RecordingPurchaseAnalyticsTransport()
             let analytics = AnalyticsService(
@@ -99,10 +95,9 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     }
 
     func testVerifiedNoAdsAndCoinsReachSDKOnceWithoutRestoreRevenue() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        try makeStoreKitSession()
         let transport = RecordingPurchaseAnalyticsTransport()
-        let analytics = makeAnalytics(makeDefaults(), transport)
+        let analytics = makeAnalytics(try makeGameDefaults(), transport)
         analytics.setEnabled(true)
         var delivered: Set<String> = []
         let purchases = PurchaseService(analytics: analytics, purchaseAnalytics: analytics) { purchase in
@@ -124,10 +119,9 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     }
 
     func testCoinsReportOnlyAfterDurableDeliveryAndNotAgainOnRecovery() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        try makeStoreKitSession()
         let transport = RecordingPurchaseAnalyticsTransport()
-        let analytics = makeAnalytics(makeDefaults(), transport)
+        let analytics = makeAnalytics(try makeGameDefaults(), transport)
         analytics.setEnabled(true)
         var deliveryAllowed = false
         let purchases = PurchaseService(purchaseAnalytics: analytics) { _ in
@@ -145,10 +139,9 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     }
 
     func testCancelledPendingAndUnverifiedPurchasesProduceNoRevenue() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let session = try makeStoreKitSession()
         let transport = RecordingPurchaseAnalyticsTransport()
-        let analytics = makeAnalytics(makeDefaults(), transport)
+        let analytics = makeAnalytics(try makeGameDefaults(), transport)
         analytics.configure()
         // Create the fixture before simulating cancellation and a pending Ask to Buy request.
         let transaction = try await buyTransaction()
@@ -164,25 +157,9 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         XCTAssertTrue(transport.transactions.isEmpty)
     }
 
-    private func makeDefaults() -> UserDefaults {
-        let name = "PurchaseRevenueAnalyticsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
-        return defaults
-    }
-
     private func makeAnalytics(_ defaults: UserDefaults, _ transport: RecordingPurchaseAnalyticsTransport) -> AnalyticsService {
         AnalyticsService(defaults: defaults, transport: transport,
                          runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false))
-    }
-
-    private func makeSession() throws -> SKTestSession {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "PrismRoll-Local", withExtension: "storekit"))
-        let session = try SKTestSession(contentsOf: url)
-        session.resetToDefaultState()
-        session.clearTransactions()
-        session.disableDialogs = true
-        return session
     }
 
     private func buyTransaction() async throws -> Transaction {

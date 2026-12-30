@@ -18,7 +18,7 @@ final class AnalyticsService: ObservableObject, AnalyticsRecording, PurchaseAnal
     private let attribution: (any InstallAttributionConsentUpdating)?
     private let dateProvider: () -> Date
     private var isConfigured = false
-    private var isCollecting = false
+    private var isCollecting: Bool { collectionStartedAt != nil }
     private var collectionStartedAt: ContinuousClock.Instant?
     private var purchaseRevenuePolicy: PurchaseRevenuePolicy
     private var purchasePeriodStart: Date?
@@ -68,7 +68,7 @@ final class AnalyticsService: ObservableObject, AnalyticsRecording, PurchaseAnal
 
     /// A separate SDK receipt diagnostic, never a second automatic revenue event.
     func recordAdRevenue(value: Double, currency: String, precision: Int, format: String, occurredAt: ContinuousClock.Instant) {
-        guard isEnabled, isCollecting, let collectionStartedAt, occurredAt >= collectionStartedAt,
+        guard isEnabled, let collectionStartedAt, occurredAt >= collectionStartedAt,
               value.isFinite, value >= 0, currency.utf8.count == 3,
               currency.utf8.allSatisfy({ (65...90).contains($0) }),
               format == "rewarded" || format == "interstitial" else { return }
@@ -119,9 +119,7 @@ final class AnalyticsService: ObservableObject, AnalyticsRecording, PurchaseAnal
             transport.setAnalyticsConsent(granted: true)
             transport.setCollectionEnabled(true)
             collectionStartedAt = .now
-            isCollecting = true
-        } else if isConfigured, isCollecting {
-            isCollecting = false
+        } else if isCollecting {
             collectionStartedAt = nil
             transport.setCollectionEnabled(false)
             transport.setAnalyticsConsent(granted: false)

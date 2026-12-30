@@ -4,7 +4,7 @@ struct MazeRun: Codable, Equatable, Sendable {
     private(set) var painted: Set<GridCell>
     private(set) var moves: Int
     private(set) var extraMovesGranted: Int
-    private var hintRoute: [MoveDirection]
+    private var hintRoute: ArraySlice<MoveDirection>
     private(set) var hintIsOptimal = false
     // A deviation can only increase the shortest achievable total. Keep the
     // last proof while the new state is being solved, even across fast swipes.
@@ -16,7 +16,7 @@ struct MazeRun: Codable, Equatable, Sendable {
     private struct UndoStep: Codable, Equatable, Sendable {
         let start: GridCell
         let newPaint: [GridCell]
-        var hintRoute: [MoveDirection] = []
+        var hintRoute: ArraySlice<MoveDirection> = []
         var hintIsOptimal = false
         var lastProvenTotalMoves: Int?
 
@@ -37,7 +37,7 @@ struct MazeRun: Codable, Equatable, Sendable {
         painted = [level.start]
         moves = 0
         extraMovesGranted = 0
-        hintRoute = level.solution
+        hintRoute = level.solution[...]
     }
 
     init(from decoder: Decoder) throws {
@@ -45,12 +45,27 @@ struct MazeRun: Codable, Equatable, Sendable {
         level = try values.decode(MazeLevel.self, forKey: .level)
         position = try values.decode(GridCell.self, forKey: .position)
         painted = try values.decode(Set<GridCell>.self, forKey: .painted)
-        moves = try values.decode(Int.self, forKey: .moves)
+        moves = max(0, try values.decode(Int.self, forKey: .moves))
         extraMovesGranted = max(0, try values.decodeIfPresent(Int.self, forKey: .extraMovesGranted) ?? 0)
         undoSteps = try values.decodeIfPresent([UndoStep].self, forKey: .undoSteps) ?? []
-        hintRoute = try values.decodeIfPresent([MoveDirection].self, forKey: .hintRoute)
-            ?? MazeSolver.coveringRoute(openCells: level.openCells, position: position, painted: painted)
-            ?? []
+        if let route = try? values.decode([MoveDirection].self, forKey: .hintRoute),
+           route.isEmpty || MazeSolver.covers(route, from: position, painted: painted, in: level.openCells) {
+            hintRoute = route[...]
+        } else {
+            hintRoute = (MazeSolver.coveringRoute(openCells: level.openCells, position: position, painted: painted) ?? [])[...]
+        }
+    }
+
+    // Only the remaining suffix is persisted, in the original array format.
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(level, forKey: .level)
+        try values.encode(position, forKey: .position)
+        try values.encode(painted, forKey: .painted)
+        try values.encode(moves, forKey: .moves)
+        try values.encode(extraMovesGranted, forKey: .extraMovesGranted)
+        try values.encode(Array(hintRoute), forKey: .hintRoute)
+        try values.encode(undoSteps, forKey: .undoSteps)
     }
 
     var isComplete: Bool { painted == level.openCells }
@@ -61,20 +76,20 @@ struct MazeRun: Codable, Equatable, Sendable {
             return sum.overflow ? Int.max : sum.partialValue
         }
     }
-    var remainingMoves: Int? { effectiveMoveLimit.map { max(0, $0 - moves) } }
+    var remainingMoves: Int? { effectiveMoveLimit.map { $0 > moves ? $0 - moves : 0 } }
     var collectedCoinCells: Set<GridCell> { painted.intersection(level.coinCells) }
     var hintDirection: MoveDirection? { isComplete || isFailed ? nil : hintRoute.first }
 
     /// A false value means useful guidance remains, but the challenge budget may not suffice.
     var hintIsGuaranteed: Bool {
-        !isFailed && (remainingMoves.map { hintRoute.count <= $0 } ?? true)
+        hintDirection != nil && (remainingMoves.map { hintRoute.count <= $0 } ?? true)
     }
 
     /// The app owns ad eligibility. A rewarded allowance can revive a failed move challenge.
     @discardableResult
     mutating func grantExtraMoves(count: Int) -> Bool {
-        guard count > 0, !isComplete, let limit = effectiveMoveLimit else { return false }
-        let granted = min(count, Int.max - limit)
+        guard count > 0, !isComplete, let limit = effectiveMoveLimit, limit >= 0 else { return false }
+        let granted = min(count, Int.max - limit, Int.max - extraMovesGranted)
         guard granted > 0 else { return false }
         extraMovesGranted += granted
         return true
@@ -83,7 +98,7 @@ struct MazeRun: Codable, Equatable, Sendable {
     @discardableResult
     mutating func move(_ direction: MoveDirection, recomputeFallbackHint: Bool = true,
                        recordUndo: Bool = false) -> [GridCell] {
-        guard !isComplete, !isFailed else { return [] }
+        guard !isComplete, !isFailed, moves < Int.max else { return [] }
         let cells = MazeSolver.path(from: position, direction: direction, in: level.openCells)
         guard let destination = cells.last else { return [] }
         if recordUndo {
@@ -100,12 +115,13 @@ struct MazeRun: Codable, Equatable, Sendable {
             hintRoute.removeFirst()
         } else {
             hintIsOptimal = false
-            hintRoute = recomputeFallbackHint ? (MazeSolver.coveringRoute(
+            let fallback = recomputeFallbackHint && !isComplete ? MazeSolver.coveringRoute(
                 openCells: level.openCells, position: position, painted: painted
-            ) ?? []) : []
+            ) : nil
+            hintRoute = (fallback ?? [])[...]
         }
         if isComplete {
-            hintRoute.removeAll()
+            hintRoute = []
             undoSteps.removeAll()
         }
         return cells
@@ -129,17 +145,9 @@ struct MazeRun: Codable, Equatable, Sendable {
     /// checked here; proving minimality remains the native solver's responsibility.
     @discardableResult
     mutating func installOptimalRoute(_ route: [MoveDirection]) -> Bool {
-        var cursor = position
-        var covered = painted
-        for direction in route {
-            guard covered != level.openCells else { return false }
-            let cells = MazeSolver.path(from: cursor, direction: direction, in: level.openCells)
-            guard let destination = cells.last else { return false }
-            covered.formUnion(cells)
-            cursor = destination
-        }
-        guard covered == level.openCells, moves >= 0, moves <= Int.max - route.count else { return false }
-        hintRoute = route
+        guard moves <= Int.max - route.count,
+              MazeSolver.covers(route, from: position, painted: painted, in: level.openCells) else { return false }
+        hintRoute = route[...]
         hintIsOptimal = true
         lastProvenTotalMoves = moves + route.count
         return true

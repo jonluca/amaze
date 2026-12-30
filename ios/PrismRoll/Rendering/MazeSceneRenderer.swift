@@ -30,6 +30,7 @@ final class MazeSceneRenderer {
     private var lastResetID: UUID?
     private(set) var acceptedMoveCount = 0
     var pendingMoveCount: Int { motion.pendingMoveCount }
+    var needsAdvance: Bool { motion.isMoving || ballTrail.hasParticles || ballImpact.isPlaying || completionCoins.hasParticles }
     var hasResult: Bool { wasComplete || wasFailed }
     var isComplete: Bool { wasComplete }
     var resultReady: Bool { hasResult && !motion.isMoving }
@@ -141,26 +142,22 @@ final class MazeSceneRenderer {
         guard event.runID == lastResetID, event.moves > acceptedMoveCount, let level = currentLevel else { return }
         // Preserve every accepted event, rather than reconstructing turns from
         // SwiftUI's potentially coalesced final snapshot.
-        guard event.start == lastPosition, event.path == slide(from: event.start, to: event.position, level: level) else {
-            snap(to: event.position, painted: event.painted, level: level)
-            record(event)
-            return
-        }
-        if reduceMotion { snap(to: event.position, painted: event.painted, level: level) }
-        else {
+        if !reduceMotion, event.start == lastPosition, event.path == slide(from: event.start, to: event.position, level: level) {
             motion.enqueue(MazeSceneMove(origin: event.start, path: event.path, position: event.position,
                                         painted: event.painted, isComplete: event.isComplete))
+        } else {
+            snap(to: event.position, painted: event.painted, level: level)
         }
         record(event)
     }
 
     func advance(by interval: TimeInterval) {
-        guard resourcesReady, let level = currentLevel, interval.isFinite, interval > 0,
-              motion.isMoving || ballTrail.hasParticles || ballImpact.isPlaying || completionCoins.hasParticles else { return }
+        guard resourcesReady, needsAdvance, let level = currentLevel, interval.isFinite, interval > 0 else { return }
         let step = min(interval, 1.0 / 15)
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         ballTrail.advance(by: step)
+        let wasDeformed = ballImpact.isPlaying
         ballImpact.advance(by: step)
         completionCoins.advance(by: step)
         let origin = motion.position
@@ -168,13 +165,18 @@ final class MazeSceneRenderer {
         if !reduceMotion, let direction = frame.wallImpactDirection {
             ballImpact.begin(direction: direction)
         }
-        ballShape.simdScale = ballImpact.scale
-        ballShape.simdPosition = SIMD3(0, 0.423, 0) + ballImpact.offset
-        if !reduceMotion {
-            ballTrail.emit(from: origin, segments: frame.rotations, level: level, root: boardRoot, interval: interval)
+        if wasDeformed || ballImpact.isPlaying {
+            let (scale, offset) = ballImpact.deformation
+            ballShape.simdScale = scale
+            ballShape.simdPosition = SIMD3(0, 0.423, 0) + offset
         }
-        ballRoot.position = SCNVector3(motion.position.x - Float(level.width - 1) / 2, 0,
-                                      motion.position.y - Float(level.height - 1) / 2)
+        if !frame.rotations.isEmpty {
+            if !reduceMotion {
+                ballTrail.emit(from: origin, segments: frame.rotations, level: level, root: boardRoot, interval: interval)
+            }
+            ballRoot.position = SCNVector3(motion.position.x - Float(level.width - 1) / 2, 0,
+                                          motion.position.y - Float(level.height - 1) / 2)
+        }
         for delta in frame.rotations {
             let distance = simd_length(delta)
             if distance > 0.00001 {
@@ -226,7 +228,6 @@ final class MazeSceneRenderer {
         completionCoins.reset()
         ballRoot.removeAllActions()
         ball.removeAllActions()
-        boardRoot.enumerateChildNodes { node, _ in node.removeAllActions() }
         ballRoot.position = MazeBoardBuilder.position(of: position, in: level)
         ballShape.simdScale = SIMD3(repeating: 1)
         ballShape.position = SCNVector3(0, 0.423, 0)
@@ -238,8 +239,10 @@ final class MazeSceneRenderer {
             let center = MazeBoardBuilder.position(of: cell, in: level)
             coin.position = SCNVector3(center.x, 0.39, center.z)
             coin.scale = SCNVector3(1, 1, 1)
-            coin.opacity = painted.contains(cell) ? 0 : 1
-            if !painted.contains(cell) { MazeCoinBuilder.animate(coin, reduceMotion: reduceMotion) }
+            coin.removeAllActions()
+            let collected = painted.contains(cell)
+            coin.opacity = collected ? 0 : 1
+            if !collected { MazeCoinBuilder.animate(coin, reduceMotion: reduceMotion) }
         }
     }
 
@@ -266,7 +269,8 @@ final class MazeSceneRenderer {
             guard !Task.isCancelled, let self, self.contentRevision == revision else { return }
             self.ball.geometry?.materials = [material]
             self.shadowMaterial.diffuse.contents = shadow
-            for coin in self.coins.values {
+            // Clones share their template's geometry and material.
+            if let coin = self.coins.values.first {
                 coin.childNode(withName: "coin-gold", recursively: false)?.geometry?.firstMaterial?.reflective.contents = material.reflective.contents
             }
             if let timber { self.boardRoot.childNode(withName: "sculpted-walls", recursively: false)?.geometry?.firstMaterial?.diffuse.contents = timber }

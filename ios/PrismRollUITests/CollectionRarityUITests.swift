@@ -78,10 +78,7 @@ final class CollectionRarityUITests: XCTestCase {
 
     @MainActor
     private func launch(extra: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + extra
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        let app = launchGame(extra: englishLocale + extra)
         app.tabBars.buttons["Collection"].tap()
         XCTAssertTrue(app.buttons["rarityPicker"].waitForExistence(timeout: 3))
         return app
@@ -98,13 +95,5 @@ final class CollectionRarityUITests: XCTestCase {
     @MainActor
     private func wallet(_ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(identifier: "pointsBalance").firstMatch
-    }
-
-    @MainActor
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

@@ -4,11 +4,8 @@ import XCTest
 @MainActor
 final class CoinShopUITests: XCTestCase {
     func testCoinPackPurchaseSpendAndRelaunchPreserveBalance() throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
+        let session = try makeStoreKitSession()
+        let app = launchGame(extra: englishLocale)
         let wallet = app.buttons["pointsBalance"]
         XCTAssertTrue(wallet.waitForExistence(timeout: 15))
         wallet.tap()
@@ -44,11 +41,8 @@ final class CoinShopUITests: XCTestCase {
     }
 
     func testCoinShopOffersFitLargestTextAndCollectionEntry() throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting", "--ui-test-coins", "150000", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        try makeStoreKitSession()
+        let app = launchGame(extra: ["--ui-test-coins", "150000", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         XCTAssertTrue(app.buttons["pointsBalance"].waitForExistence(timeout: 15))
         app.tabBars.buttons["Collection"].tap()
         let getCoins = app.buttons["collectionGetCoins"]
@@ -68,21 +62,5 @@ final class CoinShopUITests: XCTestCase {
             capture(app, "coin-shop-accessibility-\(count)")
         }
         app.buttons["coinShopDone"].tap()
-    }
-
-    private func makeSession() throws -> SKTestSession {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "PrismRoll-Local", withExtension: "storekit"))
-        let session = try SKTestSession(contentsOf: url)
-        session.resetToDefaultState()
-        session.clearTransactions()
-        session.disableDialogs = true
-        return session
-    }
-
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

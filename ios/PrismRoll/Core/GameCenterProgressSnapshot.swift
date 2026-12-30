@@ -22,38 +22,26 @@ struct GameCenterProgressSnapshot: Codable, Equatable, Sendable {
     }
 
     init(progress: ProgressData) {
-        let classic = progress.completedLevelNumbers(in: .endless)
-        let limited = progress.completedLevelNumbers(in: .challenge)
-        let rush = progress.completedLevelNumbers(in: .timed)
-        let perfect = [(GameMode.endless, classic), (.challenge, limited), (.timed, rush)]
-            .reduce(0) { count, entry in
-                count + entry.1.filter { progress.hasOptimalCompletion(number: $0, mode: entry.0) }.count
-            }
+        let classic = progress.completionCounts(in: .endless)
+        let limited = progress.completionCounts(in: .challenge)
+        let rush = progress.completionCounts(in: .timed)
         self.init(
-            classicCompleted: classic.count, perfectCompleted: perfect,
-            limitedCompleted: limited.count, rushCompleted: rush.count,
+            classicCompleted: classic.total, perfectCompleted: classic.perfect + limited.perfect + rush.perfect,
+            limitedCompleted: limited.total, rushCompleted: rush.total,
             dailyCompleted: progress.completedDailyChallengeCount,
             mazeCoinsCollected: progress.collectedMazeCoinCount
         )
     }
 
-    /// Stable metric keys let the reporting ledger track account-specific earned deltas.
-    var counters: [String: Int] {
-        [
-            "classicCompleted": classicCompleted, "perfectCompleted": perfectCompleted,
-            "limitedCompleted": limitedCompleted, "rushCompleted": rushCompleted,
-            "dailyCompleted": dailyCompleted, "mazeCoinsCollected": mazeCoinsCollected
-        ]
-    }
-
-    init(counters: [String: Int]) {
-        self.init(
-            classicCompleted: counters["classicCompleted", default: 0],
-            perfectCompleted: counters["perfectCompleted", default: 0],
-            limitedCompleted: counters["limitedCompleted", default: 0],
-            rushCompleted: counters["rushCompleted", default: 0],
-            dailyCompleted: counters["dailyCompleted", default: 0],
-            mazeCoinsCollected: counters["mazeCoinsCollected", default: 0]
+    /// Apply one operation to corresponding counters without changing the saved schema.
+    func combining(_ other: Self, using operation: (Int, Int) -> Int) -> Self {
+        Self(
+            classicCompleted: operation(classicCompleted, other.classicCompleted),
+            perfectCompleted: operation(perfectCompleted, other.perfectCompleted),
+            limitedCompleted: operation(limitedCompleted, other.limitedCompleted),
+            rushCompleted: operation(rushCompleted, other.rushCompleted),
+            dailyCompleted: operation(dailyCompleted, other.dailyCompleted),
+            mazeCoinsCollected: operation(mazeCoinsCollected, other.mazeCoinsCollected)
         )
     }
 }

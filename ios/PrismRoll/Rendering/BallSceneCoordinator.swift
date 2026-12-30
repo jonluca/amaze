@@ -6,7 +6,7 @@ final class BallSceneCoordinator {
     let scene = SCNScene()
     let cameraNode = SCNNode()
     private let sphere = SCNNode(geometry: SCNSphere(radius: 0.72))
-    private var skinID: String?
+    private var currentSkin: BallSkin?
     private var materialTask: Task<Void, Never>?
 
     init() {
@@ -20,12 +20,12 @@ final class BallSceneCoordinator {
     }
 
     func update(skin: BallSkin, isAnimated: Bool, reduceMotion: Bool) {
-        if skinID != skin.id {
-            skinID = skin.id
+        if currentSkin != skin {
+            currentSkin = skin
             materialTask?.cancel()
             materialTask = Task { [weak self] in
                 let material = await BallMaterialFactory.make(for: skin)
-                guard !Task.isCancelled, let self, self.skinID == skin.id else { return }
+                guard !Task.isCancelled, let self, self.currentSkin == skin else { return }
                 self.sphere.geometry?.materials = [material]
             }
         }
@@ -35,5 +35,10 @@ final class BallSceneCoordinator {
         } else if !animate { sphere.removeAction(forKey: "turntable") }
     }
 
-    func stop() { materialTask?.cancel(); sphere.removeAllActions() }
+    func stop() {
+        materialTask?.cancel()
+        materialTask = nil
+        currentSkin = nil
+        sphere.removeAllActions()
+    }
 }

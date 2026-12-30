@@ -6,25 +6,9 @@ import Foundation
 /// --regenerate-changed followed by --check to update and verify exact proofs.
 /// Each level selects the first variation, starting at zero, that meets the
 /// normal difficulty gates and has a cell layout unused by earlier levels.
-@main
-struct MazeClassicSeedCatalogGenerator {
-    private static let levelCount = 1_000
-
-    private struct Grid: Codable, Hashable {
-        let width: Int
-        let height: Int
-        let startIndex: Int
-        let openCells: [Int]
-
-        init(_ level: MazeLevel) {
-            width = level.width
-            height = level.height
-            startIndex = level.start.row * 16 + level.start.column
-            openCells = level.openCells.map { $0.row * 16 + $0.column }.sorted()
-        }
-
-        var shape: [Int] { [width, height] + openCells }
-    }
+package enum MazeClassicSeedCatalogGenerator {
+    private typealias Grid = MazeCatalogGrid
+    private static let levelCount = Grid.levelCount
 
     private struct Selection: Codable {
         let number: Int
@@ -40,8 +24,8 @@ struct MazeClassicSeedCatalogGenerator {
 
         init(_ entries: [Selection]) {
             schemaVersion = 1
-            catalog = "Classic / endless / levels 1...1000"
-            coordinateEncoding = "row * 16 + column"
+            catalog = Grid.catalog
+            coordinateEncoding = Grid.coordinateEncoding
             self.entries = entries
         }
     }
@@ -50,7 +34,7 @@ struct MazeClassicSeedCatalogGenerator {
         let description: String
     }
 
-    static func main() throws {
+    package static func main() throws {
         let arguments = Array(CommandLine.arguments.dropFirst())
         guard arguments.isEmpty || arguments == ["--check"] else {
             throw GenerationError(description: "Usage: MazeClassicSeedCatalogGenerator [--check]")
@@ -88,14 +72,12 @@ struct MazeClassicSeedCatalogGenerator {
             }
         }
 
-        var verifiedGrids: Set<Grid> = []
         var verifiedShapes: Set<[Int]> = []
         for selection in selections {
             let level = MazeLevel.generateProcedural(number: selection.number, mode: .endless,
                                                     difficultyNumber: selection.number, variation: selection.variation)
             let grid = Grid(level)
-            guard grid == selection.grid, verifiedGrids.insert(grid).inserted,
-                  verifiedShapes.insert(grid.shape).inserted,
+            guard grid == selection.grid, verifiedShapes.insert(grid.shape).inserted,
                   let accepted = MazeLayout.candidate(cells: level.openCells,
                                                        difficulty: MazeDifficulty(number: level.number, mode: .endless),
                                                        preferredStart: level.start),
@@ -103,7 +85,7 @@ struct MazeClassicSeedCatalogGenerator {
                 throw GenerationError(description: "Invalid, repeated, or nondeterministic board at level \(selection.number)")
             }
         }
-        guard verifiedGrids.count == levelCount, verifiedShapes.count == levelCount else {
+        guard verifiedShapes == occupiedShapes, verifiedShapes.count == levelCount else {
             throw GenerationError(description: "Incomplete unique Classic catalog")
         }
 

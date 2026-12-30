@@ -16,7 +16,7 @@ python3 ios/scripts/swift_quality.py bootstrap
 Commands above assume the repository root. The runner finds the root from its
 own location, so `python3 scripts/swift_quality.py check` also works inside `ios`.
 macOS, Python 3, curl, and an Xcode installation are required. The first invocation
-downloads **SwiftLint 0.65.1** and **SwiftFormat 0.62.1** from their official GitHub
+downloads **SwiftLint 0.65.1** and **SwiftFormat 0.63.0** from their official GitHub
 releases and verifies the archives against committed SHA-256 values. Later runs
 reuse the executables under the ignored `.cache/swift-quality` directory and
 check their exact versions. Homebrew and global tools are left unchanged.

@@ -112,17 +112,6 @@ final class TimeRushUITests: XCTestCase {
     }
 
     @MainActor
-    private func remainingSeconds(_ app: XCUIApplication) -> Int {
-        let text = app.staticTexts["timeRemaining"].label
-        let parts = text.split(separator: ":")
-        guard parts.count == 2, let minutes = Int(parts[0]), let seconds = Int(parts[1]) else {
-            XCTFail("Unexpected timer text: \(text)")
-            return 0
-        }
-        return minutes * 60 + seconds
-    }
-
-    @MainActor
     private func flick(_ board: XCUIElement, _ direction: String) {
         let start = board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let offset: CGVector
@@ -135,13 +124,5 @@ final class TimeRushUITests: XCTestCase {
         }
         start.press(forDuration: 0.01, thenDragTo: start.withOffset(offset),
                     withVelocity: XCUIGestureVelocity(rawValue: 1_500), thenHoldForDuration: 0)
-    }
-
-    @MainActor
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

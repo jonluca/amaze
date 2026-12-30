@@ -5,20 +5,22 @@ import XCTest
 
 @MainActor
 final class MazeGeometryTests: XCTestCase {
+    private typealias Triangle = (SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)
+
     func testRenderedRimLeavesAllTileInteriorsAndExteriorOpen() throws {
         // Self-touching contours once tessellated across playable channels.
         // The new rim must also leave blocked-cell centers as visible cutouts.
         for number in [1, 2, 5, 12, 18, 26, 100, 1_000_000] {
             for mode in GameMode.allCases {
                 let level = MazeLevel.generate(number: number, mode: mode)
-                let triangles = try renderedTriangles(MazeWallGeometry.make(level: level))
+                let walls = try wallTrianglesByCell(level)
                 for row in -1...level.height {
                     for column in -1...level.width {
                         let cell = GridCell(row: row, column: column)
                         for offset in [Float(-0.35), 0, 0.35] {
                             let center = position(of: cell, in: level)
                             let point = SIMD3(center.x + offset, Float(2), center.z - offset)
-                            XCTAssertFalse(rayHits(triangles, from: point, to: SIMD3(point.x, -0.2, point.z)),
+                            XCTAssertFalse(rayHits(walls[cell] ?? [], from: point, to: SIMD3(point.x, -0.2, point.z)),
                                 "Rim filled a tile interior: \(mode), level \(number), \(cell), offset \(offset)")
                         }
                     }
@@ -30,7 +32,7 @@ final class MazeGeometryTests: XCTestCase {
     func testChannelEdgesHavePhysicalRaisedRimsWithoutBlockingNeighbors() throws {
         let generated = [1, 18, 100].map { MazeLevel.generate(number: $0, mode: .endless) }
         for level in generated + shapeFixtures {
-            let triangles = try renderedTriangles(MazeWallGeometry.make(level: level))
+            let walls = try wallTrianglesByCell(level)
             for cell in level.openCells {
                 let center = position(of: cell, in: level)
                 for direction in MoveDirection.allCases {
@@ -40,7 +42,7 @@ final class MazeGeometryTests: XCTestCase {
                     for offset in [Float(-0.42), 0, 0.42] {
                         let start = SIMD3(center.x + dz * offset, Float(0.1), center.z + dx * offset)
                         let end = SIMD3(start.x + dx * 0.65, start.y, start.z + dz * 0.65)
-                        XCTAssertEqual(rayHits(triangles, from: start, to: end), !level.openCells.contains(neighbor),
+                        XCTAssertEqual(rayHits(walls[cell] ?? [], from: start, to: end), !level.openCells.contains(neighbor),
                             "Missing or obstructing rim: level \(level.number), \(cell), \(direction), offset \(offset)")
                     }
                 }
@@ -50,7 +52,7 @@ final class MazeGeometryTests: XCTestCase {
 
     func testFloorExactlyFollowsRaggedPathsAndLeavesHolesTransparent() throws {
         for level in shapeFixtures {
-            let triangles = try renderedTriangles(MazePathGeometry.makeFloor(level: level))
+            let triangles = try renderedTriangles(MazePathGeometry(level: level).floor)
             for row in -1...level.height {
                 for column in -1...level.width {
                     let cell = GridCell(row: row, column: column)
@@ -75,7 +77,7 @@ final class MazeGeometryTests: XCTestCase {
         XCTAssertEqual(level.width, 16)
         XCTAssertEqual(level.height, 16)
         XCTAssertGreaterThan(level.openCells.count, 150)
-        let triangles = try renderedTriangles(MazePathGeometry.makeFloor(level: level))
+        let triangles = try renderedTriangles(MazePathGeometry(level: level).floor)
         for row in 0..<level.height {
             for column in 0..<level.width {
                 let cell = GridCell(row: row, column: column)
@@ -126,7 +128,7 @@ final class MazeGeometryTests: XCTestCase {
             Float(cell.row) - Float(level.height - 1) / 2)
     }
 
-    private func projectedArea(of triangles: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)]) -> Float {
+    private func projectedArea(of triangles: [Triangle]) -> Float {
         triangles.reduce(0) { total, triangle in
             let (a, b, c) = triangle
             return total + abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) / 2
@@ -134,10 +136,12 @@ final class MazeGeometryTests: XCTestCase {
     }
 
     private func assertGridStaysOnPaths(_ level: MazeLevel, file: StaticString = #filePath, line: UInt = #line) throws {
-        let grid = try renderedTriangles(MazePathGeometry.makeGrid(level: level))
-        let floor = try renderedTriangles(MazePathGeometry.makeFloor(level: level))
-        XCTAssertGreaterThan(projectedArea(of: grid), 0, file: file, line: line)
-        XCTAssertLessThan(projectedArea(of: grid), Float(level.openCells.count) * 0.15,
+        let paths = MazePathGeometry(level: level)
+        let grid = try renderedTriangles(paths.grid)
+        let floor = try renderedTriangles(paths.floor)
+        let gridArea = projectedArea(of: grid)
+        XCTAssertGreaterThan(gridArea, 0, file: file, line: line)
+        XCTAssertLessThan(gridArea, Float(level.openCells.count) * 0.15,
             "Grid obscures too much of the playable floor", file: file, line: line)
         for (a, b, c) in grid {
             for point in [a, b, c, (a + b + c) / 3] {
@@ -155,7 +159,26 @@ final class MazeGeometryTests: XCTestCase {
 
     // Read the actual mesh supplied to SceneKit. CPU triangle intersections avoid
     // requiring a rendered presentation tree or a GPU frame in a unit test.
-    private func renderedTriangles(_ geometry: SCNGeometry) throws -> [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)] {
+    // Wall probes stay within 0.65 tiles of their cell center in both axes.
+    // Rounding each triangle's bounds outward retains all candidate intersections,
+    // including triangles spanning multiple tiles or extending beyond the board.
+    private func wallTrianglesByCell(_ level: MazeLevel) throws -> [GridCell: [Triangle]] {
+        let triangles = try renderedTriangles(MazeWallGeometry.make(level: level))
+        var walls: [GridCell: [Triangle]] = [:]
+        let origin = position(of: GridCell(row: 0, column: 0), in: level)
+        for (a, b, c) in triangles {
+            let low = simd_min(a, simd_min(b, c)) - origin
+            let high = simd_max(a, simd_max(b, c)) - origin
+            for row in Int(floor(low.z))...Int(ceil(high.z)) {
+                for column in Int(floor(low.x))...Int(ceil(high.x)) {
+                    walls[GridCell(row: row, column: column), default: []].append((a, b, c))
+                }
+            }
+        }
+        return walls
+    }
+
+    private func renderedTriangles(_ geometry: SCNGeometry) throws -> [Triangle] {
         let source = try XCTUnwrap(geometry.sources(for: .vertex).first)
         XCTAssertEqual(source.bytesPerComponent, MemoryLayout<Float>.size)
         XCTAssertEqual(source.componentsPerVector, 3)
@@ -167,16 +190,16 @@ final class MazeGeometryTests: XCTestCase {
                     bytes.loadUnaligned(fromByteOffset: offset + 8, as: Float.self))
             }
         }
-        var triangles: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)] = []
+        var triangles: [Triangle] = []
         for element in geometry.elements {
             XCTAssertEqual(element.primitiveType, .triangles)
             XCTAssertEqual(element.bytesPerIndex, MemoryLayout<Int32>.size)
             element.data.withUnsafeBytes { bytes in
-                for triangle in 0..<element.primitiveCount {
-                    let indices = (0..<3).map { component in
-                        Int(bytes.loadUnaligned(fromByteOffset: (triangle * 3 + component) * 4, as: Int32.self))
-                    }
-                    triangles.append((vertices[indices[0]], vertices[indices[1]], vertices[indices[2]]))
+                func vertex(_ index: Int) -> SIMD3<Float> {
+                    vertices[Int(bytes.loadUnaligned(fromByteOffset: index * 4, as: Int32.self))]
+                }
+                for i in stride(from: 0, to: element.primitiveCount * 3, by: 3) {
+                    triangles.append((vertex(i), vertex(i + 1), vertex(i + 2)))
                 }
             }
         }
@@ -184,7 +207,7 @@ final class MazeGeometryTests: XCTestCase {
         return triangles
     }
 
-    private func rayHits(_ triangles: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)],
+    private func rayHits(_ triangles: [Triangle],
                          from start: SIMD3<Float>, to end: SIMD3<Float>) -> Bool {
         let direction = end - start
         for (a, b, c) in triangles {

@@ -10,6 +10,7 @@ import re
 
 IOS = Path(__file__).resolve().parent.parent
 DIRECTIONS = {"up": (-1, 0), "down": (1, 0), "left": (0, -1), "right": (0, 1)}
+DIRECTION_ORDER = tuple(DIRECTIONS)
 SWIFT_ENTRY = re.compile(
     r"Entry\(width: (\d+), height: (\d+), startIndex: (\d+), "
     r"mask0: (0x[0-9a-f]+), mask1: (0x[0-9a-f]+), "
@@ -25,7 +26,7 @@ def require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def verify_route(entry: dict) -> tuple:
+def verify_route(entry: dict) -> tuple[int, ...]:
     number = entry["number"]
     grid = entry["grid"]
     width, height, start = (grid[key] for key in ("width", "height", "startIndex"))
@@ -40,16 +41,16 @@ def verify_route(entry: dict) -> tuple:
     require(position in cells, f"Start is not open: {number}")
     route = entry["route"]
     moves = entry["minimumMoves"]
-    require(type(moves) is int and moves >= 0 and len(route) == moves, f"Invalid route length: {number}")
+    require(type(moves) is int and isinstance(route, list) and len(route) == moves, f"Invalid route length: {number}")
     replay(number, cells, position, route)
-    return width, height, start, tuple(indices)
+    return tuple(indices)
 
 
 def replay(number: int, cells: set, position: tuple, route: list[str]) -> None:
     painted = {position}
     for direction in route:
-        require(painted != cells, f"Route continued after completion: {number}")
-        require(direction in DIRECTIONS, f"Unknown direction: {number}")
+        require(len(painted) < len(cells), f"Route continued after completion: {number}")
+        require(isinstance(direction, str) and direction in DIRECTIONS, f"Unknown direction: {number}")
         delta_row, delta_column = DIRECTIONS[direction]
         before = position
         while (next_cell := (position[0] + delta_row, position[1] + delta_column)) in cells:
@@ -57,6 +58,12 @@ def replay(number: int, cells: set, position: tuple, route: list[str]) -> None:
             painted.add(position)
         require(position != before, f"Blocked swipe: {number}")
     require(painted == cells, f"Route leaves unpainted cells: {number}")
+
+
+def unpack(data: bytes, count: int, number: int) -> list[str]:
+    bits = int.from_bytes(data, "little")
+    require(bits >> (2 * count) == 0, f"Nonzero route padding: {number}")
+    return [DIRECTION_ORDER[(bits >> (2 * i)) & 3] for i in range(count)]
 
 
 def verify_swift(entries: list[dict], path: Path) -> None:
@@ -83,22 +90,16 @@ def verify_swift(entries: list[dict], path: Path) -> None:
         expected = (grid["width"], grid["height"], grid["startIndex"], *expected_masks,
                     proof["minimumMoves"], proof["number"])
         require(actual == expected, f"Swift geometry/count differs from proof: {proof['number']}")
-        offset = (proof["number"] - 1) * stride
-        bits = int.from_bytes(packed[offset:offset + stride], "little")
-        for direction in proof["route"]:
-            require(("up", "down", "left", "right")[bits & 3] == direction,
-                    f"Swift direction differs from proof: {proof['number']}")
-            bits >>= 2
-        require(bits == 0, f"Nonzero route padding: {proof['number']}")
+        number = proof["number"]
+        offset = (number - 1) * stride
+        exact = unpack(packed[offset:offset + stride], proof["minimumMoves"], number)
+        require(exact == proof["route"], f"Swift direction differs from proof: {number}")
 
         # Gameplay solutions can take longer than the exact hint routes.
-        number = proof["number"]
         offset = (number - 1) * size
         count = gameplay[offset]
         require(proof["minimumMoves"] <= count <= 4 * (size - 1), f"Invalid gameplay length: {number}")
-        bits = int.from_bytes(gameplay[offset + 1:offset + size], "little")
-        route = [("up", "down", "left", "right")[(bits >> (2 * i)) & 3] for i in range(count)]
-        require(bits >> (2 * count) == 0, f"Nonzero gameplay padding: {number}")
+        route = unpack(gameplay[offset + 1:offset + size], count, number)
         replay(number, {divmod(i, 16) for i in grid["openCells"]}, divmod(grid["startIndex"], 16), route)
 
 
@@ -109,25 +110,23 @@ def main() -> None:
     parser.add_argument("--allow-partial", action="store_true", help="Replay a generation checkpoint without checking the final Swift table")
     args = parser.parse_args()
     artifact = json.loads(args.proofs.read_text())
-    require(artifact["schemaVersion"] == 1, "Unsupported proof schema")
+    require(type(artifact["schemaVersion"]) is int and artifact["schemaVersion"] == 1, "Unsupported proof schema")
+    require(artifact["catalog"] == "Classic / endless / levels 1...1000", "Unexpected catalog")
     require(artifact["coordinateEncoding"] == "row * 16 + column", "Unsupported coordinates")
     entries = artifact["entries"]
     numbers = [entry["number"] for entry in entries]
     require(numbers == sorted(set(numbers)), "Duplicate or unordered level numbers")
     if not args.allow_partial:
         require(numbers == list(range(1, 1_001)), "Expected every Classic level from 1 through 1000")
-    by_grid = {}
+    by_shape = {}
     for entry in entries:
-        grid = verify_route(entry)
-        require(grid not in by_grid, f"Duplicate board: levels {by_grid.get(grid)} and {entry['number']}")
-        by_grid[grid] = entry["number"]
+        shape = verify_route(entry)
+        require(shape not in by_shape, f"Repeated wall layout: levels {by_shape.get(shape)} and {entry['number']}")
+        by_shape[shape] = entry["number"]
     if not args.allow_partial:
-        require(len(by_grid) == len(entries), "Classic catalog repeats a complete board/start identity")
-        require(len({tuple(entry["grid"]["openCells"]) for entry in entries}) == len(entries),
-                "Classic catalog repeats a wall layout even when ignoring start")
         verify_swift(entries, args.swift)
     suffix = "checkpoint routes" if args.allow_partial else "routes and exact Swift table entries"
-    print(f"Verified {len(entries)} Classic {suffix}; {len(by_grid)} distinct grids; {sum(e['minimumMoves'] for e in entries)} legal swipes")
+    print(f"Verified {len(entries)} Classic {suffix}; {len(by_shape)} distinct grids; {sum(e['minimumMoves'] for e in entries)} legal swipes")
 
 
 if __name__ == "__main__":

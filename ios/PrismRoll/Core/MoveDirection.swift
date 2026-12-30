@@ -1,6 +1,15 @@
 enum MoveDirection: String, CaseIterable, Codable, Sendable {
     case up, down, left, right
 
+    var opposite: MoveDirection {
+        switch self {
+        case .up: .down
+        case .down: .up
+        case .left: .right
+        case .right: .left
+        }
+    }
+
     var rowDelta: Int {
         switch self {
         case .up: -1

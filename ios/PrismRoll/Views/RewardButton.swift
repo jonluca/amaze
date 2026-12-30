@@ -68,19 +68,16 @@ struct RewardButton: View {
 
     private var isAvailable: Bool {
         if kind == .skip && store.isDaily { return false }
-        if isIntroductoryHint { return true }
-#if DEBUG
-        if isTestHint { return true }
-#endif
-        return ads.canOfferReward
+        return isFreeHint || ads.canOfferReward
     }
 
+    private var isFreeHint: Bool {
 #if DEBUG
-    private var isTestHint: Bool {
-        kind == .hint && (ProcessInfo.processInfo.arguments.contains("--uitesting")
-            || ProcessInfo.processInfo.arguments.contains("--ui-hints"))
-    }
+        if kind == .hint && (ProcessInfo.processInfo.arguments.contains("--uitesting")
+            || ProcessInfo.processInfo.arguments.contains("--ui-hints")) { return true }
 #endif
+        return isIntroductoryHint
+    }
 
     private func claim() {
         if ads.instantRewards && kind == .hint {
@@ -89,10 +86,7 @@ struct RewardButton: View {
             if store.runID == runID { store.showHint(source: "testflight") }
             return
         }
-        if isIntroductoryHint { store.showHint(); return }
-#if DEBUG
-        if isTestHint { store.showHint(); return }
-#endif
+        if isFreeHint { store.showHint(); return }
         if kind == .hint, !store.hasOptimalHint {
             Task { await store.prepareOptimalHint() }
             return

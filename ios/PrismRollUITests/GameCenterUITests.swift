@@ -72,12 +72,4 @@ final class GameCenterUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 25))
         return app
     }
-
-    @MainActor
-    private func capture(_ app: XCUIApplication, _ title: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = title
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
 }

@@ -1,4 +1,3 @@
-#if canImport(UIKit) || MOTION_STANDALONE_TESTS
 import XCTest
 import simd
 @testable import PrismRoll
@@ -346,4 +345,3 @@ final class MazeMotionTimelineTests: XCTestCase {
         }
     }
 }
-#endif

@@ -16,9 +16,10 @@ final class HapticPlaybackTests: XCTestCase {
         func suspend() { calls.append("suspend") }
     }
 
+    private lazy var output = RecordingOutput()
+    private lazy var player = MazeHapticPlayer(output: output)
+
     func testInactiveSceneCannotPrepareRollOrCelebrate() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.prepare()
         player.setRolling(true)
         player.playCompletion()
@@ -26,8 +27,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testContinuousMotionStartsOnceAndStopsOnFirstIdleFrame() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         for _ in 0..<120 { player.setRolling(true) }
         for _ in 0..<120 { player.setRolling(false) }
@@ -35,8 +34,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testReducedMotionFeedbackFiresForEachDistinctAcceptedStep() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.playStep()
         player.playStep()
@@ -45,8 +42,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testReducedMotionStepsAreIgnoredWhenInactiveDisabledOrCompleted() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.playStep()
         player.setActive(true)
         player.setEnabled(false)
@@ -58,8 +53,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testPauseStopsOutputAndDoesNotReplayItWhenResumed() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.setRolling(true)
         player.setActive(false)
@@ -72,8 +65,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testDisablingHapticsCancelsCurrentAndFutureOutputUntilEnabled() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.setRolling(true)
         player.setEnabled(false)
@@ -87,8 +78,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testCompletionStopsRollingAndPlaysOnceUntilNextRun() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.setRolling(true)
         player.playCompletion()
@@ -104,8 +93,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testPauseResumeCannotRepeatCompletedRunCelebration() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.playCompletion()
         player.setActive(false)
@@ -115,8 +102,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testTeardownSilencesAndRejectsSubsequentFrameCallbacks() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.setRolling(true)
         player.stop()
@@ -127,8 +112,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testResetStopsAnInFlightCelebrationButKeepsSceneActive() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.playCompletion()
         player.reset()
@@ -138,8 +121,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testRepeatedVisibilityAndPreferenceSnapshotsDoNotPrepareAgain() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         for _ in 0..<120 {
             player.setEnabled(true)
             player.setActive(true)
@@ -148,8 +129,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testHardwareInterruptionRequiresFreshVisibleMotionToRestart() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.setRolling(true)
         output.onInterruption?()
@@ -163,8 +142,6 @@ final class HapticPlaybackTests: XCTestCase {
     }
 
     func testHardwareInterruptionCannotReplayAnInterruptedCelebration() {
-        let output = RecordingOutput()
-        let player = MazeHapticPlayer(output: output)
         player.setActive(true)
         player.playCompletion()
         output.onInterruption?()

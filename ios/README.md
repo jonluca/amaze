@@ -86,7 +86,7 @@ The pure engine tests also run without a simulator:
 swift test --package-path ios/EnginePackage
 ```
 
-The package symlinks the app’s actual Core, pure swipe recognition, and test sources; there is no second engine implementation. Simulator tests include engine behavior, persistence/reward lifecycle, and UI flows for solving mazes, purchases, replay, relaunch, challenges, and settings:
+The package shares the app’s Swift sources for the engine, swipe recognition, motion, snapshot encoding, Duel protocol and Game Center ledger. It builds the audit and catalog tools against the same engine. Simulator tests include engine behavior, persistence/reward lifecycle, and UI flows for solving mazes, purchases, replay, relaunch, challenges, and settings:
 
 ```sh
 cd ios

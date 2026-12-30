@@ -32,6 +32,13 @@ final class DailyRewardsTests: XCTestCase {
         XCTAssertEqual(restored.claimDailyReward(at: missed, calendar: calendar), 0)
     }
 
+    func testInvalidSavedDaysCannotRollIntoAValidStreak() {
+        let today = date(month: 3, day: 2)
+        for id in ["2026-02-29", "2026-02-30", "2026-3--01", "2026-x-3-1"] {
+            XCTAssertNil(DailyCalendar.dayDistance(from: id, to: today, calendar: calendar))
+        }
+    }
+
     func testConsecutiveCalendarDaysWorkAcrossSpringAndFallDaylightSaving() {
         for (month, day) in [(3, 7), (10, 31)] {
             var progress = ProgressData()

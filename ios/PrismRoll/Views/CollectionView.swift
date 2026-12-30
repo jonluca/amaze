@@ -55,6 +55,8 @@ struct CollectionView: View {
         }
     }
 
+    private static let skinsByRarity = Dictionary(grouping: BallSkin.catalog, by: \.rarity)
+
     private var worldPicker: some View {
         Picker(selection: $store.theme) {
             ForEach(BoardTheme.allCases) { theme in
@@ -107,8 +109,8 @@ struct CollectionView: View {
     }
 
     private func raritySection(_ rarity: BallRarity) -> some View {
-        let skins = BallSkin.catalog.filter { $0.rarity == rarity }
-        let count = skins.filter { store.progress.ownedSkinIDs.contains($0.id) }.count
+        let skins = Self.skinsByRarity[rarity, default: []]
+        let count = skins.lazy.filter { store.progress.ownedSkinIDs.contains($0.id) }.count
         return Section {
             if dynamicTypeSize > .large {
                 ForEach(skins) { skin in
@@ -165,6 +167,6 @@ struct CollectionView: View {
     }
 
     private var ownedCount: Int {
-        BallSkin.catalog.filter { store.progress.ownedSkinIDs.contains($0.id) }.count
+        BallSkin.catalog.lazy.filter { store.progress.ownedSkinIDs.contains($0.id) }.count
     }
 }

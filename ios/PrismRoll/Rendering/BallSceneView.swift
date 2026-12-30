@@ -16,9 +16,7 @@ struct BallSceneView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.isOpaque = false
         view.antialiasingMode = .multisampling4X
-        SceneFrameRatePolicy.apply(to: view)
         view.isUserInteractionEnabled = false
-        updateUIView(view, context: context)
         return view
     }
 

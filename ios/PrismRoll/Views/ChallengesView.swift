@@ -29,7 +29,8 @@ struct ChallengesView: View {
 
     private var dailyRewards: some View {
         let streak = store.currentStreak
-        let available = store.canClaimDaily
+        let reward = store.dailyReward
+        let available = reward > 0
         return VStack(spacing: 14) {
             rowLayout {
                 heading("Daily rewards")
@@ -49,7 +50,7 @@ struct ChallengesView: View {
                 }
             }
             Button(action: store.claimDaily) {
-                Label(available ? "Claim \(store.dailyReward) coins" : "Claimed · Come back tomorrow",
+                Label(available ? "Claim \(reward) coins" : "Claimed · Come back tomorrow",
                       systemImage: available ? "gift.fill" : "checkmark.circle.fill")
                     .font(.headline)
                     .padding(.horizontal, 14)
@@ -67,13 +68,15 @@ struct ChallengesView: View {
     }
 
     private func rewardDays(streak: Int, available: Bool) -> some View {
-        ForEach(1...7, id: \.self) { day in
-            let ready = available && day == min(streak, 6) + 1
+        let rewards = ProgressData.dailyRewards
+        return ForEach(rewards.indices, id: \.self) { index in
+            let day = index + 1
+            let ready = available && index == min(streak, rewards.count - 1)
             let claimed = !ready && day <= streak
-            let coins = 25 + (day - 1) * 5
+            let coins = rewards[index]
             let tile = RoundedRectangle(cornerRadius: 11, style: .continuous)
             VStack(spacing: 5) {
-                Text(day == 7 ? "Day 7+" : "Day \(day)")
+                Text(day == rewards.count ? "Day \(day)+" : "Day \(day)")
                     .font(.caption2.weight(.medium))
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(ready ? Palette.ink : Palette.secondary)
@@ -93,7 +96,7 @@ struct ChallengesView: View {
             .background(ready ? Palette.violet.opacity(0.2) : Palette.background.opacity(0.65), in: tile)
             .overlay { if ready { tile.strokeBorder(Palette.violet) } }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(day == 7 ? "Day 7 onward" : "Day \(day)"), \(coins) coins")
+            .accessibilityLabel("\(day == rewards.count ? "Day \(day) onward" : "Day \(day)"), \(coins) coins")
             .accessibilityValue(ready ? "Ready to claim" : claimed ? "Claimed" : "")
         }
     }

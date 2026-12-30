@@ -66,17 +66,13 @@ final class MazeHapticPlayer {
     /// Starts a new visual run without replaying the previous run's feedback.
     func reset() {
         completionPlayed = false
-        silence()
+        rolling = false
+        output.stop()
     }
 
     func stop() {
         active = false
         suspend()
-    }
-
-    private func silence() {
-        rolling = false
-        output.stop()
     }
 
     private func suspend() {

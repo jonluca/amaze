@@ -3,8 +3,8 @@ import Foundation
 /// Owned by the same caller as GameStore. No deferred writes or schema migration.
 final class GameSnapshotEncoder {
     private let encoder = JSONEncoder()
-    private var cachedProgress: ProgressData?
-    private var cachedProgressData: Data?
+    private var cache: (progress: ProgressData, data: Data)?
+    private let empty = ProgressData()
     private var emptyProgressData: Data?
 
     init() {
@@ -12,17 +12,16 @@ final class GameSnapshotEncoder {
         encoder.outputFormatting = [.sortedKeys]
     }
 
-    func encode(_ snapshot: GameSnapshot) throws -> Data {
-        let progressData: Data
-        if cachedProgress == snapshot.progress, let cachedProgressData {
-            progressData = cachedProgressData
-        } else {
-            progressData = try encoder.encode(snapshot.progress)
-            cachedProgress = snapshot.progress
-            cachedProgressData = progressData
-        }
+    /// Reuse the same bytes for the atomic wallet file and the nested snapshot.
+    func encode(_ progress: ProgressData) throws -> Data {
+        if let cache, cache.progress == progress { return cache.data }
+        let data = try encoder.encode(progress)
+        cache = (progress, data)
+        return data
+    }
 
-        let empty = ProgressData()
+    func encode(_ snapshot: GameSnapshot) throws -> Data {
+        let progressData = try encode(snapshot.progress)
         let placeholder = try emptyProgressData ?? encoder.encode(empty)
         emptyProgressData = placeholder
         var state = snapshot

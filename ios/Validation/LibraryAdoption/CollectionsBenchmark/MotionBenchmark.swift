@@ -1,3 +1,4 @@
+import DequeModule
 import Foundation
 import simd
 
@@ -53,7 +54,8 @@ enum MotionBenchmark {
     // All input fixtures are created outside timing. The queue retains capacity
     // between bursts, matching a persistent renderer's timeline.
     @inline(never)
-    static func queueWork<Q: BenchmarkQueue>(_: Q.Type, moves: [MazeSceneMove], iterations: Int) -> Int {
+    static func queueWork<Q: RangeReplaceableCollection>(_: Q.Type, moves: [MazeSceneMove],
+                                                          iterations: Int) -> Int where Q.Element == MazeSceneMove {
         var queue = Q()
         var checksum = 0
         for _ in 0..<iterations {
@@ -119,19 +121,20 @@ enum MotionBenchmark {
             }
         }
         for mode in ["queue_only", "timeline_burst_120hz", "timeline_sustained_120hz_25ms"] {
-            let counts = mode.hasPrefix("timeline_sustained") ? [64] : [1, 4, 8, 16, 128, 1_024]
+            let sustained = mode.hasPrefix("timeline_sustained")
+            let counts = sustained ? [64] : [1, 4, 8, 16, 128, 1_024]
             for count in counts {
                 let moves = squareMoves(count: count, length: 4)
-                let spacing = mode.hasPrefix("timeline_sustained") ? 0.025 : 0.0
-                let iterations = mode.hasPrefix("timeline_sustained") ? 500 : max(100, 200_000 / count)
+                let spacing = sustained ? 0.025 : 0.0
+                let iterations = sustained ? 500 : max(100, 200_000 / count)
                 let arrayWork = {
                     mode == "queue_only"
-                        ? queueWork(ArrayMoveQueue.self, moves: moves, iterations: iterations)
+                        ? queueWork([MazeSceneMove].self, moves: moves, iterations: iterations)
                         : timelineWork(ArrayMotionTimeline.self, moves: moves, iterations: iterations, spacing: spacing, fps: 120)
                 }
                 let dequeWork = {
                     mode == "queue_only"
-                        ? queueWork(DequeMoveQueue.self, moves: moves, iterations: iterations)
+                        ? queueWork(Deque<MazeSceneMove>.self, moves: moves, iterations: iterations)
                         : timelineWork(DequeMotionTimeline.self, moves: moves, iterations: iterations, spacing: spacing, fps: 120)
                 }
                 precondition(arrayWork() == dequeWork())
@@ -140,21 +143,18 @@ enum MotionBenchmark {
                 var checksum = 0
                 // Alternate ordering to reduce systematic thermal/order bias.
                 for sample in 0..<sampleCount {
+                    let a: (Double, Int), d: (Double, Int)
                     if sample.isMultiple(of: 2) {
-                        let a = measure(iterations: iterations, arrayWork)
-                        let d = measure(iterations: iterations, dequeWork)
-                        precondition(a.1 == d.1)
-                        checksum &+= a.1 + d.1
-                        arraySamples.append(a.0)
-                        dequeSamples.append(d.0)
+                        a = measure(iterations: iterations, arrayWork)
+                        d = measure(iterations: iterations, dequeWork)
                     } else {
-                        let d = measure(iterations: iterations, dequeWork)
-                        let a = measure(iterations: iterations, arrayWork)
-                        precondition(a.1 == d.1)
-                        checksum &+= a.1 + d.1
-                        arraySamples.append(a.0)
-                        dequeSamples.append(d.0)
+                        d = measure(iterations: iterations, dequeWork)
+                        a = measure(iterations: iterations, arrayWork)
                     }
+                    precondition(a.1 == d.1)
+                    checksum &+= a.1 + d.1
+                    arraySamples.append(a.0)
+                    dequeSamples.append(d.0)
                 }
                 let arrayMedian = arraySamples.sorted()[sampleCount / 2]
                 let dequeMedian = dequeSamples.sorted()[sampleCount / 2]

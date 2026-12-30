@@ -1,4 +1,3 @@
-import Foundation
 import StoreKit
 
 /// The SDK boundary stays injectable so privacy behavior can be tested without networking.

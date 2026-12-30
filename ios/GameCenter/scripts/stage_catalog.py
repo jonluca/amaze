@@ -18,206 +18,243 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = json.loads((ROOT / 'catalog.json').read_text())
 APP = CATALOG['appId']
 LOCALE = CATALOG['locale']
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--verify-only', action='store_true')
-args = parser.parse_args()
+
 
 def asc(*parts, allow_missing=False):
-    command = ['asc', 'game-center', *map(str,parts), '--output', 'json']
-    result = subprocess.run(command, capture_output=True, text=True)
+    command = ['asc', 'game-center', *map(str, parts), '--output', 'json']
+    result = subprocess.run(command, capture_output=True, text=True, timeout=120)
     if result.returncode:
         if allow_missing and ('not found' in result.stderr.lower() or '404' in result.stderr):
             return {'data': None}
-        raise RuntimeError(f"{' '.join(command)}\n{result.stderr.strip()}")
+        raise RuntimeError(f"{' '.join(command)} failed with exit status {result.returncode}")
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
-def mutate(*parts):
-    if args.verify_only:
-        raise RuntimeError(f"Missing catalog resource (verify-only): {' '.join(map(str, parts))}")
-    return asc(*parts)
-
-def apple_api(path, method='GET', payload=None):
-    # Keep the short-lived bearer token in memory; never print or persist it.
-    token_result = subprocess.run(['asc','auth','token','--confirm','--output','text'],capture_output=True,text=True,check=True)
-    if method != 'GET' and args.verify_only:
-        raise RuntimeError(f'Missing catalog resource (verify-only): {path}')
-    headers = {'Authorization':'Bearer '+token_result.stdout.strip()}
-    body = None
-    if payload is not None:
-        headers['Content-Type'] = 'application/json'
-        body = json.dumps(payload).encode()
-    request = Request('https://api.appstoreconnect.apple.com'+path,method=method,headers=headers,data=body)
-    with urlopen(request,timeout=30) as response:
-        return json.load(response)
-
-def read_activity_with_relationships(resource_id):
-    # asc's activity view omits the API's include option.
-    query = urlencode({'include':'achievements,leaderboards','fields[gameCenterActivities]':'referenceName,vendorIdentifier,minimumPlayersCount,maximumPlayersCount,supportsPartyCode,playStyle,achievements,leaderboards'})
-    return apple_api(f'/v1/gameCenterActivities/{resource_id}?{query}')['data']
-
-def default_activity_image(version_id, path):
-    result = asc('activities','versions','default-image','view','--id',version_id)
-    remote = result.get('data') or {}
-    image_path = ROOT / path
-    if not remote.get('id'):
-        payload = {'data':{'type':'gameCenterActivityImages','attributes':{'fileName':image_path.name,'fileSize':image_path.stat().st_size},'relationships':{'version':{'data':{'type':'gameCenterActivityVersions','id':version_id}}}}}
-        remote = apple_api('/v1/gameCenterActivityImages','POST',payload)['data']
-    state = remote.get('attributes',{}).get('assetDeliveryState',{}).get('state')
-    if state == 'AWAITING_UPLOAD':
-        if args.verify_only:
-            raise RuntimeError(f'Activity default artwork not uploaded: {path}')
-        remote = apple_api('/v1/gameCenterActivityImages/'+remote['id'])['data']
-        contents = image_path.read_bytes()
-        for op in remote['attributes']['uploadOperations']:
-            request = Request(op['url'],method=op['method'],data=contents[op['offset']:op['offset']+op['length']],headers={h['name']:h['value'] for h in op['requestHeaders']})
-            with urlopen(request,timeout=30) as response:
-                response.read()
-        payload = {'data':{'type':'gameCenterActivityImages','id':remote['id'],'attributes':{'uploaded':True}}}
-        apple_api('/v1/gameCenterActivityImages/'+remote['id'],'PATCH',payload)
-    for _ in range(15):
-        remote = asc('activities','versions','default-image','view','--id',version_id)['data']
-        attrs = remote['attributes']
-        if attrs.get('assetDeliveryState',{}).get('state') == 'COMPLETE':
-            break
-        time.sleep(2)
-    attrs = remote['attributes']
-    matches(attrs.get('imageAsset',{}),{'width':3840,'height':2160},path+' default image')
-    matches(attrs,{'fileName':image_path.name,'fileSize':image_path.stat().st_size},path+' default image')
-    matches(attrs['assetDeliveryState'],{'state':'COMPLETE'},path+' default image')
-    return {'id':remote['id'],'fileName':image_path.name,'width':3840,'height':2160,'state':'COMPLETE','sha256':hashlib.sha256(image_path.read_bytes()).hexdigest()}
 
 def matches(actual, expected, context):
     for key, value in expected.items():
         if actual.get(key) != value:
             raise RuntimeError(f'{context}: {key}: remote={actual.get(key)!r}, expected={value!r}')
 
-def image_for(group, localization_id, path):
-    result = asc(group, 'localizations', 'image', 'view', '--id', localization_id, allow_missing=True)
-    if not (result.get('data') or {}).get('id'):
-        mutate(group, 'images', 'upload', '--localization-id', localization_id, '--file', ROOT / path)
-        result = asc(group, 'localizations', 'image', 'view', '--id', localization_id)
-    for _ in range(15):
-        attrs = result['data']['attributes']
-        if attrs.get('imageAsset') and attrs.get('assetDeliveryState',{}).get('state') == 'COMPLETE':
+
+def verify_artwork(query, path, remote, *, wide):
+    for attempt in range(16):
+        if not remote or attempt:
+            remote = asc(*query).get('data') or {}
+        attrs = remote.get('attributes', {})
+        state = (attrs.get('assetDeliveryState') or {}).get('state')
+        if state == 'COMPLETE' and attrs.get('imageAsset'):
             break
-        if attrs.get('assetDeliveryState',{}).get('state') == 'FAILED':
-            raise RuntimeError(f'Asset processing failed: {path}')
+        if state == 'FAILED' or attempt == 15:
+            raise RuntimeError(f'Asset processing {state or "incomplete"}: {path}')
         time.sleep(2)
-        result = asc(group, 'localizations', 'image', 'view', '--id', localization_id)
-    item = result['data']
-    attrs = item['attributes']
-    expected_size = 3840 if group == 'activities' else 1024
-    expected_height = 2160 if group == 'activities' else 1024
-    matches(attrs.get('imageAsset',{}), {'width':expected_size,'height':expected_height},path)
-    matches(attrs,{'fileName':Path(path).name,'fileSize':(ROOT/path).stat().st_size},path)
-    state = attrs['assetDeliveryState']['state']
-    if state not in ('COMPLETE','UPLOAD_COMPLETE'):
-        raise RuntimeError(f'Asset processing incomplete: {path}: {state}')
-    return {'id':item['id'],'fileName':attrs['fileName'],'width':expected_size,'height':expected_height,'state':state,'sha256':hashlib.sha256((ROOT/path).read_bytes()).hexdigest()}
+    image = ROOT / path
+    dimensions = {'width': 3840, 'height': 2160} if wide else {'width': 1024, 'height': 1024}
+    matches(attrs['imageAsset'], dimensions, path)
+    matches(attrs, {'fileName': image.name, 'fileSize': image.stat().st_size}, path)
+    return {'id': remote['id'], 'fileName': image.name, **dimensions, 'state': state,
+            'sha256': hashlib.sha256(image.read_bytes()).hexdigest()}
 
-report = {'verifiedAt':datetime.now(timezone.utc).isoformat(),'appId':APP,'locale':LOCALE,'publication':'STAGED_ONLY','achievements':[],'leaderboards':[],'activities':[],'relationshipWrites':[]}
-achievement_ids = {}
-leaderboard_ids = {}
 
-existing = {r['attributes']['vendorIdentifier']:r for r in asc('achievements','list','--app',APP,'--paginate')['data']}
-for item in CATALOG['achievements']:
-    remote = existing.get(item['id'])
-    if remote is None:
-        remote = mutate('achievements','create','--app',APP,'--reference-name',item['name'],'--vendor-id',item['id'],'--points',item['points'])['data']
-    resource_id = remote['id']
-    matches(remote['attributes'],{'referenceName':item['name'],'points':item['points'],'showBeforeEarned':True,'repeatable':False},item['id'])
-    achievement_ids[item['suffix']] = resource_id
-    localizations = asc('achievements','localizations','list','--achievement-id',resource_id,'--paginate')['data']
-    loc = next((x for x in localizations if x['attributes']['locale'] == LOCALE),None)
-    if loc is None:
-        loc = mutate('achievements','localizations','create','--achievement-id',resource_id,'--locale',LOCALE,'--name',item['name'],'--before-earned-description',item['beforeEarnedDescription'],'--after-earned-description',item['afterEarnedDescription'])['data']
-    expected = {key:item[key] for key in ['name','beforeEarnedDescription','afterEarnedDescription']}
-    matches(loc['attributes'],expected,item['id']+' localization')
-    artwork = image_for('achievements',loc['id'],item['image'])
-    versions = asc('achievements','v2','versions','list','--achievement-id',resource_id)['data']
-    states = [v['attributes']['state'] for v in versions]
-    if not states or any(s != 'PREPARE_FOR_SUBMISSION' for s in states):
-        raise RuntimeError(f"Unexpected publication state {item['id']}: {states}")
-    releases = asc('achievements','releases','list','--achievement-id',resource_id)['data']
-    if releases:
-        raise RuntimeError(f"Unexpected release records for {item['id']}")
-    report['achievements'].append({'id':resource_id,'vendorId':item['id'],'points':item['points'],'localizationId':loc['id'],'image':artwork,'versions':[{'id':v['id'],**v['attributes']} for v in versions],'releaseCount':len(releases)})
-    print(f"Verified achievement: {item['name']}",flush=True)
+def existing_items(group):
+    items = asc(group, 'list', '--app', APP, '--paginate')['data']
+    return {entry['attributes']['vendorIdentifier']: entry for entry in items}
 
-existing = {r['attributes']['vendorIdentifier']:r for r in asc('leaderboards','list','--app',APP,'--paginate')['data']}
-for item in CATALOG['leaderboards']:
-    remote = existing.get(item['id'])
-    if remote is None:
-        remote = mutate('leaderboards','create','--app',APP,'--reference-name',item['name'],'--vendor-id',item['id'],'--formatter',item['formatter'],'--sort',item['sort'],'--submission-type',item['submissionType'],'--score-range-start',item['scoreRangeStart'],'--score-range-end',item['scoreRangeEnd'])['data']
-    resource_id = remote['id']
-    matches(remote['attributes'],{'referenceName':item['name'],'defaultFormatter':item['formatter'],'scoreSortType':item['sort'],'submissionType':item['submissionType'],'scoreRangeStart':str(item['scoreRangeStart']),'scoreRangeEnd':str(item['scoreRangeEnd'])},item['id'])
-    leaderboard_ids[item['suffix']] = resource_id
-    localizations = asc('leaderboards','localizations','list','--leaderboard-id',resource_id,'--paginate')['data']
-    loc = next((x for x in localizations if x['attributes']['locale'] == LOCALE),None)
-    if loc is None:
-        loc = mutate('leaderboards','localizations','create','--leaderboard-id',resource_id,'--locale',LOCALE,'--name',item['name'],'--description',item['description'],'--formatter-suffix',item['formatterSuffix'],'--formatter-suffix-singular',item['formatterSuffixSingular'])['data']
-    matches(loc['attributes'],{key:item[key] for key in ['name','description','formatterSuffix','formatterSuffixSingular']},item['id']+' localization')
-    versions = asc('leaderboards','v2','versions','list','--leaderboard-id',resource_id)['data']
-    states = [v['attributes']['state'] for v in versions]
-    if not states or any(s != 'PREPARE_FOR_SUBMISSION' for s in states):
-        raise RuntimeError(f"Unexpected publication state {item['id']}: {states}")
-    releases = asc('leaderboards','releases','list','--leaderboard-id',resource_id)['data']
-    if releases:
-        raise RuntimeError(f"Unexpected release records for {item['id']}")
-    report['leaderboards'].append({'id':resource_id,'vendorId':item['id'],'configuration':remote['attributes'],'localizationId':loc['id'],'versions':[{'id':v['id'],**v['attributes']} for v in versions],'releaseCount':len(releases)})
-    print(f"Verified leaderboard: {item['name']}",flush=True)
 
-default_query = urlencode({'include':'defaultLeaderboard','fields[gameCenterDetails]':'defaultLeaderboard'})
-detail = apple_api(f"/v1/gameCenterDetails/{CATALOG['gameCenterDetailId']}?{default_query}")['data']
-default_board = detail['relationships']['defaultLeaderboard'].get('data') or {}
-matches(default_board,{'id':leaderboard_ids[CATALOG['defaultLeaderboard']]},'Default leaderboard')
-report['defaultLeaderboardId'] = default_board['id']
+def staged_versions(group, flag, resource_id, vendor_id):
+    versions = asc(group, 'v2', 'versions', 'list', flag, resource_id)['data']
+    states = [version['attributes']['state'] for version in versions]
+    if not states or any(state != 'PREPARE_FOR_SUBMISSION' for state in states):
+        raise RuntimeError(f"Unexpected publication state {vendor_id}: {states}")
+    if asc(group, 'releases', 'list', flag, resource_id)['data']:
+        raise RuntimeError(f"Unexpected release records for {vendor_id}")
+    return [{'id': version['id'], **version['attributes']} for version in versions]
 
-existing = {r['attributes']['vendorIdentifier']:r for r in asc('activities','list','--app',APP,'--paginate')['data']}
-for item in CATALOG['activities']:
-    remote = existing.get(item['id'])
-    if remote is None:
-        # Separate version creation avoids asc's invalid inline local-id payload.
-        remote = mutate('activities','create','--app',APP,'--reference-name',item['name'],'--vendor-id',item['id'],'--min-players',1,'--max-players',1,'--supports-party-code','false','--play-style','ASYNCHRONOUS','--create-initial-version','false')['data']
-    resource_id = remote['id']
-    matches(remote['attributes'],{'referenceName':item['name'],'minimumPlayersCount':1,'maximumPlayersCount':1,'playStyle':'ASYNCHRONOUS'},item['id'])
-    versions = asc('activities','versions','list','--activity-id',resource_id)['data']
-    if not versions:
-        versions = [mutate('activities','versions','create','--activity-id',resource_id)['data']]
-    if len(versions) != 1 or versions[0]['attributes']['state'] != 'PREPARE_FOR_SUBMISSION':
-        raise RuntimeError(f"Unexpected activity versions for {item['id']}")
-    version = versions[0]
-    localizations = asc('activities','localizations','list','--version-id',version['id'],'--paginate')['data']
-    loc = next((x for x in localizations if x['attributes']['locale'] == LOCALE),None)
-    if loc is None:
-        loc = mutate('activities','localizations','create','--version-id',version['id'],'--locale',LOCALE,'--name',item['name'],'--description',item['description'])['data']
-    matches(loc['attributes'],{key:item[key] for key in ['name','description']},item['id']+' localization')
-    artwork = image_for('activities',loc['id'],item['image'])
-    default_artwork = default_activity_image(version['id'],item['image'])
-    if not args.verify_only:
-        for group,ids in [('achievements',achievement_ids),('leaderboards',leaderboard_ids)]:
-            linked = [ids[suffix] for suffix in item[group]]
-            mutate('activities',group,'set','--activity-id',resource_id,'--ids',','.join(linked))
-            report['relationshipWrites'].append({'activityId':resource_id,'type':group,'ids':linked,'result':'API accepted'})
-    confirmed = read_activity_with_relationships(resource_id)
-    matches(confirmed['attributes'],{'supportsPartyCode':False},item['id'])
-    associations = {}
-    for group,ids in [('achievements',achievement_ids),('leaderboards',leaderboard_ids)]:
-        actual = sorted(x['id'] for x in confirmed['relationships'][group]['data'])
-        expected = sorted(ids[suffix] for suffix in item[group])
-        if actual != expected:
-            raise RuntimeError(f"Activity association mismatch for {item['id']}: {group}")
-        associations[group] = actual
-    report['activities'].append({'id':resource_id,'vendorId':item['id'],'configuration':confirmed['attributes'],'localizationId':loc['id'],'image':artwork,'defaultImage':default_artwork,'versions':[{'id':v['id'],**v['attributes']} for v in versions],'verifiedRelationships':associations})
-    print(f"Verified activity: {item['name']}",flush=True)
 
-activity_releases = asc('activities','releases','list','--app',APP,'--paginate')['data']
-if activity_releases:
-    raise RuntimeError('Unexpected activity release records')
-report['activityReleaseCount'] = 0
-report['totalAchievementPoints'] = sum(x['points'] for x in CATALOG['achievements'])
-report['verificationLimits'] = ['Checks metadata, image delivery, version states, activity associations and absent releases via live API. Does not prove authenticated device gameplay.']
-report['verifiedAt'] = datetime.now(timezone.utc).isoformat()
-output = ROOT / ('verification.json' if args.verify_only else 'staging.json')
-output.write_text(json.dumps(report,indent=2)+'\n')
-print(f'Saved {output}. All 20 components remain PREPARE_FOR_SUBMISSION; no releases created.',flush=True)
+class CatalogStager:
+    def __init__(self, *, verify_only=True):
+        self.verify_only = verify_only
+
+    def mutate(self, *parts):
+        if self.verify_only:
+            raise RuntimeError(f"Missing catalog resource (verify-only): {' '.join(map(str, parts))}")
+        return asc(*parts)
+
+    def resource(self, group, existing, item, expected, *options):
+        remote = existing.get(item['id'])
+        if remote is None:
+            remote = self.mutate(group, 'create', '--app', APP, '--reference-name', item['name'],
+                                 '--vendor-id', item['id'], *options)['data']
+        matches(remote['attributes'], {'referenceName': item['name'], **expected}, item['id'])
+        return remote
+
+    def localization_id(self, group, item, flag, parent_id, **fields):
+        parent = (flag, parent_id)
+        entries = asc(group, 'localizations', 'list', *parent, '--paginate')['data']
+        loc = next((entry for entry in entries if entry['attributes']['locale'] == LOCALE), None)
+        if loc is None:
+            options = [value for key, option in fields.items() for value in (option, item[key])]
+            loc = self.mutate(group, 'localizations', 'create', *parent, '--locale', LOCALE,
+                              '--name', item['name'], *options)['data']
+        matches(loc['attributes'], {key: item[key] for key in ('name', *fields)}, item['id'] + ' localization')
+        return loc['id']
+
+    def apple_api(self, path, method='GET', payload=None):
+        if method != 'GET' and self.verify_only:
+            raise RuntimeError(f'Missing catalog resource (verify-only): {path}')
+        # Keep the short-lived bearer token in memory; never print or persist it.
+        token_result = subprocess.run(['asc', 'auth', 'token', '--confirm', '--output', 'text'], capture_output=True, text=True, check=True)
+        headers = {'Authorization': 'Bearer '+token_result.stdout.strip()}
+        body = None
+        if payload is not None:
+            headers['Content-Type'] = 'application/json'
+            body = json.dumps(payload).encode()
+        request = Request('https://api.appstoreconnect.apple.com'+path, method=method, headers=headers, data=body)
+        with urlopen(request, timeout=30) as response:
+            return json.load(response)
+
+    def read_activity_with_relationships(self, resource_id):
+        # asc's activity view omits the API's include option.
+        query = urlencode({
+            'include': 'achievements,leaderboards',
+            'fields[gameCenterActivities]': 'referenceName,vendorIdentifier,minimumPlayersCount,maximumPlayersCount,'
+                                            'supportsPartyCode,playStyle,achievements,leaderboards'
+        })
+        return self.apple_api(f'/v1/gameCenterActivities/{resource_id}?{query}')['data']
+
+    def default_activity_image(self, version_id, path):
+        query = ('activities', 'versions', 'default-image', 'view', '--id', version_id)
+        result = asc(*query, allow_missing=True)
+        remote = result.get('data') or {}
+        image_path = ROOT / path
+        if not remote.get('id'):
+            payload = {'data': {
+                'type': 'gameCenterActivityImages',
+                'attributes': {'fileName': image_path.name, 'fileSize': image_path.stat().st_size},
+                'relationships': {'version': {'data': {'type': 'gameCenterActivityVersions', 'id': version_id}}}
+            }}
+            remote = self.apple_api('/v1/gameCenterActivityImages', 'POST', payload)['data']
+        state = (remote.get('attributes', {}).get('assetDeliveryState') or {}).get('state')
+        if state == 'AWAITING_UPLOAD':
+            if self.verify_only:
+                raise RuntimeError(f'Activity default artwork not uploaded: {path}')
+            remote = self.apple_api('/v1/gameCenterActivityImages/'+remote['id'])['data']
+            contents = image_path.read_bytes()
+            for op in remote['attributes']['uploadOperations']:
+                part = contents[op['offset']:op['offset'] + op['length']]
+                headers = {h['name']: h['value'] for h in op['requestHeaders']}
+                request = Request(op['url'], method=op['method'], data=part, headers=headers)
+                with urlopen(request, timeout=30) as response:
+                    response.read()
+            payload = {'data': {'type': 'gameCenterActivityImages', 'id': remote['id'], 'attributes': {'uploaded': True}}}
+            self.apple_api('/v1/gameCenterActivityImages/'+remote['id'], 'PATCH', payload)
+            remote = None
+        return verify_artwork(query, path, remote, wide=True)
+
+    def image_for(self, group, localization_id, path):
+        query = (group, 'localizations', 'image', 'view', '--id', localization_id)
+        remote = asc(*query, allow_missing=True).get('data') or {}
+        if not remote.get('id'):
+            self.mutate(group, 'images', 'upload', '--localization-id', localization_id, '--file', ROOT / path)
+        return verify_artwork(query, path, remote, wide=group == 'activities')
+
+    def run(self):
+        report = {'appId': APP, 'locale': LOCALE, 'publication': 'STAGED_ONLY',
+                  'achievements': [], 'leaderboards': [], 'activities': [], 'relationshipWrites': []}
+        achievement_ids = {}
+        leaderboard_ids = {}
+        if asc('activities', 'releases', 'list', '--app', APP, '--paginate')['data']:
+            raise RuntimeError('Unexpected activity release records')
+
+        existing = existing_items('achievements')
+        for item in CATALOG['achievements']:
+            expected = {'points': item['points'], 'showBeforeEarned': True, 'repeatable': False}
+            remote = self.resource('achievements', existing, item, expected, '--points', item['points'])
+            resource_id = achievement_ids[item['suffix']] = remote['id']
+            versions = staged_versions('achievements', '--achievement-id', resource_id, item['id'])
+            loc = self.localization_id('achievements', item, '--achievement-id', resource_id,
+                                       beforeEarnedDescription='--before-earned-description',
+                                       afterEarnedDescription='--after-earned-description')
+            artwork = self.image_for('achievements', loc, item['image'])
+            report['achievements'].append({'id': resource_id, 'vendorId': item['id'], 'points': item['points'],
+                                           'localizationId': loc, 'image': artwork, 'versions': versions, 'releaseCount': 0})
+            print(f"Verified achievement: {item['name']}", flush=True)
+
+        existing = existing_items('leaderboards')
+        for item in CATALOG['leaderboards']:
+            expected = {'defaultFormatter': item['formatter'], 'scoreSortType': item['sort'],
+                        'submissionType': item['submissionType'], 'scoreRangeStart': str(item['scoreRangeStart']),
+                        'scoreRangeEnd': str(item['scoreRangeEnd'])}
+            remote = self.resource('leaderboards', existing, item, expected,
+                                   '--formatter', item['formatter'], '--sort', item['sort'],
+                                   '--submission-type', item['submissionType'],
+                                   '--score-range-start', item['scoreRangeStart'], '--score-range-end', item['scoreRangeEnd'])
+            resource_id = leaderboard_ids[item['suffix']] = remote['id']
+            versions = staged_versions('leaderboards', '--leaderboard-id', resource_id, item['id'])
+            loc = self.localization_id('leaderboards', item, '--leaderboard-id', resource_id, description='--description',
+                                       formatterSuffix='--formatter-suffix', formatterSuffixSingular='--formatter-suffix-singular')
+            report['leaderboards'].append({'id': resource_id, 'vendorId': item['id'], 'configuration': remote['attributes'],
+                                           'localizationId': loc, 'versions': versions, 'releaseCount': 0})
+            print(f"Verified leaderboard: {item['name']}", flush=True)
+
+        default_query = urlencode({'include': 'defaultLeaderboard', 'fields[gameCenterDetails]': 'defaultLeaderboard'})
+        detail = self.apple_api(f"/v1/gameCenterDetails/{CATALOG['gameCenterDetailId']}?{default_query}")['data']
+        default_board = detail['relationships']['defaultLeaderboard'].get('data') or {}
+        matches(default_board, {'id': leaderboard_ids[CATALOG['defaultLeaderboard']]}, 'Default leaderboard')
+        report['defaultLeaderboardId'] = default_board['id']
+
+        existing = existing_items('activities')
+        for item in CATALOG['activities']:
+            # Create the version separately to avoid asc's invalid inline local ID.
+            expected = {'minimumPlayersCount': 1, 'maximumPlayersCount': 1, 'playStyle': 'ASYNCHRONOUS'}
+            remote = self.resource('activities', existing, item, expected, '--min-players', 1, '--max-players', 1,
+                                   '--supports-party-code', 'false', '--play-style', 'ASYNCHRONOUS',
+                                   '--create-initial-version', 'false')
+            resource_id = remote['id']
+            versions = asc('activities', 'versions', 'list', '--activity-id', resource_id)['data']
+            if not versions:
+                versions = [self.mutate('activities', 'versions', 'create', '--activity-id', resource_id)['data']]
+            if len(versions) != 1 or versions[0]['attributes']['state'] != 'PREPARE_FOR_SUBMISSION':
+                raise RuntimeError(f"Unexpected activity versions for {item['id']}")
+            version = versions[0]
+            loc = self.localization_id('activities', item, '--version-id', version['id'], description='--description')
+            artwork = self.image_for('activities', loc, item['image'])
+            default_artwork = self.default_activity_image(version['id'], item['image'])
+            expected = {group: sorted(ids[suffix] for suffix in item[group])
+                        for group, ids in [('achievements', achievement_ids), ('leaderboards', leaderboard_ids)]}
+            confirmed = self.read_activity_with_relationships(resource_id)
+            changed = False
+            for group, linked in expected.items():
+                existing_ids = sorted(x['id'] for x in confirmed['relationships'][group]['data'])
+                if existing_ids == linked or self.verify_only:
+                    continue
+                self.mutate('activities', group, 'set', '--activity-id', resource_id, '--ids', ','.join(linked))
+                report['relationshipWrites'].append({'activityId': resource_id, 'type': group, 'ids': linked, 'result': 'API accepted'})
+                changed = True
+            if changed:
+                confirmed = self.read_activity_with_relationships(resource_id)
+            matches(confirmed['attributes'], {'supportsPartyCode': False}, item['id'])
+            associations = {group: sorted(x['id'] for x in confirmed['relationships'][group]['data']) for group in expected}
+            matches(associations, expected, item['id'] + ' relationships')
+            report['activities'].append({
+                'id': resource_id, 'vendorId': item['id'], 'configuration': confirmed['attributes'],
+                'localizationId': loc, 'image': artwork, 'defaultImage': default_artwork,
+                'versions': [{'id': version['id'], **version['attributes']}], 'verifiedRelationships': associations
+            })
+            print(f"Verified activity: {item['name']}", flush=True)
+
+        report['activityReleaseCount'] = 0
+        report['totalAchievementPoints'] = sum(x['points'] for x in CATALOG['achievements'])
+        report['verificationLimits'] = [
+            'Checks metadata, image delivery, version states, activity associations and absent releases via live API. '
+            'Does not prove authenticated device gameplay.'
+        ]
+        report['verifiedAt'] = datetime.now(timezone.utc).isoformat()
+        output = ROOT / ('verification.json' if self.verify_only else 'staging.json')
+        output.write_text(json.dumps(report, indent=2)+'\n')
+        print(f'Saved {output}. All 20 components remain PREPARE_FOR_SUBMISSION; no releases created.', flush=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--verify-only', action='store_true')
+    CatalogStager(verify_only=parser.parse_args().verify_only).run()

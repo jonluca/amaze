@@ -71,9 +71,7 @@ final class CoinWalletTests: XCTestCase {
     }
 
     func testVideoRewardsRequireCurrentEarnedCallbackAndCanRepeat() throws {
-        let suite = "CoinVideoReward.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let store = GameStore(defaults: defaults)
         XCTAssertEqual(store.claimCoinReward(UUID()), 0)
         let cancelled = try XCTUnwrap(store.beginCoinReward())

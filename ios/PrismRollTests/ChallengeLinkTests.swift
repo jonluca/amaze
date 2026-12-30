@@ -54,7 +54,7 @@ final class ChallengeLinkTests: XCTestCase {
         XCTAssertNoThrow(try ChallengeLink.decode(payloadURL(valid)))
         let changes: [[String: Any]] = [
             ["w": 17], ["h": Int.max], ["s": 4], ["s": -1], ["o": "2111"], ["o": "0111"],
-            ["o": "1001"], ["o": "1"], ["r": "R"], ["r": "URDL"], ["r": "XYZ"],
+            ["o": "1001"], ["o": "1"], ["r": "R"], ["r": "URDL"], ["r": "RDLU"], ["r": "XYZ"],
             ["r": String(repeating: "RDLU", count: 513)], ["t": ""], ["t": "Hidden\nTitle"],
             ["t": String(repeating: "a", count: 81)], ["m": 0], ["m": 100_001]
         ]

@@ -22,14 +22,33 @@ final class AdPrivacyTests: XCTestCase {
         XCTAssertEqual(AdConfiguration.distribution(environment: .xcode), .unknown)
     }
 
+    func testAdFreshnessUsesTheLoadClock() {
+        let start = Date()
+        let ad = LoadedAd(ad: "test", loadedAt: start)
+        XCTAssertFalse(ad.isFresh(at: start.addingTimeInterval(-1)))
+        XCTAssertTrue(ad.isFresh(at: start.addingTimeInterval(3299)))
+        XCTAssertFalse(ad.isFresh(at: start.addingTimeInterval(3300)))
+    }
+
     func testUnknownDistributionCannotGrantInstantRewards() async {
-        let ads = AdService(configuration: nil, checkDistribution: { .unknown })
+        var now = Date()
+        var checks = 0
+        let ads = AdService(configuration: nil, now: { now }, checkDistribution: {
+            checks += 1
+            return checks == 1 ? .unknown : .testFlight
+        })
         await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
         XCTAssertFalse(ads.allowsAdvertising)
         XCTAssertFalse(ads.canOfferReward)
         var dismissed = 0
         ads.requestReward(onReward: { _ in XCTFail("No beta or verified video") }, onDismiss: { dismissed += 1 })
         XCTAssertEqual(dismissed, 1)
+        ads.prepare()
+        XCTAssertFalse(ads.isUpdatingConsent)
+        now.addTimeInterval(30)
+        await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
+        XCTAssertTrue(ads.instantRewards)
+        XCTAssertEqual(checks, 2)
     }
 
     func testBetaInstallSkipsConsentAndBothAdFormatsEvenAfterEntitlementChanges() async {

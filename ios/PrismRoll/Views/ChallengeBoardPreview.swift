@@ -19,8 +19,9 @@ struct ChallengeBoardPreview: View {
             let ball = CGRect(x: origin.x + (CGFloat(level.start.column) + 0.20) * tile,
                               y: origin.y + (CGFloat(level.start.row) + 0.20) * tile,
                               width: tile * 0.60, height: tile * 0.60)
-            context.fill(Path(ellipseIn: ball), with: .color(.white))
-            context.stroke(Path(ellipseIn: ball), with: .color(.black.opacity(0.16)), lineWidth: tile * 0.04)
+            let circle = Path(ellipseIn: ball)
+            context.fill(circle, with: .color(.white))
+            context.stroke(circle, with: .color(.black.opacity(0.16)), lineWidth: tile * 0.04)
         }
         .accessibilityLabel("\(level.width) by \(level.height) maze, \(level.openCells.count) open squares")
     }

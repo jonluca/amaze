@@ -3,9 +3,7 @@ import XCTest
 final class SwipeReliabilityUITests: XCTestCase {
     @MainActor
     func testLongStraightDragAndHoldProducesOneMove() throws {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
+        let app = launchGame()
 
         let board = app.otherElements["mazeBoard"]
         XCTAssertTrue(board.waitForExistence(timeout: 15))
@@ -35,19 +33,13 @@ final class SwipeReliabilityUITests: XCTestCase {
                        "Continued travel and holding in one direction must preserve a single move")
         XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level 1")
 
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "long-straight-drag-and-hold-single-move"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        capture(app, "long-straight-drag-and-hold-single-move")
     }
 
     @MainActor
     func testAngledFlicksKeepHorizontalAndVerticalBoardAxes() throws {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
+        let app = launchGame()
         let board = app.otherElements["mazeBoard"]
-        XCTAssertTrue(board.waitForExistence(timeout: 15))
         var verified = Set<String>()
 
         for _ in 0..<32 {
@@ -87,10 +79,7 @@ final class SwipeReliabilityUITests: XCTestCase {
             if verified.count == 4 { break }
         }
         XCTAssertEqual(verified, ["Swipe right", "Swipe left", "Swipe down", "Swipe up"])
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "angled-flicks-verified-on-both-board-axes"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        capture(app, "angled-flicks-verified-on-both-board-axes")
     }
 
     @MainActor
@@ -103,9 +92,7 @@ final class SwipeReliabilityUITests: XCTestCase {
 
     @MainActor
     func testShortDiagonalFlicksOutsideBoardRegisterAndPreserveNativeControls() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
+        let app = launchGame()
 
         let board = app.otherElements["mazeBoard"]
         XCTAssertTrue(board.waitForExistence(timeout: 15))
@@ -148,9 +135,6 @@ final class SwipeReliabilityUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["moveCount"].label, "20 moves", "Native control taps must not add a move")
         XCTAssertEqual(board.value as? String, boardState, "Opening and closing Settings must preserve the run")
 
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "twenty-short-diagonal-flicks"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        capture(app, "twenty-short-diagonal-flicks")
     }
 }

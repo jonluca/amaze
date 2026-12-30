@@ -32,7 +32,7 @@ WITH exported_days AS (
   FROM first_observed_open WHERE first_open.event_day BETWEEN @cohort_start AND @cohort_end
 ), return_days AS (
   SELECT DISTINCT stream_id, user_pseudo_id, event_day
-  FROM events WHERE event_name IN ('session_start', 'user_engagement', 'level_start', 'level_resumed')
+  FROM events WHERE event_name != 'first_open'
 ), members AS (
   SELECT c.stream_id, c.user_pseudo_id, c.cohort_day,
     COUNTIF(r.event_day = DATE_ADD(c.cohort_day, INTERVAL 1 DAY)) > 0 AS returned_d1,

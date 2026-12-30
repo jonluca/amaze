@@ -15,12 +15,13 @@ struct DailyCalendar {
     }
 
     static func dayDistance(from dayID: String, to date: Date, calendar: Calendar) -> Int? {
+        guard dayID.utf8.count == 10 else { return nil }
         let components = dayID.split(separator: "-").compactMap { Int($0) }
         guard components.count == 3 else { return nil }
         let local = normalized(calendar)
         guard let previous = local.date(from: DateComponents(
             year: components[0], month: components[1], day: components[2]
-        )) else { return nil }
+        )), Self.dayID(for: previous, calendar: local) == dayID else { return nil }
         return local.dateComponents([.day], from: previous, to: local.startOfDay(for: date)).day
     }
 }

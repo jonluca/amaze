@@ -6,9 +6,9 @@ import Combine
 @MainActor
 final class GameLevelProgressTests: XCTestCase {
     func testOptimalCompletionPersistsAndReplayCannotFarmCoins() async throws {
-        let defaults = try makeDefaults()
-        let store = makeStore(defaults)
-        try complete(store)
+        let defaults = try makeGameDefaults()
+        let store = makeGameStore(defaults)
+        try completeMaze(store)
         let moves = store.run.moves
         XCTAssertEqual(store.progress.bestMoves(number: 1, mode: .endless), moves)
         let result = await store.completedRunOptimality(for: store.runID)
@@ -16,39 +16,33 @@ final class GameLevelProgressTests: XCTestCase {
         XCTAssertEqual(store.completedRunOptimalityIfReady(for: store.runID), .optimal)
         XCTAssertTrue(store.progress.hasOptimalCompletion(number: 1, mode: .endless))
 
-        let restored = makeStore(defaults)
+        let restored = makeGameStore(defaults)
         XCTAssertTrue(restored.progress.hasOptimalCompletion(number: 1, mode: .endless))
         XCTAssertEqual(restored.progress.bestMoves(number: 1, mode: .endless), moves)
         restored.openLevel(1)
-        try complete(restored)
+        try completeMaze(restored)
         _ = await restored.completedRunOptimality(for: restored.runID)
         XCTAssertEqual(restored.progress.points, 50)
         XCTAssertEqual(restored.progress.completedLevels, 1)
     }
 
     func testNonoptimalSolveGetsCheckmarkAndReplayCanEarnCrown() async throws {
-        let store = makeStore(try makeDefaults())
+        let store = try makeGameStore()
         let first = try XCTUnwrap(store.run.hintDirection)
-        let reverse: MoveDirection
-        switch first {
-        case .up: reverse = .down
-        case .down: reverse = .up
-        case .left: reverse = .right
-        case .right: reverse = .left
-        }
+        let reverse = first.opposite
         store.move(first)
         store.move(reverse)
         store.move(first)
         let hintReady = await store.prepareOptimalHint()
         XCTAssertTrue(hintReady)
-        try complete(store)
+        try completeMaze(store)
         let slowerMoves = store.run.moves
         let result = await store.completedRunOptimality(for: store.runID)
         XCTAssertEqual(result, .notOptimal)
         XCTAssertTrue(store.progress.hasCompleted(number: 1, mode: .endless))
         XCTAssertFalse(store.progress.hasOptimalCompletion(number: 1, mode: .endless))
         store.replay()
-        try complete(store)
+        try completeMaze(store)
         _ = await store.completedRunOptimality(for: store.runID)
         XCTAssertEqual(store.progress.bestMoves(number: 1, mode: .endless), store.run.moves)
         XCTAssertLessThan(store.run.moves, slowerMoves)
@@ -57,36 +51,34 @@ final class GameLevelProgressTests: XCTestCase {
     }
 
     func testSwitchingModesBeforeVerificationFinishesSavesOriginalLevel() async throws {
-        let defaults = try makeDefaults()
-        let store = makeStore(defaults)
+        let defaults = try makeGameDefaults()
+        let store = makeGameStore(defaults)
         let crowned = expectation(description: "Original level crown saved after navigation")
         let observation = store.$progress.first { $0.hasOptimalCompletion(number: 1, mode: .endless) }
             .sink { _ in crowned.fulfill() }
-        try complete(store)
+        try completeMaze(store)
         store.switchMode(.challenge)
         await fulfillment(of: [crowned], timeout: 5)
         withExtendedLifetime(observation) {}
         XCTAssertEqual(store.mode, .challenge)
         XCTAssertFalse(store.progress.hasCompleted(number: 1, mode: .challenge))
         XCTAssertNil(store.progress.bestMoves(number: 1, mode: .challenge))
-        XCTAssertTrue(makeStore(defaults).progress.hasOptimalCompletion(number: 1, mode: .endless))
+        XCTAssertTrue(makeGameStore(defaults).progress.hasOptimalCompletion(number: 1, mode: .endless))
     }
 
     func testPendingProofAllowsNextLevelAndSavesItsCrownLater() async throws {
-        let defaults = try makeDefaults()
+        let defaults = try makeGameDefaults()
         let proof = AsyncStream<MazeOptimality.Result>.makeStream()
         defer { proof.continuation.finish() }
-        let store = GameStore(defaults: defaults, uptime: { 0 }, completionVerifier: { _ in
+        let store = makeVerifyingStore(defaults) { _ in
             for await result in proof.stream { return result }
             return .undetermined
-        })
-        store.setHaptics(false)
-        store.setSound(false)
+        }
         store.switchMode(.challenge) // Exercise a mode without bundled minimum counts.
         let crowned = expectation(description: "Delayed proof crowns the original level")
         let observation = store.$progress.first { $0.hasOptimalCompletion(number: 1, mode: .challenge) }
             .sink { _ in crowned.fulfill() }
-        try complete(store)
+        try completeMaze(store)
         let completedRunID = store.runID
         XCTAssertNil(store.completedRunOptimalityIfReady(for: completedRunID))
         XCTAssertTrue(store.advanceCompletedLevel(for: completedRunID))
@@ -98,20 +90,18 @@ final class GameLevelProgressTests: XCTestCase {
         withExtendedLifetime(observation) {}
         XCTAssertNil(store.completedRunOptimalityIfReady(for: completedRunID))
         XCTAssertNil(store.completedRunOptimalityIfReady(for: store.runID))
-        XCTAssertTrue(makeStore(defaults).progress.hasOptimalCompletion(number: 1, mode: .challenge))
+        XCTAssertTrue(makeGameStore(defaults).progress.hasOptimalCompletion(number: 1, mode: .challenge))
     }
 
     func testPendingProofAllowsNextTimeRushMaze() throws {
         let proof = AsyncStream<MazeOptimality.Result>.makeStream()
         defer { proof.continuation.finish() }
-        let store = GameStore(defaults: try makeDefaults(), uptime: { 0 }, completionVerifier: { _ in
+        let store = makeVerifyingStore(try makeGameDefaults()) { _ in
             for await result in proof.stream { return result }
             return .undetermined
-        })
-        store.setHaptics(false)
-        store.setSound(false)
+        }
         store.switchMode(.timed)
-        try complete(store)
+        try completeMaze(store)
         let completedRunID = store.runID
         let remainingSeconds = store.clock?.remainingSeconds
         XCTAssertNil(store.completedRunOptimalityIfReady(for: completedRunID))
@@ -126,60 +116,61 @@ final class GameLevelProgressTests: XCTestCase {
         started.expectedFulfillmentCount = 2
         let cancelled = expectation(description: "Both owned proofs cancelled")
         cancelled.expectedFulfillmentCount = 2
-        var store: GameStore? = GameStore(defaults: try makeDefaults(), uptime: { 0 }, completionVerifier: { _ in
-            // Each proof owns its wait; cancelling one must not finish the other.
-            let proof = AsyncStream<MazeOptimality.Result>.makeStream()
-            defer { proof.continuation.finish() }
-            started.fulfill()
-            return await withTaskCancellationHandler {
-                for await result in proof.stream { return result }
-                return .undetermined
-            } onCancel: {
-                cancelled.fulfill()
+        weak var releasedStore: GameStore?
+        do {
+            let store = makeVerifyingStore(try makeGameDefaults()) { _ in
+                // Each proof owns its wait; cancelling one must not finish the other.
+                let proof = AsyncStream<MazeOptimality.Result>.makeStream()
+                defer { proof.continuation.finish() }
+                started.fulfill()
+                return await withTaskCancellationHandler {
+                    for await result in proof.stream { return result }
+                    return .undetermined
+                } onCancel: {
+                    cancelled.fulfill()
+                }
             }
-        })
-        store?.setHaptics(false)
-        store?.setSound(false)
-        store?.switchMode(.challenge)
-        try complete(try XCTUnwrap(store))
-        XCTAssertTrue(store!.advanceCompletedLevel(for: store!.runID))
-        try complete(try XCTUnwrap(store))
-        await fulfillment(of: [started], timeout: 5)
-        weak var releasedStore = store
-        store = nil
+            store.switchMode(.challenge)
+            try completeMaze(store)
+            XCTAssertTrue(store.advanceCompletedLevel(for: store.runID))
+            try completeMaze(store)
+            await fulfillment(of: [started], timeout: 5)
+            releasedStore = store
+        }
         XCTAssertNil(releasedStore, "Pending proofs must not retain the game store")
         await fulfillment(of: [cancelled], timeout: 5)
     }
 
     func testPendingCrownResumesAfterAdvancingAndRestoringStore() async throws {
-        let defaults = try makeDefaults()
+        let defaults = try makeGameDefaults()
         let started = expectation(description: "Original proof started")
         let proof = AsyncStream<MazeOptimality.Result>.makeStream()
         defer { proof.continuation.finish() }
-        var original: GameStore? = GameStore(defaults: defaults, uptime: { 0 }, completionVerifier: { _ in
-            started.fulfill()
-            for await result in proof.stream { return result }
-            return .undetermined
-        })
-        original?.setHaptics(false)
-        original?.setSound(false)
-        original?.switchMode(.challenge)
-        try complete(try XCTUnwrap(original))
-        let originalMoves = try XCTUnwrap(original).run.moves
-        XCTAssertTrue(original!.advanceCompletedLevel(for: original!.runID))
-        await fulfillment(of: [started], timeout: 5)
-        XCTAssertEqual(try snapshot(defaults).pendingCompletions?.count, 1)
-        weak var released = original
-        original = nil
+        let originalMoves: Int
+        weak var released: GameStore?
+        do {
+            let original = makeVerifyingStore(defaults) { _ in
+                started.fulfill()
+                for await result in proof.stream { return result }
+                return .undetermined
+            }
+            original.switchMode(.challenge)
+            try completeMaze(original)
+            originalMoves = original.run.moves
+            XCTAssertTrue(original.advanceCompletedLevel(for: original.runID))
+            await fulfillment(of: [started], timeout: 5)
+            XCTAssertEqual(try snapshot(defaults).pendingCompletions?.count, 1)
+            released = original
+        }
         XCTAssertNil(released)
 
         let resumed = expectation(description: "Original board proof resumed")
-        let restored = GameStore(defaults: defaults, uptime: { 0 }, completionVerifier: { run in
+        let restored = makeVerifyingStore(defaults) { run in
             XCTAssertEqual(run.level.number, 1)
             XCTAssertEqual(run.moves, originalMoves)
             resumed.fulfill()
             return .optimal
-        })
+        }
         let crowned = expectation(description: "Restored proof awarded the original crown")
         let observation = restored.$progress.first { $0.hasOptimalCompletion(number: 1, mode: .challenge) }
             .sink { _ in crowned.fulfill() }
@@ -193,23 +184,22 @@ final class GameLevelProgressTests: XCTestCase {
     }
 
     func testRestoredCompletedRunSharesItsPendingProofAndRetriesFailure() async throws {
-        let defaults = try makeDefaults()
-        var original: GameStore? = GameStore(defaults: defaults, uptime: { 0 }, completionVerifier: { _ in .undetermined })
-        original?.setHaptics(false)
-        original?.setSound(false)
-        original?.switchMode(.challenge)
-        try complete(try XCTUnwrap(original))
-        let failed = await original!.completedRunOptimality(for: original!.runID)
-        XCTAssertEqual(failed, .undetermined)
-        XCTAssertEqual(try snapshot(defaults).pendingCompletions?.count, 1)
-        original = nil
+        let defaults = try makeGameDefaults()
+        do {
+            let original = makeVerifyingStore(defaults) { _ in .undetermined }
+            original.switchMode(.challenge)
+            try completeMaze(original)
+            let failed = await original.completedRunOptimality(for: original.runID)
+            XCTAssertEqual(failed, .undetermined)
+            XCTAssertEqual(try snapshot(defaults).pendingCompletions?.count, 1)
+        }
 
         let resumed = expectation(description: "Only one resumed verification runs")
         resumed.assertForOverFulfill = true
-        let restored = GameStore(defaults: defaults, uptime: { 0 }, completionVerifier: { _ in
+        let restored = makeVerifyingStore(defaults) { _ in
             resumed.fulfill()
             return .optimal
-        })
+        }
         let result = await restored.completedRunOptimality(for: restored.runID)
         await fulfillment(of: [resumed], timeout: 5)
         XCTAssertEqual(result, .optimal)
@@ -220,12 +210,12 @@ final class GameLevelProgressTests: XCTestCase {
 
     func testLeavingSpecialSessionCancelsItsUnsavedProof() async throws {
         for daily in [false, true] {
-            let defaults = try makeDefaults()
+            let defaults = try makeGameDefaults()
             let started = expectation(description: "Special proof started")
             let cancelled = expectation(description: "Special proof cancelled on navigation")
             let proof = AsyncStream<MazeOptimality.Result>.makeStream()
             defer { proof.continuation.finish() }
-            let store = GameStore(defaults: defaults, uptime: { 0 }, completionVerifier: { _ in
+            let store = makeVerifyingStore(defaults) { _ in
                 started.fulfill()
                 return await withTaskCancellationHandler {
                     for await result in proof.stream { return result }
@@ -233,12 +223,10 @@ final class GameLevelProgressTests: XCTestCase {
                 } onCancel: {
                     cancelled.fulfill()
                 }
-            })
-            store.setHaptics(false)
-            store.setSound(false)
+            }
             if daily { store.openDaily() }
             else { store.openDuel(seed: 1, id: "cancel-proof") }
-            try complete(store)
+            try completeMaze(store)
             await fulfillment(of: [started], timeout: 5)
             store.endSpecialSession()
             await fulfillment(of: [cancelled], timeout: 5)
@@ -248,9 +236,9 @@ final class GameLevelProgressTests: XCTestCase {
     }
 
     func testSpecialMazesAndSkippedLevelsDoNotEarnCatalogRecords() async throws {
-        let store = makeStore(try makeDefaults())
+        let store = try makeGameStore()
         store.openDuel(seed: 1, id: "catalog-test")
-        try complete(store)
+        try completeMaze(store)
         _ = await store.completedRunOptimality(for: store.runID)
         XCTAssertFalse(store.progress.hasCompleted(number: 1, mode: .endless))
         XCTAssertNil(store.progress.bestMoves(number: 1, mode: .endless))
@@ -262,7 +250,7 @@ final class GameLevelProgressTests: XCTestCase {
     }
 
     func testLegacyGridRefreshPreservesWalletLedgerAndOtherMatchingRun() throws {
-        let defaults = try makeDefaults()
+        let defaults = try makeGameDefaults()
         var progress = ProgressData()
         progress.completeLevel(.generate(number: 1, mode: .endless))
         progress.points = 987
@@ -288,7 +276,7 @@ final class GameLevelProgressTests: XCTestCase {
     }
 
     func testLegacyTimeRushGridRefreshesWholeCourseAndRetainsEarnedTime() throws {
-        let defaults = try makeDefaults()
+        let defaults = try makeGameDefaults()
         let course = TimeRushCourse.generate(number: 1)
         let wrong = MazeLevel(number: 1, mode: .timed, width: 2, height: 1,
                              openCells: [GridCell(row: 0, column: 0), GridCell(row: 0, column: 1)],
@@ -310,7 +298,7 @@ final class GameLevelProgressTests: XCTestCase {
     }
 
     func testLegacyLimitedMovesRefreshKeepsEarnedExtraMoves() throws {
-        let defaults = try makeDefaults()
+        let defaults = try makeGameDefaults()
         let wrong = MazeLevel(number: 1, mode: .challenge, width: 2, height: 1,
                              openCells: [GridCell(row: 0, column: 0), GridCell(row: 0, column: 1)],
                              start: GridCell(row: 0, column: 0), solution: [.right], moveLimit: 3)
@@ -324,30 +312,15 @@ final class GameLevelProgressTests: XCTestCase {
         XCTAssertEqual(store.run.extraMovesGranted, 6)
     }
 
-    private func makeDefaults() throws -> UserDefaults {
-        let suite = "PrismRoll.GameLevelProgressTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
-        return defaults
-    }
-
-    private func snapshot(_ defaults: UserDefaults) throws -> GameSnapshot {
-        try JSONDecoder().decode(GameSnapshot.self, from: XCTUnwrap(defaults.data(forKey: "prism.snapshot.v2")))
-    }
-
-    private func makeStore(_ defaults: UserDefaults) -> GameStore {
-        let store = GameStore(defaults: defaults, uptime: { 0 })
+    private func makeVerifyingStore(_ defaults: UserDefaults, verifier: @escaping @Sendable (MazeRun) async -> MazeOptimality.Result) -> GameStore {
+        let store = GameStore(defaults: defaults, uptime: { 0 }, completionVerifier: verifier)
         store.setHaptics(false)
         store.setSound(false)
         return store
     }
 
-    private func complete(_ store: GameStore) throws {
-        for _ in 0..<500 {
-            if store.run.isComplete { return }
-            store.move(try XCTUnwrap(store.run.hintDirection))
-        }
-        XCTFail("Maze did not complete within its hint route")
+    private func snapshot(_ defaults: UserDefaults) throws -> GameSnapshot {
+        try JSONDecoder().decode(GameSnapshot.self, from: XCTUnwrap(defaults.data(forKey: "prism.snapshot.v2")))
     }
 }
 #endif

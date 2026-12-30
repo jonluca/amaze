@@ -4,7 +4,7 @@ import SceneKit
 /// a level never allocates meshes and pausing also pauses the celebration.
 @MainActor
 final class MazeCompletionCoinEffects {
-    static let duration: TimeInterval = 0.54
+    static let duration = MazeCompletionBeat.duration
     static let capacity = 9
 
     private let root = SCNNode()

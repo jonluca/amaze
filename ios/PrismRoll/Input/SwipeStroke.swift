@@ -4,6 +4,7 @@ import Foundation
 struct SwipeStroke {
     private var origin: CGPoint
     private var lastDirection: MoveDirection?
+    var lastTimestamp = -TimeInterval.infinity
     var hasEmitted: Bool { lastDirection != nil }
     static let threshold: CGFloat = 8
     private static let turnThreshold: CGFloat = 24
@@ -34,7 +35,7 @@ struct SwipeStroke {
         let dy = point.y - origin.y
         let horizontal = abs(dx)
         let vertical = abs(dy)
-        guard horizontal > 0 || vertical > 0 else { return nil }
+        guard dx.isFinite, dy.isFinite, horizontal > 0 || vertical > 0 else { return nil }
         let direction: MoveDirection = horizontal > vertical
             ? (dx > 0 ? .right : .left) : (dy > 0 ? .down : .up)
         if direction == lastDirection {
@@ -57,16 +58,12 @@ struct SwipeStroke {
                 return nil
             }
             guard dominant >= Self.turnThreshold else { return nil }
+        } else if requiresClearAxis {
+            // A clear axis already guarantees the minimum travel distance.
+            guard abs(horizontal - vertical) >= Self.threshold else { return nil }
+        } else {
+            guard dx * dx + dy * dy >= Self.threshold * Self.threshold else { return nil }
         }
-        // Sensitivity follows actual finger travel in every direction, rather
-        // than making angled flicks travel farther than horizontal ones.
-        guard dx * dx + dy * dy >= Self.threshold * Self.threshold else { return nil }
-        // Distance alone is not direction confidence: an initial (5, 7)
-        // wobble must not lock a sideways flick vertically. Require one axis
-        // to lead by the touch slop before committing while the finger is down.
-        // Straight eight-point swipes still start immediately; short angled
-        // flicks resolve their overall direction at lift-off.
-        if requiresClearAxis && abs(horizontal - vertical) < Self.threshold { return nil }
         lastDirection = direction
         origin = point
         return direction

@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import PrismRoll
 
-final class MazeNativeOptimizerTests: XCTestCase {
+final class MazeNativeOptimizerTests: MazeOptimizerTestCase {
     func testCatalogMatchesVerifiedExactReferenceCounts() {
         // Counts for 8, 72 and 150 come from native proof records with replayed
         // routes in classic-1-1000.json. The other counts were also checked by
@@ -43,7 +43,7 @@ final class MazeNativeOptimizerTests: XCTestCase {
             })
             for start in cells.sorted() {
                 let level = board(width: 3, height: 3, cells: cells, start: start)
-                if let expected = oracleMinimum(level) {
+                if let expected = oracleMinimum(level: level, position: level.start, painted: [level.start]) {
                     solvable += 1
                     assertOptimal(level, expected: expected, context: "mask \(mask), start \(start)")
                 } else {
@@ -205,73 +205,8 @@ final class MazeNativeOptimizerTests: XCTestCase {
         file: StaticString = #filePath, line: UInt = #line
     ) {
         let result = MazeNativeOptimizer.solve(level: level)
-        guard case let .optimal(moves, route) = result else {
-            XCTFail("Expected a proof for level \(level.number) \(context), got \(result)", file: file, line: line)
-            return
-        }
-        XCTAssertEqual(moves, expected, "Level \(level.number) \(context)", file: file, line: line)
-        XCTAssertEqual(route.count, moves, file: file, line: line)
-        var position = level.start
-        var painted: Set<GridCell> = [position]
-        for direction in route {
-            XCTAssertNotEqual(painted, level.openCells, "Route continued after completion", file: file, line: line)
-            let path = literalSlide(cells: level.openCells, position: position, direction: direction)
-            guard let destination = path.last else {
-                XCTFail("Route contained a blocked swipe", file: file, line: line)
-                return
-            }
-            position = destination
-            painted.formUnion(path)
-        }
-        XCTAssertEqual(painted, level.openCells, "Route did not cover the raw grid", file: file, line: line)
-    }
-
-    private func oracleMinimum(_ level: MazeLevel) -> Int? {
-        let initial = OracleState(position: level.start, painted: [level.start])
-        var queue = [(initial, 0)]
-        var visited: Set<OracleState> = [initial]
-        var cursor = 0
-        while cursor < queue.count {
-            let (state, moves) = queue[cursor]
-            cursor += 1
-            if state.painted == level.openCells { return moves }
-            for direction in MoveDirection.allCases {
-                let path = literalSlide(cells: level.openCells, position: state.position, direction: direction)
-                guard let destination = path.last else { continue }
-                let next = OracleState(position: destination, painted: state.painted.union(path))
-                if visited.insert(next).inserted { queue.append((next, moves + 1)) }
-            }
-        }
-        return nil
-    }
-
-    private func literalSlide(cells: Set<GridCell>, position: GridCell, direction: MoveDirection) -> [GridCell] {
-        let delta: (Int, Int) = switch direction {
-        case .up: (-1, 0)
-        case .down: (1, 0)
-        case .left: (0, -1)
-        case .right: (0, 1)
-        }
-        var result: [GridCell] = []
-        var cursor = position
-        while true {
-            let next = GridCell(row: cursor.row + delta.0, column: cursor.column + delta.1)
-            guard cells.contains(next) else { return result }
-            result.append(next)
-            cursor = next
-        }
-    }
-
-    private func board(
-        width: Int, height: Int, cells: Set<GridCell>, start: GridCell, hint: [MoveDirection] = []
-    ) -> MazeLevel {
-        MazeLevel(number: 1, mode: .endless, width: width, height: height,
-                  openCells: cells, start: start, solution: hint, moveLimit: nil)
-    }
-
-    private struct OracleState: Hashable {
-        let position: GridCell
-        let painted: Set<GridCell>
+        assertProof(result, level: level, position: level.start, painted: [level.start], expected: expected,
+                    context: "Level \(level.number) \(context)", file: file, line: line)
     }
 
     private final class CancellationProbe: @unchecked Sendable {

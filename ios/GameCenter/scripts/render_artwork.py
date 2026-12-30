@@ -6,7 +6,6 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 ART = ROOT / "artwork"
-ART.mkdir(exist_ok=True)
 
 def star(cx, cy, outer, inner, n=5):
     pts = []
@@ -82,31 +81,37 @@ def svg(kind, index):
 </svg>'''
 
 KINDS = ['first_maze','classic_25','classic_100','classic_500','perfect_1','perfect_25','perfect_100','limited_25','rush_10','daily_1','daily_7','coins_100']
-for i,kind in enumerate(KINDS):
-    source = ART / f'{kind}.svg'
-    png = ART / f'{kind}.png'
-    source.write_text(svg(kind,i))
-    subprocess.run(['rsvg-convert','--width','1024','--height','1024','--output',str(png),str(source)],check=True)
-    subprocess.run(['magick',str(png),'-units','PixelsPerInch','-density','72','-colorspace','sRGB','-alpha','off',str(png)],check=True)
-subprocess.run(['magick','montage','-font','/System/Library/Fonts/Supplemental/Arial.ttf',*[str(ART/f'{kind}.png') for kind in KINDS],'-thumbnail','256x256','-tile','4x3','-geometry','256x256+12+12','-background','#070B20',str(ART/'contact-sheet.png')],check=True)
-print(f'Rendered {len(KINDS)} achievement icons and contact sheet in {ART}')
+def render(name, content):
+    source, png = ART / f'{name}.svg', ART / f'{name}.png'
+    source.write_text(content)
+    subprocess.run(['rsvg-convert', '--output', png, source], check=True)
+    subprocess.run(['magick', png, '-units', 'PixelsPerInch', '-density', '72',
+                    '-colorspace', 'sRGB', '-alpha', 'off', png], check=True)
 
-# Wide, text-free activity artwork keeps the gameplay motif inside Apple's crop area.
-for name,kind,index in [('classic','first_maze',0),('time_rush','rush_10',8),('daily','daily_1',9)]:
-    square = svg(kind,index)
-    if name == 'time_rush':
-        square = square.replace(badge(10),'')
-    if name == 'daily':
-        square = square.replace(badge(1),'')
-    content = square[square.index('<defs>'):square.rindex('</svg>')]
-    wide = f'''<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
+
+def main():
+    ART.mkdir(exist_ok=True)
+    for index, kind in enumerate(KINDS):
+        render(kind, svg(kind, index))
+    subprocess.run(['magick','montage','-font','/System/Library/Fonts/Supplemental/Arial.ttf',*[str(ART/f'{kind}.png') for kind in KINDS],'-thumbnail','256x256','-tile','4x3','-geometry','256x256+12+12','-background','#070B20',str(ART/'contact-sheet.png')],check=True)
+    print(f'Rendered {len(KINDS)} achievement icons and contact sheet in {ART}')
+
+    # Wide, text-free activity artwork keeps the gameplay motif inside Apple's crop area.
+    for name,kind,index in [('classic','first_maze',0),('time_rush','rush_10',8),('daily','daily_1',9)]:
+        square = svg(kind,index)
+        if name == 'time_rush':
+            square = square.replace(badge(10),'')
+        if name == 'daily':
+            square = square.replace(badge(1),'')
+        content = square[square.index('<defs>'):square.rindex('</svg>')]
+        wide = f'''<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
 <rect width="3840" height="2160" fill="#070B20"/>
 <g stroke="#8060C0" stroke-width="6" fill="none" opacity=".23"><path d="M0 404 H430 V682 H855 M0 1580 H515 V1318 H1000 M3840 460 H3410 V755 H2995 M3840 1676 H3370 V1390 H2940"/><path d="M155 0 V203 H808 V498 M3685 2160 V1957 H3032 V1662"/></g>
 <g transform="translate(896 56) scale(2)">{content}</g>
 </svg>'''
-    source = ART / f'activity_{name}.svg'
-    png = ART / f'activity_{name}.png'
-    source.write_text(wide)
-    subprocess.run(['rsvg-convert','--output',str(png),str(source)],check=True)
-    subprocess.run(['magick',str(png),'-units','PixelsPerInch','-density','72','-colorspace','sRGB','-alpha','off',str(png)],check=True)
-print('Rendered 3 activity images at 3840 x 2160')
+        render(f'activity_{name}', wide)
+    print('Rendered 3 activity images at 3840 x 2160')
+
+
+if __name__ == '__main__':
+    main()

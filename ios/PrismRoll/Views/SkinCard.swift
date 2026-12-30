@@ -12,7 +12,8 @@ struct SkinCard: View {
     var body: some View {
         Button(action: action) {
             cardLayout {
-                BallPreview(skin: skin)
+                BallSceneView(skin: skin)
+                    .allowsHitTesting(false)
                     .frame(width: previewSize, height: previewSize)
                     .background {
                         let radius = previewSize * 0.62

@@ -22,7 +22,7 @@ struct JourneyView: View {
                     ForEach(levels.prefix { $0 <= unlocked }, id: \.self) { number in
                         levelRow(number)
                     }
-                    let locked = levels.filter { $0 > unlocked }
+                    let locked = levels.drop { $0 <= unlocked }
                     if !locked.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8)], spacing: 8) {
                             ForEach(locked, id: \.self) { number in
@@ -61,10 +61,7 @@ struct JourneyView: View {
     }
 
     private var progressSummary: some View {
-        let mode = store.mode
-        let progress = store.progress
-        let solved = progress.completedLevelNumbers(in: mode)
-        let optimal = solved.lazy.filter { progress.hasOptimalCompletion(number: $0, mode: mode) }.count
+        let (solved, optimal) = store.progress.completionCounts(in: store.mode)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(systemName: modeIcon).foregroundStyle(Palette.violet)
@@ -74,14 +71,14 @@ struct JourneyView: View {
             }
             .font(.system(.title2, design: .rounded, weight: .bold))
             legendLayout {
-                Label("\(solved.count) solved", systemImage: "checkmark.circle.fill")
+                Label("\(solved) solved", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Palette.cyan)
                 Label("\(optimal) optimal", systemImage: "crown.fill")
                     .foregroundStyle(Palette.gold)
             }
             .font(.system(.subheadline, design: .rounded, weight: .semibold))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(solved.count) solved. \(optimal) solved in the fewest possible moves.")
+            .accessibilityLabel("\(solved) solved. \(optimal) solved in the fewest possible moves.")
             .accessibilityIdentifier("journeyLegend")
         }
         .padding(.top, 4)
@@ -104,8 +101,8 @@ struct JourneyView: View {
     }
 
     private var visibleLevels: [Int] {
-        let count = min(20, Int.max - currentPageStart + 1)
-        return (0..<count).map { currentPageStart + $0 }
+        let start = currentPageStart
+        return (0..<min(20, Int.max - start + 1)).map { start + $0 }
     }
 
     private var latestPageStart: Int { ((max(1, store.currentUnlockedLevel) - 1) / 20) * 20 + 1 }

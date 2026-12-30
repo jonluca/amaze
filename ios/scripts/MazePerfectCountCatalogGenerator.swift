@@ -5,24 +5,9 @@ import Foundation
 /// Use --regenerate-changed after intentionally changing the seed catalog to retain
 /// matching proofs and natively reprove only changed boards. Geometry drift is
 /// rejected by every other mode; all 1,000 boards must have unique cell shapes.
-@main
-struct MazePerfectCountCatalogGenerator {
-    private static let levelCount = 1_000
-
-    private struct Grid: Codable, Hashable, Sendable {
-        let width: Int
-        let height: Int
-        let startIndex: Int
-        /// Sorted indices using row * 16 + column, independent of board width.
-        let openCells: [Int]
-
-        init(_ level: MazeLevel) {
-            width = level.width
-            height = level.height
-            startIndex = level.start.row * 16 + level.start.column
-            openCells = level.openCells.map { $0.row * 16 + $0.column }.sorted()
-        }
-    }
+package enum MazePerfectCountCatalogGenerator {
+    private typealias Grid = MazeCatalogGrid
+    private static let levelCount = Grid.levelCount
 
     private struct Proof: Codable, Sendable {
         let number: Int
@@ -40,23 +25,15 @@ struct MazePerfectCountCatalogGenerator {
 
         init(entries: [Proof]) {
             schemaVersion = 1
-            catalog = "Classic / endless / levels 1...1000"
-            coordinateEncoding = "row * 16 + column"
+            catalog = Grid.catalog
+            coordinateEncoding = Grid.coordinateEncoding
             proofMethod = "CPrismOptimizer exact native optimum; complete route independently replayed on the raw grid"
             self.entries = entries.sorted { $0.number < $1.number }
         }
     }
 
-    private struct Job: Sendable {
-        let grid: Grid
-        let level: MazeLevel
-        let numbers: [Int]
-    }
-
     private struct Solved: Sendable {
-        let job: Job
-        let minimum: Int
-        let route: [MoveDirection]
+        let proof: Proof
         let seconds: Double
     }
 
@@ -64,7 +41,7 @@ struct MazePerfectCountCatalogGenerator {
         let description: String
     }
 
-    static func main() async throws {
+    package static func main() async throws {
         let arguments = Array(CommandLine.arguments.dropFirst())
         guard arguments.isEmpty || arguments == ["--verify"] || arguments == ["--check"]
                 || arguments == ["--regenerate-changed"] else {
@@ -80,27 +57,24 @@ struct MazePerfectCountCatalogGenerator {
         let clock = ContinuousClock()
         let started = clock.now
         var levels: [MazeLevel] = []
-        var grouped: [Grid: [Int]] = [:]
+        var shapes: Set<[Int]> = []
         for number in 1...levelCount {
             // Rebuild from the seeds even when the app has a bundled board.
             // Otherwise a stale catalog could validate its own geometry.
             let level = MazeLevel.generateProcedural(number: number, mode: .endless,
                 difficultyNumber: number, variation: MazeClassicBoardSeeds.variation(for: number))
             levels.append(level)
-            grouped[Grid(level), default: []].append(number)
+            guard shapes.insert(Grid(level).shape).inserted else {
+                throw CatalogError(description: "Repeated Classic shape at level \(number). Regenerate the seed catalog first.")
+            }
             if number.isMultiple(of: 100) { progress("Prepared current geometry for \(number)/\(levelCount) levels") }
-        }
-        progress("Catalog contains \(grouped.count) distinct full grid/start identities")
-        let uniqueShapes = Set(grouped.keys.map { [$0.width, $0.height] + $0.openCells })
-        guard grouped.count == levelCount, uniqueShapes.count == levelCount else {
-            throw CatalogError(description: "Classic levels must have 1,000 unique cell shapes; regenerate the seed catalog first")
         }
 
         var saved: [Int: Proof] = [:]
-        var byGrid: [Grid: Proof] = [:]
         if FileManager.default.fileExists(atPath: proofURL.path) {
             let artifact = try JSONDecoder().decode(Artifact.self, from: Data(contentsOf: proofURL))
-            guard artifact.schemaVersion == 1, artifact.coordinateEncoding == "row * 16 + column" else {
+            guard artifact.schemaVersion == 1, artifact.catalog == Grid.catalog,
+                  artifact.coordinateEncoding == Grid.coordinateEncoding else {
                 throw CatalogError(description: "Unsupported saved proof schema")
             }
             var loadedNumbers: Set<Int> = []
@@ -115,11 +89,7 @@ struct MazePerfectCountCatalogGenerator {
                     continue
                 }
                 try verify(proof, level: levels[proof.number - 1])
-                if let existing = byGrid[proof.grid], existing.minimumMoves != proof.minimumMoves {
-                    throw CatalogError(description: "Conflicting saved minima for identical geometry")
-                }
                 saved[proof.number] = proof
-                byGrid[proof.grid] = proof
             }
             progress("Validated \(saved.count) saved routes against current generated grids")
         } else if verifying {
@@ -127,37 +97,21 @@ struct MazePerfectCountCatalogGenerator {
         }
 
         if !verifying {
-            let jobs = grouped.compactMap { grid, numbers -> Job? in
-                if let existing = byGrid[grid] {
-                    for number in numbers {
-                        saved[number] = Proof(number: number, grid: grid,
-                                              minimumMoves: existing.minimumMoves, route: existing.route)
-                    }
-                    return nil
-                }
-                return Job(grid: grid, level: levels[numbers[0] - 1], numbers: numbers)
-            }.sorted { $0.numbers[0] < $1.numbers[0] }
-            progress("Solving \(jobs.count) new distinct grids with two native workers; checkpoints save each completed proof")
+            // Every shape is unique, so each missing level needs exactly one proof.
+            let jobs = levels.filter { saved[$0.number] == nil }
+            progress("Solving \(jobs.count) grids with two native workers. Each proof is checkpointed.")
             try await withThrowingTaskGroup(of: Solved.self) { group in
-                var next = 0
-                for _ in 0..<min(2, jobs.count) {
-                    let job = jobs[next]
-                    next += 1
-                    group.addTask { try solve(job) }
+                var pending = jobs.makeIterator()
+                for _ in 0..<2 {
+                    if let level = pending.next() { group.addTask { try solve(level) } }
                 }
                 while let solved = try await group.next() {
-                    for number in solved.job.numbers {
-                        saved[number] = Proof(number: number, grid: solved.job.grid,
-                                              minimumMoves: solved.minimum, route: solved.route)
-                    }
+                    let proof = solved.proof
+                    saved[proof.number] = proof
                     try save(saved, to: proofURL)
-                    progress(String(format: "Proved representative %d: %d moves, %.3fs; saved %d/%d levels",
-                                    solved.job.numbers[0], solved.minimum, solved.seconds, saved.count, levelCount))
-                    if next < jobs.count {
-                        let job = jobs[next]
-                        next += 1
-                        group.addTask { try solve(job) }
-                    }
+                    progress(String(format: "Proved level %d in %d moves (%.3fs). Saved %d/%d levels.",
+                                    proof.number, proof.minimumMoves, solved.seconds, saved.count, levelCount))
+                    if let level = pending.next() { group.addTask { try solve(level) } }
                 }
             }
         }
@@ -165,41 +119,39 @@ struct MazePerfectCountCatalogGenerator {
         guard saved.count == levelCount else {
             throw CatalogError(description: "Expected all \(levelCount) proofs, found \(saved.count)")
         }
-        let proofs = (1...levelCount).map { saved[$0]! }
-        for proof in proofs { try verify(proof, level: levels[proof.number - 1]) }
-        let generated = generatedSwift(proofs, levels: levels)
-        if checking {
-            guard try String(contentsOf: swiftURL, encoding: .utf8) == generated else {
-                throw CatalogError(description: "Generated Swift does not match the complete saved proof artifact")
+        if checking || !verifying {
+            let generated = generatedSwift(saved.values.sorted { $0.number < $1.number }, levels: levels)
+            if checking {
+                guard try String(contentsOf: swiftURL, encoding: .utf8) == generated else {
+                    throw CatalogError(description: "Generated Swift does not match the complete saved proof artifact")
+                }
+            } else {
+                try save(saved, to: proofURL)
+                try Data(generated.utf8).write(to: swiftURL, options: .atomic)
             }
-        } else if !verifying {
-            try save(saved, to: proofURL)
-            try Data(generated.utf8).write(to: swiftURL, options: .atomic)
         }
         let elapsed = seconds(started.duration(to: clock.now))
         progress(String(format: "%@ all %d exact counts and legal completing routes in %.3fs",
                         verifying ? "Verified" : "Generated", levelCount, elapsed))
     }
 
-    private static func solve(_ job: Job) throws -> Solved {
+    private static func solve(_ level: MazeLevel) throws -> Solved {
         let clock = ContinuousClock()
         let started = clock.now
         // Deliberately bypass MazePerfectMoveCatalog, MazeOptimality and every
         // cache: a new persisted number must come from an actual native proof.
-        let result = MazeNativeOptimizer.solve(level: job.level, isCancelled: { Task.isCancelled })
+        let result = MazeNativeOptimizer.solve(level: level, isCancelled: { Task.isCancelled })
         guard case let .optimal(minimum, route) = result else {
-            throw CatalogError(description: "No exact native proof for level \(job.numbers[0]): \(result)")
+            throw CatalogError(description: "No exact native proof for level \(level.number): \(result)")
         }
-        let proof = Proof(number: job.numbers[0], grid: job.grid, minimumMoves: minimum, route: route)
-        try verify(proof, level: job.level)
-        return Solved(job: job, minimum: minimum, route: route,
-                      seconds: seconds(started.duration(to: clock.now)))
+        let proof = Proof(number: level.number, grid: Grid(level), minimumMoves: minimum, route: route)
+        try verify(proof, level: level)
+        return Solved(proof: proof, seconds: seconds(started.duration(to: clock.now)))
     }
 
     private static func verify(_ proof: Proof, level: MazeLevel) throws {
-        guard proof.grid == Grid(level), proof.minimumMoves >= 0,
-              proof.route.count == proof.minimumMoves else {
-            throw CatalogError(description: "Invalid count/grid metadata for level \(proof.number)")
+        guard proof.number == level.number, proof.route.count == proof.minimumMoves else {
+            throw CatalogError(description: "Invalid count or level number for level \(proof.number)")
         }
         var position = level.start
         var painted: Set<GridCell> = [position]

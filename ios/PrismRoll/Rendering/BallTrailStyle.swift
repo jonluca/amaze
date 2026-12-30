@@ -1,6 +1,6 @@
 /// Each ball owns a small visual signature and a matching motion profile.
 @MainActor
-enum BallTrailStyle: String, CaseIterable {
+enum BallTrailStyle: String {
     case coral, mint, sunset, tidal, galaxy, orbit
     case ember, frost, jade, nova, aurora, midnight
     case solarFlare = "solar-flare"
@@ -10,115 +10,73 @@ enum BallTrailStyle: String, CaseIterable {
         self = Self(rawValue: skin.id) ?? .coral
     }
 
-    var spacing: Float {
-        switch self {
-        case .coral, .mint, .ember, .aurora: return 0.14
-        case .sunset, .tidal, .galaxy, .frost, .jade: return 0.17
-        case .orbit, .nova, .midnight: return 0.20
-        case .solarFlare, .plasma: return 0.17
-        case .supernova, .singularity, .tesseract, .genesis: return 0.22
-        }
+    struct Motion {
+        let spacing: Float
+        let lifetime: Double
+        let size: Float
+        let rise: Float
+        let spread: Float
+        let drift: Float
+        let spin: Float
+        let expansion: Float
     }
 
-    var lifetime: Double {
+    var motion: Motion {
         switch self {
-        case .ember: return 0.38
-        case .nova: return 0.44
-        case .galaxy, .orbit: return 0.52
-        case .coral, .sunset, .frost: return 0.58
-        case .mint, .tidal, .jade, .aurora, .midnight: return 0.66
-        case .solarFlare: return 0.48
-        case .plasma: return 0.42
-        case .supernova: return 0.54
-        case .singularity, .tesseract: return 0.62
-        case .genesis: return 0.70
+        case .coral:
+            Motion(spacing: 0.14, lifetime: 0.58, size: 0.38, rise: 0.28,
+                   spread: 0.19, drift: 0.22, spin: 0.7, expansion: 1.5)
+        case .mint:
+            Motion(spacing: 0.14, lifetime: 0.66, size: 0.35, rise: 0.28,
+                   spread: 0.19, drift: 0.22, spin: 0.7, expansion: 1.4)
+        case .sunset:
+            Motion(spacing: 0.17, lifetime: 0.58, size: 0.30, rise: 0.10,
+                   spread: 0.30, drift: 0.14, spin: 3.0, expansion: 1.15)
+        case .tidal:
+            Motion(spacing: 0.17, lifetime: 0.66, size: 0.30, rise: 0.28,
+                   spread: 0.24, drift: 0.08, spin: 0.7, expansion: 1.4)
+        case .galaxy:
+            Motion(spacing: 0.17, lifetime: 0.52, size: 0.29, rise: 0.18,
+                   spread: 0.14, drift: 0.08, spin: 2.2, expansion: 0.55)
+        case .orbit:
+            Motion(spacing: 0.20, lifetime: 0.52, size: 0.30, rise: 0.18,
+                   spread: 0.14, drift: 0.08, spin: 1.5, expansion: 1.3)
+        case .ember:
+            Motion(spacing: 0.14, lifetime: 0.38, size: 0.25, rise: 0.48,
+                   spread: 0.14, drift: 0.22, spin: 0.4, expansion: 0.55)
+        case .frost:
+            Motion(spacing: 0.17, lifetime: 0.58, size: 0.29, rise: 0.18,
+                   spread: 0.24, drift: 0.08, spin: 1.5, expansion: 1.15)
+        case .jade:
+            Motion(spacing: 0.17, lifetime: 0.66, size: 0.29, rise: 0.10,
+                   spread: 0.30, drift: 0.14, spin: 3.0, expansion: 1.15)
+        case .nova:
+            Motion(spacing: 0.20, lifetime: 0.44, size: 0.29, rise: 0.18,
+                   spread: 0.14, drift: 0.08, spin: 2.2, expansion: 0.55)
+        case .aurora:
+            Motion(spacing: 0.14, lifetime: 0.66, size: 0.35, rise: 0.18,
+                   spread: 0.19, drift: 0.14, spin: 1.0, expansion: 1.3)
+        case .midnight:
+            Motion(spacing: 0.20, lifetime: 0.66, size: 0.30, rise: 0.18,
+                   spread: 0.14, drift: 0.08, spin: 1.0, expansion: 1.15)
+        case .solarFlare:
+            Motion(spacing: 0.17, lifetime: 0.48, size: 0.32, rise: 0.36,
+                   spread: 0.16, drift: 0.18, spin: 2.6, expansion: 1.25)
+        case .plasma:
+            Motion(spacing: 0.17, lifetime: 0.42, size: 0.32, rise: 0.24,
+                   spread: 0.16, drift: 0.18, spin: 0.5, expansion: 0.65)
+        case .supernova:
+            Motion(spacing: 0.22, lifetime: 0.54, size: 0.36, rise: 0.24,
+                   spread: 0.16, drift: 0.10, spin: 1.4, expansion: 1.55)
+        case .singularity:
+            Motion(spacing: 0.22, lifetime: 0.62, size: 0.36, rise: 0.08,
+                   spread: 0.10, drift: 0.04, spin: 3.4, expansion: 0.35)
+        case .tesseract:
+            Motion(spacing: 0.22, lifetime: 0.62, size: 0.38, rise: 0.16,
+                   spread: 0.10, drift: 0.04, spin: 1.8, expansion: 0.95)
+        case .genesis:
+            Motion(spacing: 0.22, lifetime: 0.70, size: 0.40, rise: 0.16,
+                   spread: 0.10, drift: 0.04, spin: 1.2, expansion: 1.35)
         }
-    }
-
-    var size: Float {
-        switch self {
-        case .coral: return 0.38
-        case .mint, .aurora: return 0.35
-        case .sunset, .tidal, .orbit, .midnight: return 0.30
-        case .galaxy, .frost, .jade, .nova: return 0.29
-        case .ember: return 0.25
-        case .solarFlare, .plasma: return 0.32
-        case .supernova, .singularity: return 0.36
-        case .tesseract: return 0.38
-        case .genesis: return 0.40
-        }
-    }
-
-    var rise: Float {
-        switch self {
-        case .coral, .mint, .tidal: return 0.28
-        case .ember: return 0.48
-        case .sunset, .jade: return 0.10
-        case .galaxy, .orbit, .frost, .nova, .aurora, .midnight: return 0.18
-        case .solarFlare: return 0.36
-        case .plasma, .supernova: return 0.24
-        case .singularity: return 0.08
-        case .tesseract, .genesis: return 0.16
-        }
-    }
-
-    var spread: Float {
-        switch self {
-        case .coral, .mint, .aurora: return 0.19
-        case .sunset, .jade: return 0.30
-        case .tidal, .frost: return 0.24
-        case .galaxy, .orbit, .ember, .nova, .midnight: return 0.14
-        case .solarFlare, .plasma, .supernova: return 0.16
-        case .singularity, .tesseract, .genesis: return 0.10
-        }
-    }
-
-    var drift: Float {
-        switch self {
-        case .coral, .mint, .ember: return 0.22
-        case .sunset, .jade, .aurora: return 0.14
-        case .tidal, .galaxy, .orbit, .frost, .nova, .midnight: return 0.08
-        case .solarFlare, .plasma: return 0.18
-        case .supernova: return 0.10
-        case .singularity, .tesseract, .genesis: return 0.04
-        }
-    }
-
-    var spin: Float {
-        switch self {
-        case .coral, .mint, .tidal: return 0.7
-        case .sunset, .jade: return 3.0
-        case .galaxy, .nova: return 2.2
-        case .orbit, .frost: return 1.5
-        case .ember: return 0.4
-        case .aurora, .midnight: return 1.0
-        case .solarFlare: return 2.6
-        case .plasma: return 0.5
-        case .supernova: return 1.4
-        case .singularity: return 3.4
-        case .tesseract: return 1.8
-        case .genesis: return 1.2
-        }
-    }
-
-    var expansion: Float {
-        switch self {
-        case .coral: return 1.5
-        case .mint, .tidal: return 1.4
-        case .orbit, .aurora: return 1.3
-        case .sunset, .frost, .jade, .midnight: return 1.15
-        case .galaxy, .ember, .nova: return 0.55
-        case .solarFlare: return 1.25
-        case .plasma: return 0.65
-        case .supernova: return 1.55
-        case .singularity: return 0.35
-        case .tesseract: return 0.95
-        case .genesis: return 1.35
-        }
-    }
-
-    var additive: Bool {
-        // Alpha blending keeps even the luminous motifs readable on pale boards.
-        false
     }
 }

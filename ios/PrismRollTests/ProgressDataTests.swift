@@ -2,6 +2,24 @@ import XCTest
 @testable import PrismRoll
 
 final class ProgressDataTests: XCTestCase {
+    func testFullWalletKeepsProgressAndUnclaimedRewards() {
+        let level = MazeLevel.generate(number: 5, mode: .endless)
+        var run = MazeRun(level: level)
+        for direction in level.solution { run.move(direction) }
+        var progress = ProgressData()
+        progress.points = Int.max - 1
+        XCTAssertEqual(progress.completeLevel(level), 1)
+        XCTAssertEqual(progress.points, Int.max)
+        XCTAssertEqual(progress.endlessLevel, 6)
+        XCTAssertEqual(progress.claimAdBonus(level: level), 0)
+        XCTAssertEqual(progress.awardCollectedCoins(for: run), 0)
+        XCTAssertEqual(progress.claimDailyReward(), 0)
+        progress.points -= 100
+        XCTAssertEqual(progress.claimAdBonus(level: level), 50)
+        XCTAssertEqual(progress.awardCollectedCoins(for: run), 15)
+        XCTAssertEqual(progress.claimDailyReward(), 25)
+    }
+
     func testAwardsAreIdempotentAcrossModesAndRelaunch() throws {
         var progress = ProgressData()
         let endless = MazeLevel.generate(number: 1, mode: .endless)

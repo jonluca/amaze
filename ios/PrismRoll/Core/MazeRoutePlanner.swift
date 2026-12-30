@@ -1,8 +1,8 @@
-/// Generation-only route improvement. The live hint solver retains its stable tie order.
+/// Live hints use the first tie order. Generation tries all four and keeps the shortest.
 struct MazeRoutePlanner {
     private struct SearchState: Hashable {
         let stop: Int
-        let painted: UInt64
+        let painted: SIMD4<UInt64>
     }
 
     private struct SearchNode {
@@ -11,29 +11,21 @@ struct MazeRoutePlanner {
         let direction: MoveDirection?
     }
 
-    static func route(openCells: Set<GridCell>, start: GridCell, exactStateLimit: Int = 0,
-                      preparedGraph: MazeSlideGraph? = nil) -> [MoveDirection]? {
-        if exactStateLimit > 0, openCells.count < 64 {
-            var graph: [GridCell: [MazeSlide]] = [:]
-            var pending = [start]
-            while let cell = pending.popLast() {
-                guard graph[cell] == nil else { continue }
-                let slides = MazeSolver.slides(from: cell, in: openCells)
-                graph[cell] = slides
-                pending.append(contentsOf: slides.map(\.destination))
-            }
-            if let exact = shortestRoute(openCells: openCells, start: start, graph: graph, limit: exactStateLimit) {
-                return exact
-            }
+    static func route(graph: MazeSlideGraph, start: GridCell, size: Int) -> [MoveDirection]? {
+        guard let initial = MazeRouteState(position: start, painted: [start]) else { return nil }
+        if size <= 6, let route = shortestRoute(graph: graph, from: initial, limit: 10_000) {
+            return route
         }
+        return greedyRoute(graph: graph, from: initial, improve: true)
+    }
 
-        guard openCells.contains(start), let graph = preparedGraph ?? MazeSlideGraph(openCells),
-              let initial = MazeRouteState(position: start, painted: [start]) else { return nil }
-        let origin = start.row * 16 + start.column
+    static func greedyRoute(graph: MazeSlideGraph, from initial: MazeRouteState, improve: Bool = false) -> [MoveDirection]? {
+        let origin = initial.position.maskIndex
+        let capacity = MazeRouteState.cellCount(in: graph.open)
         let directions = MazeSolver.directionOrder
         var best: [MoveDirection]?
         var queue = [Int]()
-        queue.reserveCapacity(openCells.count)
+        queue.reserveCapacity(capacity)
         var parent = [Int](repeating: 0, count: 256)
         var visited = [Int](repeating: 0, count: 256)
         var epoch = 0
@@ -41,7 +33,7 @@ struct MazeRoutePlanner {
             var position = origin
             var painted = initial.painted
             var result: [MoveDirection] = []
-            result.reserveCapacity(openCells.count)
+            result.reserveCapacity(capacity)
             while painted != graph.open {
                 epoch += 1
                 queue.removeAll(keepingCapacity: true)
@@ -79,7 +71,8 @@ struct MazeRoutePlanner {
                 result[offset...].reverse()
                 position = edge.destination
             }
-            if best == nil || result.count < best!.count { best = result }
+            if !improve { return result }
+            if result.count < (best?.count ?? .max) { best = result }
         }
         return best
     }
@@ -88,30 +81,20 @@ struct MazeRoutePlanner {
     private static let orders = [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]]
 
     private static func shortestRoute(
-        openCells: Set<GridCell>, start: GridCell, graph: [GridCell: [MazeSlide]], limit: Int
+        graph: MazeSlideGraph, from start: MazeRouteState, limit: Int
     ) -> [MoveDirection]? {
-        let cells = openCells.sorted()
-        let bits = Dictionary(uniqueKeysWithValues: cells.enumerated().map { ($1, UInt64(1) << $0) })
-        let stops = graph.keys.sorted()
-        let indices = Dictionary(uniqueKeysWithValues: stops.enumerated().map { ($1, $0) })
-        let edges = stops.map { stop in
-            graph[stop, default: []].map { slide in
-                (destination: indices[slide.destination]!,
-                 mask: slide.cells.reduce(UInt64(0)) { $0 | bits[$1]! }, direction: slide.direction)
-            }
-        }
-        let goal = (UInt64(1) << cells.count) - 1
-        let initial = SearchState(stop: indices[start]!, painted: bits[start]!)
+        let initial = SearchState(stop: start.position.maskIndex, painted: start.painted)
         var nodes = [SearchNode(state: initial, parent: -1, direction: nil)]
         var visited: Set<SearchState> = [initial]
         var index = 0
         while index < nodes.count {
             let node = nodes[index]
-            for edge in edges[node.state.stop] {
+            for (slot, direction) in MazeSolver.directionOrder.enumerated() {
+                guard let edge = graph.edges[node.state.stop * 4 + slot] else { continue }
                 let state = SearchState(stop: edge.destination, painted: node.state.painted | edge.mask)
                 guard visited.insert(state).inserted else { continue }
-                if state.painted == goal {
-                    var route = [edge.direction]
+                if state.painted == graph.open {
+                    var route = [direction]
                     var previous = index
                     while let direction = nodes[previous].direction {
                         route.append(direction)
@@ -120,7 +103,7 @@ struct MazeRoutePlanner {
                     return route.reversed()
                 }
                 guard nodes.count < limit else { return nil }
-                nodes.append(SearchNode(state: state, parent: index, direction: edge.direction))
+                nodes.append(SearchNode(state: state, parent: index, direction: direction))
             }
             index += 1
         }

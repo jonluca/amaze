@@ -197,9 +197,7 @@ final class GameOptimalHintTests: XCTestCase {
     }
 
     private func withStore(_ body: (GameStore, SolverGate) async throws -> Void) async throws {
-        let suite = "PrismRoll.GameOptimalHintTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let solver = SolverGate()
         let store = GameStore(defaults: defaults, uptime: { 0 }, optimalHintSolver: { level, position, painted in
             await solver.solve(level: level, position: position, painted: painted)

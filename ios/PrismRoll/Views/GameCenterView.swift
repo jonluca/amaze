@@ -32,12 +32,13 @@ struct GameCenterView: View {
                 }
                 .accessibilityIdentifier("gameCenterLeaderboards")
                 ForEach(GameCenterLeaderboard.allCases) { leaderboard in
+                    let score = leaderboard.score(in: store.gameCenterProgress).formatted()
                     Button {
                         gameCenter.showDashboard(.leaderboard(leaderboard))
                     } label: {
                         LabeledContent(leaderboard.title) {
                             HStack(spacing: 8) {
-                                Text(leaderboard.score(in: store.gameCenterProgress).formatted())
+                                Text(score)
                                     .monospacedDigit()
                                 Image(systemName: "chevron.right").font(.caption)
                                     .accessibilityHidden(true)
@@ -46,7 +47,7 @@ struct GameCenterView: View {
                         }
                     }
                     .accessibilityLabel(leaderboard.title)
-                    .accessibilityValue(leaderboard.score(in: store.gameCenterProgress).formatted())
+                    .accessibilityValue(score)
                     .accessibilityIdentifier("gameCenterLeaderboard_\(leaderboard.rawValue)")
                 }
             } header: {

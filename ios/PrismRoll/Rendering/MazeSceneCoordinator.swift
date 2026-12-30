@@ -39,12 +39,7 @@ final class MazeSceneCoordinator: NSObject {
     func configure(_ view: MazeCanvasView) {
         canvasView = view
         view.setPreparing(true)
-        view.backgroundColor = .clear
-        view.isOpaque = false
-        view.sceneView.backgroundColor = .clear
-        view.sceneView.isOpaque = false
         view.sceneView.antialiasingMode = .multisampling4X
-        SceneFrameRatePolicy.apply(to: view.sceneView)
         view.sceneView.autoenablesDefaultLighting = false
         view.sceneView.allowsCameraControl = false
         view.sceneView.isPlaying = false
@@ -57,9 +52,7 @@ final class MazeSceneCoordinator: NSObject {
             self.frameClock.reset()
             if !visible { self.canvasView?.finishLevelTransition() }
             if let view = self.canvasView { SceneFrameRatePolicy.apply(to: view.sceneView, displayLink: self.displayLink) }
-            self.displayLink?.isPaused = !visible || !self.isReady || !self.isActive
-            self.canvasView?.sceneView.isPlaying = visible && self.isReady && self.isActive
-            self.syncHaptics()
+            self.updatePlayback()
         }
         renderer.onPreparationNeeded = { [weak self] in self?.beginPreparation() }
         renderer.onResourcesReady = { [weak self] in self?.prepareSceneIfReady() }
@@ -73,12 +66,13 @@ final class MazeSceneCoordinator: NSObject {
         view.isAccessibilityElement = true
         view.accessibilityLabel = "3D painting maze"
         view.accessibilityTraits = [.allowsDirectInteraction]
-        view.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "Roll up", target: self, selector: #selector(rollUp)),
-            UIAccessibilityCustomAction(name: "Roll down", target: self, selector: #selector(rollDown)),
-            UIAccessibilityCustomAction(name: "Roll left", target: self, selector: #selector(rollLeft)),
-            UIAccessibilityCustomAction(name: "Roll right", target: self, selector: #selector(rollRight))
-        ]
+        view.accessibilityCustomActions = MoveDirection.allCases.map { direction in
+            UIAccessibilityCustomAction(name: "Roll \(direction.rawValue)") { [weak self] _ in
+                guard let self, self.isReady, self.isActive else { return false }
+                self.onSwipe(direction)
+                return true
+            }
+        }
     }
 
     func configureFeedback(enabled: Bool, reduceMotion: Bool) {
@@ -117,12 +111,11 @@ final class MazeSceneCoordinator: NSObject {
             guard let self else { return }
             let before = self.renderer.acceptedMoveCount
             self.renderer.receive(event)
-            let acceptedMove = self.renderer.acceptedMoveCount > before
-            if acceptedMove { self.receivedMove = true }
-            self.syncHaptics()
+            guard self.renderer.acceptedMoveCount > before else { return }
+            self.receivedMove = true
             // Reduce Motion snaps the ball without a rolling interval. Preserve
             // move feedback independently of that visual accessibility setting.
-            if acceptedMove && self.reduceMotion { self.haptics.playStep() }
+            if self.reduceMotion { self.haptics.playStep() }
             self.publishResultIfReady()
         }
     }
@@ -132,27 +125,24 @@ final class MazeSceneCoordinator: NSObject {
         isActive = active
         frameClock.reset()
         if !active { canvasView?.finishLevelTransition() }
-        displayLink?.isPaused = !active || !isReady || canvasView?.window == nil
-        canvasView?.sceneView.isPlaying = active && canvasView?.sceneView.scene != nil
-        syncHaptics()
-        publishResultIfReady()
+        updatePlayback()
     }
 
     func publishResultIfReady() {
         syncHaptics()
+        defer { updateDisplayLink() }
         if !renderer.hasResult {
             resultRunID = nil
             resultRevision = nil
             resultMoveCount = nil
             return
         }
-        if !isStopped, isActive, isReady, receivedMove, renderer.isComplete,
-           renderer.resultReady, completionBeat.begin() {
+        guard !isStopped, isActive, isReady, renderer.resultReady else { return }
+        if receivedMove, renderer.isComplete, completionBeat.begin() {
             renderer.celebrateCompletion()
             haptics.playCompletion()
         }
-        guard !isStopped, isActive, isReady, renderer.resultReady,
-              !completionBeat.isPlaying, !hasPublishedResult else { return }
+        guard !completionBeat.isPlaying, !hasPublishedResult else { return }
         let runID = subscribedRunID
         let revision = renderer.contentRevision
         let moveCount = renderer.acceptedMoveCount
@@ -264,11 +254,8 @@ final class MazeSceneCoordinator: NSObject {
     private func finishRevealingScene() {
         isReady = true
         frameClock.reset()
-        displayLink?.isPaused = !isActive || canvasView?.window == nil
-        canvasView?.sceneView.isPlaying = isActive && canvasView?.window != nil
-        syncHaptics()
         publishReadiness()
-        publishResultIfReady()
+        updatePlayback()
     }
 
     @objc private func advanceFrame(_ link: CADisplayLink) {
@@ -287,13 +274,16 @@ final class MazeSceneCoordinator: NSObject {
         haptics.setRolling(active && isReady && renderer.pendingMoveCount > 0)
     }
 
-    private func roll(_ direction: MoveDirection) -> Bool {
-        guard isReady, isActive else { return false }
-        onSwipe(direction)
-        return true
+    private func updatePlayback() {
+        canvasView?.sceneView.isPlaying = isActive && canvasView?.window != nil && canvasView?.sceneView.scene != nil
+        publishResultIfReady()
     }
-    @objc private func rollUp() -> Bool { roll(.up) }
-    @objc private func rollDown() -> Bool { roll(.down) }
-    @objc private func rollLeft() -> Bool { roll(.left) }
-    @objc private func rollRight() -> Bool { roll(.right) }
+
+    private func updateDisplayLink() {
+        // SceneKit owns idle coin actions. Only wake the custom clock for motion.
+        let playing = isReady && isActive && canvasView?.window != nil && (renderer.needsAdvance || completionBeat.isPlaying)
+        guard let displayLink, displayLink.isPaused == playing else { return }
+        frameClock.reset()
+        displayLink.isPaused = !playing
+    }
 }

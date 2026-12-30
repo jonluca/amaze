@@ -8,11 +8,10 @@ final class MazeBallTrailEffects {
     static let capacity = 72
     static let maxEmissionsPerFrame = 36
 
-    private enum Kind { case wake, motif }
-
     private struct Particle {
         let node: SCNNode
-        var kind = Kind.wake
+        let isWake: Bool
+        var isActive: Bool { age < lifetime }
         var age: Double = 0
         var lifetime: Double = 0
         var origin = SIMD3<Float>.zero
@@ -20,13 +19,12 @@ final class MazeBallTrailEffects {
         var size: Float = 1
         var angle: Float = 0
         var spin: Float = 0
-        var heading = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
     }
 
     private let root = SCNNode()
     private var particles: [Particle] = []
     private var geometries: [SCNGeometry] = []
-    private var style = BallTrailStyle.coral
+    private var motion = BallTrailStyle.coral.motion
     private var skinID: String?
     private var cameraOrientation = simd_quatf(angle: 0, axis: SIMD3(0, 1, 0))
     private var nextParticle = 0
@@ -40,13 +38,13 @@ final class MazeBallTrailEffects {
     init() {
         root.name = "ball-trail"
         root.castsShadow = false
-        particles = (0..<Self.capacity).map { _ in
+        particles = (0..<Self.capacity).map { index in
             let node = SCNNode()
             node.name = "ball-trail-particle"
             node.castsShadow = false
             node.isHidden = true
             root.addChildNode(node)
-            return Particle(node: node)
+            return Particle(node: node, isWake: !index.isMultiple(of: 3))
         }
     }
 
@@ -58,31 +56,30 @@ final class MazeBallTrailEffects {
         guard skinID != skin.id else { return }
         reset()
         skinID = skin.id
-        style = BallTrailStyle(skin: skin)
+        let style = BallTrailStyle(skin: skin)
+        motion = style.motion
         geometries = BallTrailTexture.make(for: style).enumerated().map { index, texture in
             let material = SCNMaterial()
             material.lightingModel = .constant
             material.diffuse.contents = texture
             material.writesToDepthBuffer = false
-            material.blendMode = style.additive ? .add : .alpha
+            material.blendMode = .alpha
             let plane = SCNPlane(width: 1, height: 1)
             plane.name = index == 2 ? "ball-trail-wake" : "ball-trail-motif"
             plane.materials = [material]
             return plane
         }
-        for index in particles.indices {
-            let kind: Kind = index.isMultiple(of: 3) ? .motif : .wake
-            particles[index].kind = kind
-            particles[index].node.geometry = geometries[kind == .wake ? 2 : (index / 3) % 2]
+        for (index, particle) in particles.enumerated() {
+            particle.node.geometry = geometries[particle.isWake ? 2 : (index / 3) % 2]
         }
     }
 
     func advance(by interval: TimeInterval) {
         guard interval.isFinite, interval > 0, hasParticles else { return }
         let step = min(interval, 1.0 / 15)
-        for index in particles.indices where !particles[index].node.isHidden {
+        for index in particles.indices where particles[index].isActive {
             particles[index].age += step
-            if particles[index].age >= particles[index].lifetime {
+            if !particles[index].isActive {
                 particles[index].node.isHidden = true
                 activeParticleCount -= 1
             } else {
@@ -97,10 +94,10 @@ final class MazeBallTrailEffects {
         guard skinID != nil, interval.isFinite, interval > 0 else { return }
         let totalDistance = segments.reduce(Float.zero) { $0 + simd_length($1) }
         guard totalDistance.isFinite, totalDistance > 0.00001 else { return }
-        if root.parent !== board { board.addChildNode(root) }
         // Coalesced input can traverse an entire board in one frame. Increase
         // spacing for that frame instead of doing unbounded particle work.
-        let spacing = max(style.spacing, totalDistance / Float(Self.maxEmissionsPerFrame))
+        let step = min(interval, 1.0 / 15)
+        let spacing = max(motion.spacing, totalDistance / Float(Self.maxEmissionsPerFrame))
         distanceSinceEmission = min(distanceSinceEmission, spacing)
         var cursor = origin
         var travelled: Float = 0
@@ -112,7 +109,7 @@ final class MazeBallTrailEffects {
             var offset = spacing - distanceSinceEmission
             while offset <= length, emitted < Self.maxEmissionsPerFrame {
                 let point = cursor + direction * offset
-                let age = min(interval, 1.0 / 15) * Double(1 - (travelled + offset) / totalDistance)
+                let age = step * Double(1 - (travelled + offset) / totalDistance)
                 spawn(at: point, direction: direction, age: max(0, age), level: level)
                 emitted += 1
                 offset += spacing
@@ -121,12 +118,13 @@ final class MazeBallTrailEffects {
             travelled += length
             cursor += segment
         }
+        if hasParticles, root.parent !== board { board.addChildNode(root) }
     }
 
     func reset() {
-        for index in particles.indices {
+        for index in particles.indices where particles[index].isActive {
             particles[index].node.isHidden = true
-            particles[index].age = 0
+            particles[index].lifetime = 0
         }
         root.removeFromParentNode()
         nextParticle = 0
@@ -144,22 +142,27 @@ final class MazeBallTrailEffects {
         let variation = (Float(sequence) * 0.618034).truncatingRemainder(dividingBy: 1)
         let side: Float = sequence.isMultiple(of: 2) ? 1 : -1
         let lateral = SIMD2(-direction.y, direction.x)
-        let isWake = particles[index].kind == .wake
+        let isWake = particles[index].isWake
         let location = point - direction * 0.18 + lateral * (isWake ? 0 : side * 0.045)
-        if particles[index].node.isHidden { activeParticleCount += 1 }
-        particles[index].node.isHidden = false
+        if !particles[index].isActive {
+            activeParticleCount += 1
+            particles[index].node.isHidden = false
+        }
         particles[index].age = age
-        particles[index].lifetime = style.lifetime * Double(isWake ? 0.68 : 0.90 + variation * 0.20)
+        particles[index].lifetime = motion.lifetime * Double(isWake ? 0.68 : 0.90 + variation * 0.20)
         particles[index].origin = SIMD3(location.x - Float(level.width - 1) / 2, isWake ? 0.055 : 0.20,
                                         location.y - Float(level.height - 1) / 2)
         let drift = isWake ? -direction * 0.035
-            : lateral * (side * style.spread) - direction * style.drift
-        particles[index].velocity = SIMD3(drift.x, isWake ? 0 : style.rise * (0.8 + variation * 0.4), drift.y)
-        particles[index].size = style.size * (isWake ? 1 : 0.85 + variation * 0.30)
-        particles[index].angle = variation * .pi * 2
-        particles[index].spin = style.spin * side
-        particles[index].heading = simd_quatf(angle: atan2(direction.x, direction.y), axis: SIMD3(0, 1, 0))
-            * simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))
+            : lateral * (side * motion.spread) - direction * motion.drift
+        particles[index].velocity = SIMD3(drift.x, isWake ? 0 : motion.rise * (0.8 + variation * 0.4), drift.y)
+        particles[index].size = motion.size * (isWake ? 1 : 0.85 + variation * 0.30)
+        if isWake {
+            particles[index].node.simdOrientation = simd_quatf(angle: atan2(direction.x, direction.y), axis: SIMD3(0, 1, 0))
+                * simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))
+        } else {
+            particles[index].angle = variation * .pi * 2
+            particles[index].spin = motion.spin * side
+        }
         render(index)
     }
 
@@ -174,15 +177,14 @@ final class MazeBallTrailEffects {
         particle.node.simdPosition = particle.origin + particle.velocity * driftTime
         let entrance = min(1, age / 0.035)
         let fadeIn = entrance * entrance * (3 - 2 * entrance)
-        if particle.kind == .wake {
+        if particle.isWake {
             let taper = 1 - progress * 0.82
             particle.node.simdScale = SIMD3(particle.size * 1.25 * taper,
-                                            style.spacing * 3.8 * (1 - progress * 0.25), 1)
-            particle.node.simdOrientation = particle.heading
+                                            motion.spacing * 3.8 * (1 - progress * 0.25), 1)
             particle.node.opacity = CGFloat(0.72 * fadeIn * pow(1 - progress, 1.6))
         } else {
             let easeOut = 1 - (1 - progress) * (1 - progress)
-            let scale = particle.size * (1 + (style.expansion - 1) * easeOut)
+            let scale = particle.size * (1 + (motion.expansion - 1) * easeOut)
                 * (1 - progress * 0.25)
             particle.node.simdScale = SIMD3(repeating: scale)
             particle.node.simdOrientation = cameraOrientation * simd_quatf(

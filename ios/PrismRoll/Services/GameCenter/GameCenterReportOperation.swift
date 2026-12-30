@@ -1,5 +1,3 @@
-import Foundation
-
 enum GameCenterReportOperation: Equatable, Sendable {
     case achievement(id: String, percent: Double, showBanner: Bool)
     case leaderboard(id: String, score: Int)

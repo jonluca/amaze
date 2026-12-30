@@ -7,6 +7,7 @@
 #include <bitset>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <set>
 #include <utility>
 #include <vector>
@@ -34,21 +35,18 @@ struct Cancellation {
     }
 };
 
+// An edge paints at most one 16-cell row or column on a 16x16 board.
+using Cells = std::bitset<256>;
+
 struct Edge {
     int source;
     int destination;
     uint8_t direction;
-    std::vector<int> painted;
+    Cells painted;
 };
 
 struct Graph {
-    int width;
-    int height;
-    int start;
-    int openCount = 0;
-    std::vector<uint8_t> open;
-    std::vector<uint8_t> initiallyPainted;
-    int remainingCount = 0;
+    Cells remaining;
     std::vector<int> nodes;
     std::vector<Edge> edges;
     std::vector<std::vector<int>> outgoing;
@@ -66,7 +64,7 @@ PrismOptimizerResult failure(PrismOptimizerStatus status) {
 // swipes, then its destination. All stops common to those alternatives must
 // be visited, and the first arrival cannot come from a dominated stop.
 void addDominatorCuts(Graph &graph, Cancellation &cancellation) {
-    using Stops = std::bitset<256>;
+    using Stops = Cells;
     std::vector<Stops> dominators(graph.nodes.size(), Stops{}.set());
     dominators[0].reset().set(0);
     bool changed;
@@ -112,11 +110,10 @@ void addDominatorCuts(Graph &graph, Cancellation &cancellation) {
         for (int outgoing : graph.outgoing[node]) {
             const int other = graph.edges[outgoing].destination;
             if (other == 0 || (mandatory[other] && other < static_cast<int>(node))) continue;
-            bool twoWay = false;
-            for (int edge : graph.outgoing[other]) {
-                if (graph.edges[edge].destination == static_cast<int>(node)) twoWay = true;
-            }
-            if (!twoWay) continue;
+            const auto &exits = graph.outgoing[other];
+            if (std::none_of(exits.begin(), exits.end(), [&](int edge) {
+                return graph.edges[edge].destination == static_cast<int>(node);
+            })) continue;
             std::vector<int> firstEntry;
             for (int vertex : {static_cast<int>(node), other}) {
                 for (int edge : graph.incoming[vertex]) {
@@ -132,21 +129,10 @@ void addDominatorCuts(Graph &graph, Cancellation &cancellation) {
 }
 
 Graph makeGraph(int width, int height, const uint8_t *open, int start,
-                const uint8_t *initiallyPainted,
-                Cancellation &cancellation) {
+                Cells remaining, Cancellation &cancellation) {
     Graph graph{};
-    graph.width = width;
-    graph.height = height;
-    graph.start = start;
-    graph.open.assign(open, open + width * height);
-    graph.openCount = static_cast<int>(std::count(graph.open.begin(), graph.open.end(), 1));
-    graph.initiallyPainted.assign(width * height, 0);
-    if (initiallyPainted)
-        std::copy(initiallyPainted, initiallyPainted + width * height, graph.initiallyPainted.begin());
-    else
-        graph.initiallyPainted[start] = 1;
-    graph.remainingCount = graph.openCount - static_cast<int>(
-        std::count(graph.initiallyPainted.begin(), graph.initiallyPainted.end(), 1));
+    graph.remaining = remaining;
+    std::vector<std::vector<int>> coveringEdges(width * height);
     graph.nodes.push_back(start);
     std::vector<int> index(width * height, -1);
     index[start] = 0;
@@ -155,51 +141,48 @@ Graph makeGraph(int width, int height, const uint8_t *open, int start,
     for (size_t source = 0; source < graph.nodes.size(); ++source) {
         cancellation.poll();
         const int sourceCell = graph.nodes[source];
+        auto &outgoing = graph.outgoing.emplace_back();
+        outgoing.reserve(4);
         for (uint8_t direction = 0; direction < 4; ++direction) {
             int row = sourceCell / width;
             int column = sourceCell % width;
-            std::vector<int> painted;
+            const int edge = static_cast<int>(graph.edges.size());
+            Cells painted;
             while (true) {
                 const int nextRow = row + kRowDelta[direction];
                 const int nextColumn = column + kColumnDelta[direction];
                 if (nextRow < 0 || nextRow >= height || nextColumn < 0 || nextColumn >= width)
                     break;
                 const int nextCell = nextRow * width + nextColumn;
-                if (!graph.open[nextCell]) break;
+                if (!open[nextCell]) break;
                 row = nextRow;
                 column = nextColumn;
-                painted.push_back(nextCell);
+                painted.set(nextCell);
+                if (remaining[nextCell]) coveringEdges[nextCell].push_back(edge);
             }
-            if (painted.empty()) continue;
-            const int destination = painted.back();
+            const int destination = row * width + column;
+            if (destination == sourceCell) continue;
             if (index[destination] < 0) {
                 index[destination] = static_cast<int>(graph.nodes.size());
                 graph.nodes.push_back(destination);
             }
-            graph.edges.push_back({static_cast<int>(source), index[destination], direction,
-                                   std::move(painted)});
+            outgoing.push_back(edge);
+            graph.edges.push_back({static_cast<int>(source), index[destination], direction, painted});
         }
     }
 
-    graph.outgoing.resize(graph.nodes.size());
     graph.incoming.resize(graph.nodes.size());
-    std::vector<std::vector<int>> coveringEdges(width * height);
-    for (size_t edge = 0; edge < graph.edges.size(); ++edge) {
-        const auto &value = graph.edges[edge];
-        graph.outgoing[value.source].push_back(static_cast<int>(edge));
-        graph.incoming[value.destination].push_back(static_cast<int>(edge));
-        for (int cell : value.painted) coveringEdges[cell].push_back(static_cast<int>(edge));
-    }
+    for (size_t edge = 0; edge < graph.edges.size(); ++edge)
+        graph.incoming[graph.edges[edge].destination].push_back(static_cast<int>(edge));
 
     for (int cell = 0; cell < width * height; ++cell) {
-        if (!graph.open[cell] || graph.initiallyPainted[cell]) continue;
+        if (!remaining[cell]) continue;
         if (coveringEdges[cell].empty()) {
             graph.requirements.clear();
             return graph;
         }
         graph.requirements.push_back(std::move(coveringEdges[cell]));
     }
-    if (graph.requirements.empty()) return graph;
     addDominatorCuts(graph, cancellation);
     // If every edge satisfying A also satisfies B, we can drop B. Keep
     // only inclusion-minimal requirements. This changes no feasible route.
@@ -238,28 +221,24 @@ Graph makeGraph(int width, int height, const uint8_t *open, int start,
 std::vector<int> verifiedHint(const Graph &graph, const uint8_t *directions,
                               int count, Cancellation &cancellation) {
     if (!directions || count <= 0) return {};
-    auto painted = graph.initiallyPainted;
-    int remaining = graph.remainingCount;
+    auto remaining = graph.remaining;
     int position = 0;
     std::vector<int> route;
-    for (int index = 0; index < count && remaining > 0; ++index) {
+    for (int index = 0; index < count && remaining.any(); ++index) {
         cancellation.poll();
         if (directions[index] > 3) return {};
         for (int edge : graph.outgoing[position]) {
             const auto &value = graph.edges[edge];
             if (value.direction != directions[index]) continue;
+            if (route.size() == PrismOptimizerMaximumRouteCount) return {};
             route.push_back(edge);
-            for (int cell : value.painted) {
-                if (!painted[cell]) {
-                    painted[cell] = 1;
-                    --remaining;
-                }
-            }
+            remaining &= ~value.painted;
             position = value.destination;
             break;
         }
     }
-    return remaining == 0 ? route : std::vector<int>{};
+    if (remaining.any()) return {};
+    return route;
 }
 
 // Compute every avoid-one-requirement reachability test in parallel.
@@ -310,8 +289,8 @@ std::vector<size_t> independentRequirements(const Graph &graph, Cancellation &ca
 
 // The allocation cap selects an algorithm. It never limits the exact solver,
 // which falls through to MIP for larger remaining problems.
-bool solveSmallGraph(const Graph &graph, std::vector<int> &route,
-                     bool &infeasible, Cancellation &cancellation) {
+bool solveSmallGraph(const Graph &graph, std::vector<uint8_t> &directions,
+                     Cancellation &cancellation) {
     constexpr uint32_t kMaximumStates = 1u << 16;
     const auto &required = graph.independent;
     const auto requirementCount = required.size();
@@ -342,16 +321,15 @@ bool solveSmallGraph(const Graph &graph, std::vector<int> &route,
             parentEdge[next] = edge;
             if (nextMask == complete) {
                 for (uint32_t cursor = next; cursor != 0; cursor = parent[cursor])
-                    route.push_back(parentEdge[cursor]);
-                std::reverse(route.begin(), route.end());
+                    directions.push_back(graph.edges[parentEdge[cursor]].direction);
+                std::reverse(directions.begin(), directions.end());
                 cancellation.poll();
                 return true;
             }
             queue.push_back(next);
         }
     }
-    infeasible = true;
-    return true;
+    return true; // An exhausted queue and an empty route prove infeasibility.
 }
 
 // Repeatedly take a shortest path that paints a new cell. This cheaply supplies
@@ -359,15 +337,14 @@ bool solveSmallGraph(const Graph &graph, std::vector<int> &route,
 // Directed mazes can trap this heuristic, so a failed attempt supplies no bound.
 std::vector<int> greedyRoute(const Graph &graph, int directionOffset,
                              Cancellation &cancellation) {
-    auto painted = graph.initiallyPainted;
-    int remaining = graph.remainingCount;
+    auto remaining = graph.remaining;
     int position = 0;
     std::vector<int> route;
     std::vector<int> parentEdge(graph.nodes.size());
     std::vector<int> segment;
     std::vector<int> queue;
     queue.reserve(graph.nodes.size());
-    while (remaining > 0) {
+    while (remaining.any()) {
         cancellation.poll();
         std::fill(parentEdge.begin(), parentEdge.end(), -1);
         queue.clear();
@@ -376,21 +353,22 @@ std::vector<int> greedyRoute(const Graph &graph, int directionOffset,
         int paintingEdge = -1;
         for (size_t head = 0; head < queue.size() && paintingEdge < 0; ++head) {
             const int node = queue[head];
-            // Rotating tie breaks cheaply diversifies the incumbent candidates.
-            for (int offset = 0; offset < 4 && paintingEdge < 0; ++offset) {
-                const int direction = (offset + directionOffset) % 4;
-                for (int edge : graph.outgoing[node]) {
-                    const auto &value = graph.edges[edge];
-                    if (value.direction != direction) continue;
-                    if (std::any_of(value.painted.begin(), value.painted.end(),
-                                    [&painted](int cell) { return !painted[cell]; })) {
-                        paintingEdge = edge;
-                        break;
-                    }
-                    if (parentEdge[value.destination] == -1) {
-                        parentEdge[value.destination] = edge;
-                        queue.push_back(value.destination);
-                    }
+            // Edges are in direction order. Rotate the tie break without
+            // rescanning every exit once per direction.
+            const auto &exits = graph.outgoing[node];
+            auto it = exits.begin();
+            while (it != exits.end() && graph.edges[*it].direction < directionOffset) ++it;
+            for (size_t i = 0; i < exits.size(); ++i) {
+                if (it == exits.end()) it = exits.begin();
+                const int edge = *it++;
+                const auto &value = graph.edges[edge];
+                if ((value.painted & remaining).any()) {
+                    paintingEdge = edge;
+                    break;
+                }
+                if (parentEdge[value.destination] == -1) {
+                    parentEdge[value.destination] = edge;
+                    queue.push_back(value.destination);
                 }
             }
         }
@@ -402,84 +380,59 @@ std::vector<int> greedyRoute(const Graph &graph, int directionOffset,
             segment.push_back(edge);
             node = graph.edges[edge].source;
         }
-        for (auto iterator = segment.rbegin(); iterator != segment.rend(); ++iterator) {
-            const auto &value = graph.edges[*iterator];
-            route.push_back(*iterator);
-            position = value.destination;
-            for (int cell : value.painted) {
-                if (!painted[cell]) {
-                    painted[cell] = 1;
-                    --remaining;
-                }
-            }
-        }
+        // The BFS traversed only fully painted edges before this last one.
+        route.insert(route.end(), segment.rbegin(), segment.rend());
+        const auto &last = graph.edges[paintingEdge];
+        position = last.destination;
+        remaining &= ~last.painted;
     }
     return route;
 }
 
-struct MatrixBuilder {
+HighsLp makeModel(const Graph &graph, int upperBound, Cancellation &cancellation) {
+    const auto edges = static_cast<HighsInt>(graph.edges.size());
     HighsLp lp;
-
-    explicit MatrixBuilder(int columns) {
-        lp.num_col_ = columns;
-        lp.num_row_ = 0;
-        lp.sense_ = ObjSense::kMinimize;
-        lp.a_matrix_.format_ = MatrixFormat::kRowwise;
-        lp.a_matrix_.start_.assign(1, 0);
-    }
-
-    void row(const std::vector<std::pair<int, double>> &terms, double lower, double upper) {
-        // Consolidate contributions before passing a sparse matrix to HiGHS.
-        auto sorted = terms;
-        std::sort(sorted.begin(), sorted.end(), [](const auto &left, const auto &right) {
-            return left.first < right.first;
-        });
-        for (size_t index = 0; index < sorted.size();) {
-            const int column = sorted[index].first;
-            double value = 0;
-            do { value += sorted[index++].second; }
-            while (index < sorted.size() && sorted[index].first == column);
-            if (value == 0) continue;
-            lp.a_matrix_.index_.push_back(column);
-            lp.a_matrix_.value_.push_back(value);
-        }
-        lp.a_matrix_.start_.push_back(static_cast<HighsInt>(lp.a_matrix_.index_.size()));
+    lp.num_col_ = edges;
+    lp.sense_ = ObjSense::kMinimize;
+    lp.col_cost_.assign(edges, 1);
+    lp.col_lower_.assign(edges, 0);
+    lp.col_upper_.assign(edges, upperBound);
+    auto &matrix = lp.a_matrix_;
+    matrix.format_ = MatrixFormat::kRowwise;
+    matrix.start_.assign(1, 0);
+    const auto finishRow = [&](double lower, double upper) {
+        matrix.start_.push_back(static_cast<HighsInt>(matrix.index_.size()));
         lp.row_lower_.push_back(lower);
         lp.row_upper_.push_back(upper);
-        ++lp.num_row_;
-    }
-};
-
-HighsLp makeModel(const Graph &graph, int upperBound, Cancellation &cancellation) {
-    const int edges = static_cast<int>(graph.edges.size());
-    MatrixBuilder model(edges);
-    model.lp.col_cost_.assign(edges, 1);
-    model.lp.col_lower_.assign(edges, 0);
-    model.lp.col_upper_.assign(edges, upperBound);
+    };
 
     for (const auto &requirement : graph.requirements) {
         cancellation.poll();
         if (requirement.size() == 1) {
-            model.lp.col_lower_[requirement.front()] = 1;
+            lp.col_lower_[requirement.front()] = 1;
             continue;
         }
-        std::vector<std::pair<int, double>> terms;
-        for (int edge : requirement) terms.emplace_back(edge, 1);
-        model.row(terms, 1, kHighsInf);
+        // Requirements already contain sorted, distinct edges.
+        matrix.index_.insert(matrix.index_.end(), requirement.begin(), requirement.end());
+        matrix.value_.insert(matrix.value_.end(), requirement.size(), 1);
+        finishRow(1, kHighsInf);
     }
     for (size_t node = 0; node < graph.nodes.size(); ++node) {
-        std::vector<std::pair<int, double>> terms;
-        for (int edge : graph.outgoing[node]) terms.emplace_back(edge, 1);
-        for (int edge : graph.incoming[node]) terms.emplace_back(edge, -1);
+        // Only moving swipes are edges, so arrivals and departures are disjoint.
+        const auto &out = graph.outgoing[node];
+        const auto &in = graph.incoming[node];
+        std::merge(out.begin(), out.end(), in.begin(), in.end(), std::back_inserter(matrix.index_));
+        for (size_t i = matrix.value_.size(); i < matrix.index_.size(); ++i)
+            matrix.value_.push_back(graph.edges[matrix.index_[i]].source == static_cast<int>(node) ? 1 : -1);
         // An Euler walk starts at node zero and may finish at any node.
-        model.row(terms, node == 0 ? 0 : -1, node == 0 ? 1 : 0);
+        finishRow(node == 0 ? 0 : -1, node == 0 ? 1 : 0);
     }
-    std::vector<std::pair<int, double>> total;
-    for (int edge = 0; edge < edges; ++edge) total.emplace_back(edge, 1);
-    model.row(total, 0, upperBound);
-
-    model.lp.setMatrixDimensions();
-    return std::move(model.lp);
+    for (HighsInt edge = 0; edge < edges; ++edge) matrix.index_.push_back(edge);
+    matrix.value_.insert(matrix.value_.end(), edges, 1);
+    finishRow(0, upperBound);
+    lp.num_row_ = static_cast<HighsInt>(lp.row_lower_.size());
+    lp.setMatrixDimensions();
+    return lp;
 }
 
 // For one coverage requirement, redirect every edge that paints it to a
@@ -685,6 +638,7 @@ bool reconstruct(const Graph &graph, const std::vector<double> &solution, int up
                  std::vector<uint8_t> &directions, Cancellation &cancellation) {
     if (solution.size() < graph.edges.size()) return false;
     std::vector<int> counts;
+    counts.reserve(graph.edges.size());
     int total = 0;
     for (size_t edge = 0; edge < graph.edges.size(); ++edge) {
         const double value = solution[edge];
@@ -702,6 +656,7 @@ bool reconstruct(const Graph &graph, const std::vector<double> &solution, int up
     std::vector<size_t> next(graph.nodes.size(), 0);
     std::vector<std::pair<int, int>> stack{{0, -1}};
     std::vector<int> reverseRoute;
+    reverseRoute.reserve(total);
     while (!stack.empty()) {
         cancellation.poll();
         const int node = stack.back().first;
@@ -719,16 +674,16 @@ bool reconstruct(const Graph &graph, const std::vector<double> &solution, int up
     if (static_cast<int>(reverseRoute.size()) != total) return false;
 
     int position = 0;
-    auto painted = graph.initiallyPainted;
+    auto remaining = graph.remaining;
     for (auto iterator = reverseRoute.rbegin(); iterator != reverseRoute.rend(); ++iterator) {
         cancellation.poll();
         const auto &edge = graph.edges[*iterator];
         if (edge.source != position) return false;
         position = edge.destination;
-        for (int cell : edge.painted) painted[cell] = 1;
+        remaining &= ~edge.painted;
         directions.push_back(edge.direction);
     }
-    return painted == graph.open;
+    return remaining.none();
 }
 
 bool addCuts(Highs &highs, const std::set<std::vector<int>> &cuts) {
@@ -1032,41 +987,41 @@ struct RouteSearch {
 
 PrismOptimizerResult solve(int width, int height, const uint8_t *open, int start,
                            const uint8_t *initiallyPainted,
-                           const uint8_t *hint, int hintCount, Cancellation &cancellation,
-                           uint8_t *output, int capacity) {
+                           const uint8_t *hint, int hintCount, Cancellation cancellation,
+                           uint8_t *output, int capacity) try {
     if (width < 1 || height < 1 || width > 16 || height > 16 || !open ||
         start < 0 || start >= width * height || hintCount < 0 ||
         (hintCount > 0 && !hint) || capacity < 0 || (capacity > 0 && !output))
         return failure(PrismOptimizerStatusInvalidInput);
+    Cells remaining;
     for (int cell = 0; cell < width * height; ++cell) {
-        if (open[cell] > 1 || (initiallyPainted && initiallyPainted[cell] > open[cell]))
-            return failure(PrismOptimizerStatusInvalidInput);
+        const int painted = initiallyPainted ? initiallyPainted[cell] : cell == start;
+        if (open[cell] > 1 || painted > open[cell]) return failure(PrismOptimizerStatusInvalidInput);
+        if (open[cell] && !painted) remaining.set(cell);
     }
     if (!open[start] || (initiallyPainted && !initiallyPainted[start]))
         return failure(PrismOptimizerStatusInvalidInput);
     cancellation.poll();
-    Graph graph = makeGraph(width, height, open, start, initiallyPainted, cancellation);
-    if (graph.remainingCount == 0) return {PrismOptimizerStatusOptimal, 0, 0, 0};
+    if (remaining.none()) return {PrismOptimizerStatusOptimal, 0, 0, 0};
+    Graph graph = makeGraph(width, height, open, start, remaining, cancellation);
     if (graph.requirements.empty() || graph.requirements.front().empty())
         return failure(PrismOptimizerStatusInfeasible);
 
-    graph.independent = independentRequirements(graph, cancellation);
-    std::vector<int> smallRoute;
-    bool smallInfeasible = false;
-    if (solveSmallGraph(graph, smallRoute, smallInfeasible, cancellation)) {
-        if (smallInfeasible) return failure(PrismOptimizerStatusInfeasible);
-        std::vector<uint8_t> directions;
-        for (int edge : smallRoute) directions.push_back(graph.edges[edge].direction);
-        if (verifiedHint(graph, directions.data(), static_cast<int>(directions.size()),
-                         cancellation) != smallRoute)
+    // Publish only after replaying every direction through the actual maze.
+    const auto finish = [&](const std::vector<uint8_t> &directions, double bound) -> PrismOptimizerResult {
+        const int moves = static_cast<int>(directions.size());
+        if (moves == 0 || verifiedHint(graph, directions.data(), moves, cancellation).size() != directions.size())
             return failure(PrismOptimizerStatusUnproven);
-        const int minimum = static_cast<int>(directions.size());
         cancellation.poll();
-        if (capacity < minimum)
-            return {PrismOptimizerStatusInsufficientCapacity, -1, minimum, static_cast<double>(minimum)};
+        if (capacity < moves) return {PrismOptimizerStatusInsufficientCapacity, -1, moves, bound};
         std::copy(directions.begin(), directions.end(), output);
-        return {PrismOptimizerStatusOptimal, minimum, minimum, static_cast<double>(minimum)};
-    }
+        return {PrismOptimizerStatusOptimal, moves, moves, bound};
+    };
+
+    graph.independent = independentRequirements(graph, cancellation);
+    std::vector<uint8_t> best;
+    if (solveSmallGraph(graph, best, cancellation))
+        return best.empty() ? failure(PrismOptimizerStatusInfeasible) : finish(best, best.size());
 
     auto route = verifiedHint(graph, hint, hintCount, cancellation);
     // One feasible greedy walk usually suffices. Retry other tie orders only
@@ -1081,12 +1036,12 @@ PrismOptimizerResult solve(int width, int height, const uint8_t *open, int start
     // events. Between consecutive events, delete repeated-position loops (they
     // paint nothing new): each segment then has at most N edges. N*R is a
     // finite, valid bound on some optimum, even on non-strongly-connected graphs.
-    const int universalBound = static_cast<int>(graph.nodes.size()) * graph.remainingCount;
+    const int universalBound = static_cast<int>(graph.nodes.size() * remaining.count());
     int upperBound = route.empty() ? universalBound
         : std::min(universalBound, static_cast<int>(route.size()));
 
-    std::vector<uint8_t> best;
-    if (!route.empty() && static_cast<int>(route.size()) <= upperBound) {
+    if (static_cast<int>(route.size()) <= upperBound) {
+        best.reserve(route.size());
         for (int edge : route) best.push_back(graph.edges[edge].direction);
     }
     // Release the dense dictionary before constructing the sparse fallback.
@@ -1094,17 +1049,7 @@ PrismOptimizerResult solve(int width, int height, const uint8_t *open, int start
         SwipeTableau(static_cast<int>(graph.edges.size()), upperBound)}.prove();
     cancellation.poll();
     const int moves = static_cast<int>(best.size());
-    if (proved) {
-        if (best.empty()) return failure(PrismOptimizerStatusInfeasible);
-        const auto replay = verifiedHint(graph, best.data(), moves, cancellation);
-        if (static_cast<int>(replay.size()) != moves)
-            return failure(PrismOptimizerStatusUnproven);
-        cancellation.poll();
-        if (capacity < moves)
-            return {PrismOptimizerStatusInsufficientCapacity, -1, moves, static_cast<double>(moves)};
-        std::copy(best.begin(), best.end(), output);
-        return {PrismOptimizerStatusOptimal, moves, moves, static_cast<double>(moves)};
-    }
+    if (proved) return best.empty() ? failure(PrismOptimizerStatusInfeasible) : finish(best, moves);
 
     // Discard all branch restrictions. A shorter replayed route can still
     // tighten the global bound and warm-start the unrestricted MIP.
@@ -1189,8 +1134,7 @@ PrismOptimizerResult solve(int width, int height, const uint8_t *open, int start
     }
 
     std::vector<uint8_t> directions;
-    if (!highs.getSolution().value_valid ||
-        !reconstruct(graph, highs.getSolution().col_value, upperBound, directions, cancellation))
+    if (!reconstruct(graph, highs.getSolution().col_value, upperBound, directions, cancellation))
         return failure(PrismOptimizerStatusUnproven);
     const int minimum = static_cast<int>(directions.size());
     const auto &info = highs.getInfo();
@@ -1200,10 +1144,12 @@ PrismOptimizerResult solve(int width, int height, const uint8_t *open, int start
         bound > minimum + kProofTolerance ||
         std::ceil(bound - kProofTolerance) != minimum)
         return failure(PrismOptimizerStatusUnproven);
-    cancellation.poll();
-    if (capacity < minimum) return {PrismOptimizerStatusInsufficientCapacity, -1, minimum, bound};
-    if (!directions.empty()) std::copy(directions.begin(), directions.end(), output);
-    return {PrismOptimizerStatusOptimal, minimum, minimum, bound};
+    return finish(directions, bound);
+} catch (const Cancelled &) {
+    return failure(PrismOptimizerStatusCancelled);
+} catch (...) {
+    // Includes allocation failures. No C++ exception may cross into Swift.
+    return failure(PrismOptimizerStatusInternalError);
 }
 
 } // namespace
@@ -1214,16 +1160,8 @@ extern "C" PrismOptimizerResult PrismOptimizerSolve(
     PrismOptimizerCancelCallback cancel, void *context,
     uint8_t *route_out, int32_t route_capacity
 ) {
-    try {
-        Cancellation cancellation{cancel, context};
-        return solve(width, height, open_cells, start_index, nullptr, hint_directions, hint_count,
-                     cancellation, route_out, route_capacity);
-    } catch (const Cancelled &) {
-        return failure(PrismOptimizerStatusCancelled);
-    } catch (...) {
-        // Includes allocation failures. No C++ exception may cross into Swift.
-        return failure(PrismOptimizerStatusInternalError);
-    }
+    return solve(width, height, open_cells, start_index, nullptr, hint_directions, hint_count,
+                 {cancel, context}, route_out, route_capacity);
 }
 
 extern "C" PrismOptimizerResult PrismOptimizerSolveState(
@@ -1233,13 +1171,6 @@ extern "C" PrismOptimizerResult PrismOptimizerSolveState(
     uint8_t *route_out, int32_t route_capacity
 ) {
     if (!painted_cells) return failure(PrismOptimizerStatusInvalidInput);
-    try {
-        Cancellation cancellation{cancel, context};
-        return solve(width, height, open_cells, position_index, painted_cells,
-                     hint_directions, hint_count, cancellation, route_out, route_capacity);
-    } catch (const Cancelled &) {
-        return failure(PrismOptimizerStatusCancelled);
-    } catch (...) {
-        return failure(PrismOptimizerStatusInternalError);
-    }
+    return solve(width, height, open_cells, position_index, painted_cells, hint_directions, hint_count,
+                 {cancel, context}, route_out, route_capacity);
 }

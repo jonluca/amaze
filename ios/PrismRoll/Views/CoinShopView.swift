@@ -60,7 +60,7 @@ struct CoinShopView: View {
 
                 Section {
                     ForEach(purchases.coinProducts, id: \.id) { product in
-                        if let pack = CoinPack.catalog.first(where: { $0.id == product.id }) {
+                        if let pack = CoinPack.byID[product.id] {
                             Button {
                                 Task { await purchases.purchaseCoins(productID: product.id) }
                             } label: {

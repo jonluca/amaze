@@ -14,13 +14,7 @@ final class GameplayTouchTests: XCTestCase {
             XCTAssertEqual(stroke.direction(at: point), expected)
             XCTAssertTrue(stroke.hasEmitted)
             XCTAssertNil(stroke.direction(at: CGPoint(x: point.x * 10, y: point.y * 10)))
-            let reverse: MoveDirection
-            switch expected {
-            case .right: reverse = .left
-            case .left: reverse = .right
-            case .up: reverse = .down
-            case .down: reverse = .up
-            }
+            let reverse = expected.opposite
             XCTAssertEqual(stroke.direction(at: CGPoint(x: -point.x, y: -point.y)), reverse)
         }
     }

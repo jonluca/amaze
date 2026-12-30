@@ -34,15 +34,11 @@ struct MilestoneChallenge: Identifiable, Sendable {
     static func current(in data: ProgressData) -> [MilestoneChallenge] {
         Track.allCases.map { track in
             var tier = 0
-            var milestone = make(track: track, tier: tier)
             // Each successful iteration consumes a distinct saved claim ID.
             // Missing earlier legacy rewards remain claimable, even if a later
             // milestone was claimed first in a previous version.
-            while data.claimedMilestoneIDs.contains(milestone.id) {
-                tier += 1
-                milestone = make(track: track, tier: tier)
-            }
-            return milestone
+            while data.claimedMilestoneIDs.contains(identifier(for: track, tier: tier)) { tier += 1 }
+            return make(track: track, tier: tier)
         }
     }
 
@@ -56,12 +52,6 @@ struct MilestoneChallenge: Identifiable, Sendable {
         let tier = max(0, tier)
         let target = target(for: track, tier: tier)
         let amount = target?.formatted()
-        let id: String
-        if track == .levels && tier == 0 { id = "first-five" }
-        else if track == .levels && tier == 1 { id = "twenty-five" }
-        else if track == .timeRush && tier == 0 { id = "timed-ten" }
-        else { id = "\(track.rawValue):\(tier)" }
-
         let title: String
         let subtitle: String
         let icon: String
@@ -80,9 +70,18 @@ struct MilestoneChallenge: Identifiable, Sendable {
             icon = "circle.inset.filled"
         }
         return MilestoneChallenge(
-            id: id, trackID: track.rawValue, title: title, subtitle: subtitle,
+            id: identifier(for: track, tier: tier), trackID: track.rawValue, title: title, subtitle: subtitle,
             target: target, reward: reward(for: track, tier: tier), icon: icon, track: track
         )
+    }
+
+    private static func identifier(for track: Track, tier: Int) -> String {
+        switch (track, tier) {
+        case (.levels, 0): "first-five"
+        case (.levels, 1): "twenty-five"
+        case (.timeRush, 0): "timed-ten"
+        default: "\(track.rawValue):\(tier)"
+        }
     }
 
     private static func target(for track: Track, tier: Int) -> Int? {

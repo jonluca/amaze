@@ -46,18 +46,17 @@ let package = Package(
             data = (source_root / path).read_text()
             source_hashes[path] = hashlib.sha256(data.encode()).hexdigest()
             if path.endswith("MazeMotionTimeline.swift"):
-                assert data.count("private var moves: [MazeSceneMove] = []") == 1
-                for variant in ["Array", "Deque"]:
-                    transformed = data.replace("struct MazeMotionTimeline", f"struct {variant}MotionTimeline")
+                queue = "private var moves: [MazeSceneMove] = []"
+                if data.count(queue) != 1 or data.count("struct MazeMotionTimeline") != 1:
+                    raise ValueError(f"{path} changed. Check the timeline substitutions before benchmarking.")
+                for variant in ("Array", "Deque"):
+                    name = f"{variant}MotionTimeline"
+                    transformed = data.replace("struct MazeMotionTimeline", f"struct {name}: BenchmarkTimeline")
                     if variant == "Deque":
                         transformed = "import DequeModule\n" + transformed.replace(
-                            "private var moves: [MazeSceneMove] = []",
-                            "private var moves: Deque<MazeSceneMove> = []",
+                            queue, "private var moves: Deque<MazeSceneMove> = []"
                         )
-                    (source / f"{variant}MotionTimeline.swift").write_text(transformed)
-                    (source / f"{variant}MotionTimeline+Benchmark.swift").write_text(
-                        f"extension {variant}MotionTimeline: BenchmarkTimeline {{}}\n"
-                    )
+                    (source / f"{name}.swift").write_text(transformed)
             else:
                 (source / pathlib.Path(path).name).write_text(data)
         for path in here.glob("*.swift"):

@@ -31,7 +31,7 @@ final class GameplaySwipeGestureRecognizer: UIGestureRecognizer, UIGestureRecogn
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard isEnabled else { return }
-        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+        for touch in touches {
             guard sequence.begin(ObjectIdentifier(touch), at: touch.location(in: view)) else { continue }
             strokeSessionID = sessionID
         }
@@ -72,7 +72,7 @@ final class GameplaySwipeGestureRecognizer: UIGestureRecognizer, UIGestureRecogn
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
     private func consumeSamples(from touches: Set<UITouch>, event: UIEvent, ending: Bool = false) {
-        let expectedSessionID = strokeSessionID
+        guard isEnabled, let expectedSessionID = strokeSessionID, expectedSessionID == sessionID else { return }
         var samples: [SwipeSample<ObjectIdentifier>] = []
         for touch in touches {
             let contact = ObjectIdentifier(touch)
@@ -85,16 +85,10 @@ final class GameplaySwipeGestureRecognizer: UIGestureRecognizer, UIGestureRecogn
             samples.append(SwipeSample(contact: contact, point: touch.location(in: view), timestamp: touch.timestamp))
         }
         for direction in sequence.consume(samples, ending: ending) {
-            guard isEnabled, strokeSessionID == expectedSessionID, strokeSessionID == sessionID else { return }
-            emit(direction)
+            guard isEnabled, strokeSessionID == expectedSessionID else { return }
+            state = state == .possible ? .began : .changed
+            onSwipe(direction, expectedSessionID)
         }
-    }
-
-    private func emit(_ direction: MoveDirection?) {
-        guard isEnabled, strokeSessionID == sessionID, let direction,
-              let strokeSessionID else { return }
-        state = state == .possible ? .began : .changed
-        onSwipe(direction, strokeSessionID)
     }
 
     private func clearSequence() {

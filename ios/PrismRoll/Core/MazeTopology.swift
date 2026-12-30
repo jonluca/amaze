@@ -19,7 +19,7 @@ struct MazeTopology: Equatable, Sendable {
             minimumRevisitedSteps = 0
             return
         }
-        let origin = start.row * 16 + start.column
+        let origin = start.maskIndex
         var seen = [Bool](repeating: false, count: 256)
         seen[origin] = true
         var stops = [origin]

@@ -53,10 +53,13 @@ struct MazeMotionTimeline {
         // Walk all original segments even when one display frame crosses more
         // than one turn. A long suspended frame cannot advance a paused scene.
         var remaining = min(interval, 1.0 / 15)
-        while remaining > 0, let move = moves.first {
+        // Drain a burst in one pass instead of shifting the array after each turn.
+        var consumed = 0
+        while remaining > 0, consumed < moves.count {
+            let move = moves[consumed]
             // Accelerate the older turns, then give the newest swipe its own
             // visible roll. A burst must not compress that fresh roll to a snap.
-            let rate = moves.count > 1 ? playbackRate : finalMovePlaybackRate
+            let rate = moves.count - consumed > 1 ? playbackRate : finalMovePlaybackRate
             let step = min(remaining * rate, move.duration - elapsed)
             elapsed += step
             remaining = max(0, remaining - step / rate)
@@ -93,12 +96,13 @@ struct MazeMotionTimeline {
                 painted.formUnion(move.painted)
                 update.wallImpactDirection = target - origin
                 if move.isComplete { update.completedAt = move.position }
-                moves.removeFirst()
+                consumed += 1
                 elapsed = 0
                 crossedCells = 0
-                continuationStart = moves.count > 1 ? (0, 0) : nil
+                continuationStart = moves.count - consumed > 1 ? (0, 0) : nil
             }
         }
+        if consumed > 0 { moves.removeFirst(consumed) }
         if moves.isEmpty {
             remainingDuration = 0
             playbackRate = 1

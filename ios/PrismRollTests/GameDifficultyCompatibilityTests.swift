@@ -6,9 +6,7 @@ import XCTest
 @MainActor
 final class GameDifficultyCompatibilityTests: XCTestCase {
     func testDifferingSoloGridsRefreshWhileKeepingExtensionsWalletAndUnlocks() throws {
-        let suite = "PrismRoll.DifficultyCompatibility.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         var progress = ProgressData()
         progress.points = 375
         progress.endlessLevel = 5
@@ -55,9 +53,7 @@ final class GameDifficultyCompatibilityTests: XCTestCase {
     }
 
     func testSameDayLegacyDailyBoardRemainsPlayableAndPaysOnlyOnce() throws {
-        let suite = "PrismRoll.DailyDifficultyCompatibility.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let date = Date(timeIntervalSince1970: 1_788_695_000)
         let daily = DailyChallenge.generate(for: date)
         var oldDaily = MazeRun(level: legacyLevel(mode: .challenge, number: daily.level.number))
@@ -85,9 +81,7 @@ final class GameDifficultyCompatibilityTests: XCTestCase {
     }
 
     func testDifferingTimeRushCourseRefreshesWithEarnedTimeAndWalletPreserved() throws {
-        let suite = "PrismRoll.CourseDifficultyCompatibility.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let oldLevel = legacyLevel(mode: .timed)
         let oldCourse = TimeRushCourse(number: 5, levels: Array(repeating: oldLevel, count: 5), timeLimit: 60)
         let session = TimeRushSession(course: oldCourse, stageIndex: 2)

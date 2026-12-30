@@ -1,45 +1,38 @@
-import subprocess
-import sys
-import textwrap
+import json
 import unittest
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 
-from amaze import AmazeGame, example_game
+from amaze import AmazeGame, convert2cytoscapeJSON, example_game
 
 
 class AmazeGameTests(unittest.TestCase):
     def test_invalid_directions_leave_the_game_unchanged(self):
-        # Keep a regression of the original infinite loop from hanging the suite.
-        script = textwrap.dedent("""
-            import numpy as np
-            from amaze import AmazeGame
+        game = AmazeGame(3)
+        game.board.fill(1)
+        game.board[0, 0] = 2
+        board = game.board.copy()
+        for direction in ("", "invalid", "u", None, []):
+            with self.subTest(direction=direction), self.assertRaises(ValueError):
+                game.make_move(direction)
+            np.testing.assert_array_equal(game.board, board)
+            self.assertFalse(game.traversed.any())
+            self.assertEqual(game.ball, (0, 0))
 
-            game = AmazeGame(3)
-            game.board.fill(1)
-            game.board[0, 0] = 2
-            board = game.board.copy()
-            traversed = game.traversed.copy()
-            for direction in ("", "invalid", "u", None):
-                try:
-                    game.make_move(direction)
-                except ValueError:
-                    pass
-                else:
-                    raise AssertionError(f"Invalid direction accepted: {direction!r}")
-                np.testing.assert_array_equal(game.board, board)
-                np.testing.assert_array_equal(game.traversed, traversed)
-                assert game.ball == (0, 0)
-        """)
-        result = subprocess.run(
-            [sys.executable, "-c", script],
-            cwd=Path(__file__).resolve().parent,
-            timeout=5,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_move_before_graph_uses_marker_and_blocked_move_is_a_no_op(self):
+        game = AmazeGame(3)
+        game.board[1] = [1, 2, 1]
+        game.make_move("U")
+        self.assertEqual(game.ball, (1, 1))
+        self.assertFalse(game.traversed.any())
+        game.make_move("R")
+        np.testing.assert_array_equal(game.board[1], [1, 3, 2])
+
+    def test_example_graph_matches_cytoscape_data(self):
+        saved = Path(__file__).with_name("cyto.json")
+        self.assertEqual(json.loads(convert2cytoscapeJSON(example_game().paths)), json.loads(saved.read_text()))
 
     def test_small_board_graph_starts_at_the_ball_marker(self):
         game = AmazeGame(3)
@@ -142,7 +135,7 @@ class AmazeGameTests(unittest.TestCase):
         self.assertEqual(game.solve_dfs(), path)
         np.testing.assert_array_equal(game.board, board)
         self.assertFalse(game.traversed.any())
-        for i, (source, target) in enumerate(zip(path, path[1:])):
+        for i, (source, target) in enumerate(pairwise(path)):
             direction = next(d for d, node in source.dirs.items() if node is target)
             game.make_move(direction)
             self.assertEqual(game.ball, target.index)
@@ -174,6 +167,7 @@ class AmazeGameTests(unittest.TestCase):
         game.board[:] = [[0, 1, 0], [1, 2, 1], [0, 1, 0]]
         game.generate_graph()
         self.assertIsNone(game.solve_bfs())
+        self.assertIsNone(game.solve_dfs())
 
 
 if __name__ == "__main__":

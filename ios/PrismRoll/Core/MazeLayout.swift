@@ -26,20 +26,15 @@ struct MazeLayout: Sendable {
               columns & left != 0, columns & (left << last) != 0 else { return nil }
         let start = preferredStart ?? GridCell(row: region.start / 16, column: region.start % 16)
         guard (0..<size).contains(start.row), (0..<size).contains(start.column) else { return nil }
-        let origin = start.row * 16 + start.column
+        let origin = start.maskIndex
         guard open[origin / 64] & (UInt64(1) << (origin % 64)) != 0 else { return nil }
         // Removing cells can change wall stops. Rebuild only after a trim.
         let graph = open == mask ? candidate : MazeSlideGraph(open: open)
         guard graph.region(from: origin)?.mask == open else { return nil }
         let topology = MazeTopology(graph: graph, start: start)
-        guard topology.minimumSegments >= difficulty.minimumSegments,
-              topology.decisionStops >= difficulty.minimumDecisions,
-              topology.deadEnds >= difficulty.minimumDeadEnds,
-              topology.minimumRevisitedSteps >= difficulty.minimumReturns else { return nil }
-        let cells = MazeRouteState.cells(in: open)
-        guard let route = MazeRoutePlanner.route(openCells: cells, start: start,
-                exactStateLimit: size <= 6 ? 10_000 : 0, preparedGraph: graph) else { return nil }
-        let layout = MazeLayout(cells: cells, start: start, route: route, topology: topology)
-        return difficulty.accepts(layout) ? layout : nil
+        guard difficulty.accepts(topology),
+              let route = MazeRoutePlanner.route(graph: graph, start: start, size: size),
+              (difficulty.minimumMoves...difficulty.maximumMoves).contains(route.count) else { return nil }
+        return MazeLayout(cells: MazeRouteState.cells(in: open), start: start, route: route, topology: topology)
     }
 }

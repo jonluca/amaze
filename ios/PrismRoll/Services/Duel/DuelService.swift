@@ -1,48 +1,36 @@
 import Combine
 @preconcurrency import GameKit
-import UIKit
 
 /// A real two-player Game Center race. Single-player gameplay never depends on this service.
 @MainActor
 final class DuelService: NSObject, ObservableObject {
-    @Published private(set) var authenticated = false
     @Published private(set) var status = "Sign in to Game Center to race a friend."
     @Published private(set) var isMatching = false
-    @Published private(set) var isPlaying = false
     @Published private(set) var opponentName = "Opponent"
     @Published private(set) var opponentProgress = 0.0
-    @Published private(set) var seed: Int?
     @Published private(set) var matchID: String?
     @Published private(set) var didWin: Bool?
 
     var onStart: ((Int, String) -> Void)?
-    var onFinish: ((Bool) -> Void)?
     private var currentMatch: GKMatch?
     private var matchmakingController: GKMatchmakerViewController?
     private var session: DuelSession?
     private var handshake = DuelHandshake()
-    private var authenticationStarted = false
+    private var listeningForInvites = false
 
-    func authenticate() {
-        guard !authenticationStarted else {
-            authenticated = GKLocalPlayer.local.isAuthenticated
-            return
-        }
-        authenticationStarted = true
-        status = "Connecting to Game Center…"
-        GKLocalPlayer.local.authenticateHandler = { [weak self] controller, error in
-            DispatchQueue.main.async { self?.handleAuthentication(controller: controller, error: error) }
-        }
-    }
+    var isPlaying: Bool { matchID != nil && didWin == nil }
 
     func findMatch() {
         guard !isMatching, !isPlaying else { return }
         guard GKLocalPlayer.local.isAuthenticated else {
-            authenticate()
             status = "Sign in to Game Center, then choose Find match."
             return
         }
-        authenticated = true
+        // GameCenterService owns the single authentication handler.
+        if !listeningForInvites {
+            GKLocalPlayer.local.register(self)
+            listeningForInvites = true
+        }
         let request = GKMatchRequest()
         request.minPlayers = 2
         request.maxPlayers = 2
@@ -58,20 +46,17 @@ final class DuelService: NSObject, ObservableObject {
     func cancel() {
         let wasActive = isMatching || isPlaying
         disconnect()
-        resetPublishedMatch()
         status = wasActive ? "Duel ended. Your solo progress is saved." : "Ready for a new match."
     }
 
     func sendProgress(painted: Int, total: Int, moves: Int) {
-        guard var state = session, state.started, state.winnerID == nil,
-              (1...400).contains(total), (1...total).contains(painted),
-              (0...1_000_000).contains(moves), painted >= state.localPainted,
-              moves >= state.localMoves, state.total == 0 || state.total == total else { return }
+        guard var state = session, state.accepts(painted: painted, total: total, moves: moves),
+              painted >= state.localPainted, moves >= state.localMoves else { return }
         state.total = total
         state.localPainted = painted
         state.localMoves = moves
         session = state
-        _ = send(.progress(id: state.id, painted: painted, total: total, moves: moves))
+        send(.progress(id: state.id, painted: painted, total: total, moves: moves))
     }
 
     func submitCompletion() {
@@ -135,7 +120,7 @@ final class DuelService: NSObject, ObservableObject {
         match.delegate = self
         opponentName = match.players[0].displayName
         status = "Preparing the same maze for both players…"
-        _ = send(.hello(version: DuelHandshake.version))
+        send(.hello(version: DuelHandshake.version))
     }
 
     func matchmakingEnded(_ controller: GKMatchmakerViewController, error: Error?) {
@@ -147,7 +132,6 @@ final class DuelService: NSObject, ObservableObject {
         guard let match = currentMatch, ObjectIdentifier(match) == matchIdentity,
               match.players.contains(where: { $0.gamePlayerID == id })
                 || id == session?.opponentID else { return }
-        if didWin != nil { disconnect(); return }
         endWithError("Your opponent disconnected. No result was awarded.")
     }
 
@@ -166,33 +150,12 @@ final class DuelService: NSObject, ObservableObject {
         presentMatchmaker(controller)
     }
 
-    private func handleAuthentication(controller: UIViewController?, error: Error?) {
-        if let controller {
-            guard let presenter = DuelPresenter.activeController, !presenter.isBeingPresented else {
-                status = "Open Game Center in Settings to sign in."
-                return
-            }
-            presenter.present(controller, animated: true)
-            return
-        }
-        authenticated = GKLocalPlayer.local.isAuthenticated
-        if authenticated {
-            GKLocalPlayer.local.unregisterListener(self)
-            GKLocalPlayer.local.register(self)
-            status = "Ready to race through Game Center."
-        } else {
-            status = "Game Center is unavailable. Sign in through Settings to play Duel."
-            if isMatching || isPlaying { cancel() }
-        }
-    }
-
     private func presentMatchmaker(_ controller: GKMatchmakerViewController) {
         guard let presenter = DuelPresenter.activeController else {
             status = "Return to the app to find a match."
             return
         }
         disconnect()
-        resetPublishedMatch()
         matchmakingController = controller
         controller.matchmakerDelegate = self
         isMatching = true
@@ -210,7 +173,7 @@ final class DuelService: NSObject, ObservableObject {
                 localID: local, opponentID: opponent.gamePlayerID, hostID: host)
         }
         guard let state = session, !state.started else { return }
-        _ = send(.setup(id: state.id, seed: state.seed))
+        send(.setup(id: state.id, seed: state.seed))
     }
 
     private func receiveSetup(id: String, proposedSeed: Int, from sender: String) {
@@ -222,7 +185,7 @@ final class DuelService: NSObject, ObservableObject {
         } else {
             session = DuelSession(id: id, seed: proposedSeed, localID: local, opponentID: sender, hostID: sender)
         }
-        _ = send(.ready(id: id))
+        send(.ready(id: id))
     }
 
     private func startRound() {
@@ -231,17 +194,13 @@ final class DuelService: NSObject, ObservableObject {
         session = state
         matchID = state.id
         isMatching = false
-        isPlaying = true
         status = "Paint every corridor before \(opponentName)."
-        seed = state.seed
         onStart?(state.seed, state.id)
     }
 
     private func receiveProgress(id: String, painted: Int, total: Int, moves: Int) {
-        guard var state = session, state.id == id, state.started, state.winnerID == nil,
-              (1...400).contains(total), (1...total).contains(painted), (0...1_000_000).contains(moves),
-              painted >= state.opponentPainted, moves >= state.opponentMoves,
-              state.total == 0 || state.total == total else { return }
+        guard var state = session, state.id == id, state.accepts(painted: painted, total: total, moves: moves),
+              painted >= state.opponentPainted, moves >= state.opponentMoves else { return }
         state.total = total
         state.opponentPainted = painted
         state.opponentMoves = moves
@@ -258,10 +217,8 @@ final class DuelService: NSObject, ObservableObject {
         guard var state = session, state.winnerID == nil else { return }
         state.winnerID = winner
         session = state
-        isPlaying = false
         didWin = winner == state.localID
         status = didWin == true ? "You won the duel!" : "\(opponentName) finished first."
-        onFinish?(winner == state.localID)
         // Keep the connection until the player leaves so a reliable result can arrive.
     }
 
@@ -278,12 +235,12 @@ final class DuelService: NSObject, ObservableObject {
     }
 
     private func endWithError(_ message: String) {
-        disconnect()
-        resetPublishedMatch()
-        status = message
+        // A late disconnect cannot revoke a result already shown to the player.
+        disconnect(keepingResult: didWin != nil)
+        if didWin == nil { status = message }
     }
 
-    private func disconnect() {
+    private func disconnect(keepingResult: Bool = false) {
         matchmakingController?.matchmakerDelegate = nil
         matchmakingController?.dismiss(animated: true)
         matchmakingController = nil
@@ -294,13 +251,9 @@ final class DuelService: NSObject, ObservableObject {
         session = nil
         handshake = DuelHandshake()
         isMatching = false
-        isPlaying = false
-    }
-
-    private func resetPublishedMatch() {
+        guard !keepingResult else { return }
         opponentName = "Opponent"
         opponentProgress = 0
-        seed = nil
         matchID = nil
         didWin = nil
     }

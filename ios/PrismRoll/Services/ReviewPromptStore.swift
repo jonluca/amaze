@@ -13,8 +13,9 @@ final class ReviewPromptStore {
     }
 
     func recordEngagement(at date: Date = Date()) {
+        let previousDay = policy.lastEngagedDay
         policy.recordEngagement(at: date)
-        persist()
+        if previousDay != policy.lastEngagedDay { persist() }
     }
 
     /// A request is persisted even if StoreKit elects not to display its system sheet.

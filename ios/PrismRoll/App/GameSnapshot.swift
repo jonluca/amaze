@@ -1,6 +1,6 @@
 import Foundation
 
-struct GameSnapshot: Codable {
+struct GameSnapshot: Codable, Equatable {
     var progress: ProgressData
     var runs: [String: MazeRun]
     var clocks: [String: TimedRunState]

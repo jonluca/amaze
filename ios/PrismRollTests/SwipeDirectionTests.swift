@@ -95,6 +95,17 @@ final class SwipeDirectionTests: XCTestCase {
         }
     }
 
+    func testSimultaneousSwipesKeepInputOrderAndIgnoreNonfiniteCoordinates() {
+        var sequence = SwipeSequence<Int>()
+        sequence.begin(1, at: .zero)
+        sequence.begin(2, at: .zero)
+        XCTAssertNil(sequence.direction(for: 1, at: CGPoint(x: CGFloat.infinity, y: 1)))
+        XCTAssertEqual(sequence.consume([
+            SwipeSample(contact: 2, point: CGPoint(x: 0, y: 8), timestamp: 1),
+            SwipeSample(contact: 1, point: CGPoint(x: -9, y: 0), timestamp: 1)
+        ]), [.down, .left])
+    }
+
     func testHistoryFallbackRetainsItsOriginalTimestampBetweenContacts() {
         var sequence = SwipeSequence<Int>()
         sequence.begin(1, at: .zero)

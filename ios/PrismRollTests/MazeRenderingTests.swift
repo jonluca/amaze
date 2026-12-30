@@ -77,16 +77,10 @@ final class MazeRenderingTests: XCTestCase {
         renderer.consumesMoveEvents = true
         let runID = UUID()
         var run = MazeRun(level: MazeLevel.generate(number: 18, mode: .endless))
-        let ready = expectation(description: "Materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: run.level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0], isComplete: false, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
+        await prepareRenderer(renderer, run: run, runID: runID)
         var snapshots: [MazeRun] = []
         for direction in run.level.solution.prefix(3) {
-            let start = run.position
-            let path = run.move(direction)
-            XCTAssertFalse(path.isEmpty)
-            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position, painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+            renderMove(direction, run: &run, renderer: renderer, runID: runID)
             snapshots.append(run)
         }
         let old = try XCTUnwrap(snapshots.first)
@@ -101,26 +95,18 @@ final class MazeRenderingTests: XCTestCase {
     }
 
     func testClassicUndoRestoresPaintMidSlideAndRejectsOldMoveEvents() async {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
-        renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
         let level = renderingMaze(width: 5, height: 5)
         let originalID = UUID()
         var run = MazeRun(level: level)
-        let ready = expectation(description: "Materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
-                        isComplete: false, moveCount: run.moves, resetID: originalID)
-        await fulfillment(of: [ready], timeout: 10)
-        renderer.onResourcesReady = nil
+        await prepareRenderer(renderer, run: run, runID: originalID)
         renderer.onPreparationNeeded = { XCTFail("Undo should reuse the prepared board") }
 
         func move(_ direction: MoveDirection, id: UUID) -> GameMoveEvent {
             let start = run.position
             let path = run.move(direction)
-            return GameMoveEvent(runID: id, start: start, path: path, position: run.position,
-                                 painted: run.painted, isComplete: run.isComplete, moves: run.moves)
+            return GameMoveEvent(runID: id, start: start, path: path, run: run)
         }
 
         renderer.receive(move(.right, id: originalID))
@@ -153,26 +139,16 @@ final class MazeRenderingTests: XCTestCase {
     }
 
     func testEnablingReduceMotionSettlesQueuedTurnsAndRemovesExistingEffects() async throws {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
-        renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
         let runID = UUID()
         var run = MazeRun(level: MazeLevel.generate(number: 5, mode: .endless))
         XCTAssertFalse(run.level.coinCells.isEmpty)
-        let ready = expectation(description: "Materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: run.level, position: run.position, painted: run.painted,
-                        skin: BallSkin.catalog[0], isComplete: false, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
+        await prepareRenderer(renderer, run: run, runID: runID)
         let board = try XCTUnwrap(renderer.scene.rootNode.childNode(withName: "maze-board", recursively: false))
         XCTAssertTrue(board.childNodes.contains { $0.action(forKey: "coin-spin") != nil })
         for direction in run.level.solution.prefix(3) {
-            let start = run.position
-            let path = run.move(direction)
-            XCTAssertFalse(path.isEmpty)
-            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                           painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+            renderMove(direction, run: &run, renderer: renderer, runID: runID)
         }
         renderer.advance(by: 1.0 / 60)
         renderer.advance(by: 1.0 / 60)
@@ -192,8 +168,7 @@ final class MazeRenderingTests: XCTestCase {
         for direction in run.level.solution.dropFirst(3) {
             let start = run.position
             let path = run.move(direction)
-            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                           painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, run: run))
         }
         XCTAssertTrue(run.isComplete)
         renderer.advance(by: 1)
@@ -204,23 +179,15 @@ final class MazeRenderingTests: XCTestCase {
     }
 
     func testCompletionWaitsForEveryQueuedTurnAndReplayClearsIt() async {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
-        renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
         let runID = UUID()
         var run = MazeRun(level: MazeLevel.generate(number: 1, mode: .endless))
-        let ready = expectation(description: "Materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: run.level, position: run.position, painted: run.painted,
-                        skin: BallSkin.catalog[0], isComplete: false, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
-        renderer.onResourcesReady = nil
+        await prepareRenderer(renderer, run: run, runID: runID)
         for direction in run.level.solution {
             let start = run.position
             let path = run.move(direction)
-            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                           painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, run: run))
         }
         XCTAssertTrue(run.isComplete)
         XCTAssertGreaterThan(renderer.pendingMoveCount, 0)
@@ -261,24 +228,13 @@ final class MazeRenderingTests: XCTestCase {
                               openCells: cells, start: GridCell(row: 0, column: 0),
                               solution: [.right, .down, .left, .up], moveLimit: 4)
         var run = MazeRun(level: level)
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
-        renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
         let runID = UUID()
-        let ready = expectation(description: "Materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
-                        isComplete: false, isFailed: false, moveCount: run.moves, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
-        renderer.onResourcesReady = nil
+        await prepareRenderer(renderer, run: run, runID: runID)
         var old: MazeRun?
         for direction in [MoveDirection.right, .left, .right, .left] {
-            let start = run.position
-            let path = run.move(direction)
-            XCTAssertFalse(path.isEmpty)
-            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                           painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+            renderMove(direction, run: &run, renderer: renderer, runID: runID)
             if run.moves == 2 { old = run }
         }
         XCTAssertTrue(run.isFailed)
@@ -307,8 +263,7 @@ final class MazeRenderingTests: XCTestCase {
         XCTAssertFalse(renderer.hasResult, "A rewarded extension must clear the earlier result in the same run")
         let start = run.position
         let path = run.move(.right)
-        renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                       painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+        renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, run: run))
         XCTAssertTrue(run.isFailed)
         renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
                         isComplete: false, isFailed: true, moveCount: run.moves, resetID: runID)
@@ -441,27 +396,16 @@ final class MazeRenderingTests: XCTestCase {
     }
 
     func testLargeMazeBurstKeepsStaticGeometryAndSettlesAllAcceptedPaint() async throws {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
-        renderer.consumesMoveEvents = true
-        renderer.setReduceMotion(false)
         renderer.setDifferentiateWithoutColor(true)
         let runID = UUID()
         var run = MazeRun(level: renderingMaze(width: 16, height: 16))
-        let ready = expectation(description: "Large maze materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: run.level, position: run.position, painted: run.painted,
-                        skin: BallSkin.catalog[0], isComplete: false, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
-        renderer.onResourcesReady = nil
+        await prepareRenderer(renderer, run: run, runID: runID)
         let shading = try XCTUnwrap(renderer.scene.rootNode.childNode(withName: "channel-occlusion", recursively: true))
         let geometry = try XCTUnwrap(shading.geometry)
         for direction in run.level.solution {
-            let start = run.position
-            let path = run.move(direction)
-            XCTAssertFalse(path.isEmpty)
-            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                           painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+            renderMove(direction, run: &run, renderer: renderer, runID: runID)
         }
         XCTAssertTrue(run.isComplete)
         XCTAssertFalse(renderer.resultReady)
@@ -493,23 +437,16 @@ final class MazeRenderingTests: XCTestCase {
     }
 
     func testPathMarkersFollowDisplayedPaintThroughRapidMovesAndLiveToggle() async {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
-        renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
         let runID = UUID()
         var run = MazeRun(level: MazeLevel.generate(number: 1, mode: .endless))
-        let ready = expectation(description: "Materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: run.level, position: run.position, painted: run.painted,
-                        skin: BallSkin.catalog[0], isComplete: false, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
+        await prepareRenderer(renderer, run: run, runID: runID)
         XCTAssertTrue(renderer.markedUnpaintedCells.isEmpty, "Normal appearance must not add path markers")
         for direction in run.level.solution {
             let start = run.position
             let path = run.move(direction)
-            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                           painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+            renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, run: run))
         }
         XCTAssertTrue(run.isComplete)
         XCTAssertGreaterThan(renderer.pendingMoveCount, 0)

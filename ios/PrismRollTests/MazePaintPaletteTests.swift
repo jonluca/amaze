@@ -40,12 +40,7 @@ final class MazePaintPaletteTests: XCTestCase {
         let skin = BallSkin.catalog[0]
         for number in [1, 2, 3] {
             let level = fixture(number: number)
-            let ready = expectation(description: "Level \(number) materials")
-            renderer.onResourcesReady = { ready.fulfill() }
-            renderer.update(level: level, position: level.start, painted: [level.start],
-                            skin: skin, isComplete: false, resetID: UUID())
-            await fulfillment(of: [ready], timeout: 10)
-            renderer.onResourcesReady = nil
+            await prepareRenderer(renderer, run: MazeRun(level: level), runID: UUID(), skin: skin)
             let board = try XCTUnwrap(renderer.scene.rootNode.childNode(withName: "maze-board", recursively: false))
             let tiles = board.childNodes.filter { $0.geometry is SCNPlane }
             XCTAssertEqual(tiles.count, level.openCells.count)

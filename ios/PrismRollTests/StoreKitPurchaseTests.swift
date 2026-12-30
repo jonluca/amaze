@@ -8,8 +8,7 @@ import XCTest
 @MainActor
 final class StoreKitPurchaseTests: XCTestCase {
     func testVerifiedPurchaseRestorationRevocationAndAdSuppression() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let session = try makeStoreKitSession()
         let purchases = PurchaseService()
         await purchases.load()
         let product = try XCTUnwrap(purchases.product)
@@ -48,8 +47,7 @@ final class StoreKitPurchaseTests: XCTestCase {
     }
 
     func testAskToBuyDoesNotUnlockUntilApproved() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let session = try makeStoreKitSession()
         session.askToBuyEnabled = true
         let purchases = PurchaseService()
         await purchases.load()
@@ -64,15 +62,6 @@ final class StoreKitPurchaseTests: XCTestCase {
         try session.approveAskToBuyTransaction(identifier: transaction.identifier)
         await fulfillment(of: [approved], timeout: 15)
         XCTAssertTrue(purchases.removesAds)
-    }
-
-    private func makeSession() throws -> SKTestSession {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "PrismRoll-Local", withExtension: "storekit"))
-        let session = try SKTestSession(contentsOf: url)
-        session.resetToDefaultState()
-        session.clearTransactions()
-        session.disableDialogs = true
-        return session
     }
 }
 #endif

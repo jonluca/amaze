@@ -98,10 +98,7 @@ final class PrivacySettingsUITests: XCTestCase {
         app.launch()
         openPrivacySettings(app)
         XCTAssertEqual(analytics.value as? String, "0")
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "Independent sharing settings"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        capture(app, "Independent sharing settings")
         if hasAttribution {
             reveal(attribution, in: app, scrollingUp: true)
             XCTAssertEqual(attribution.value as? String, "0")

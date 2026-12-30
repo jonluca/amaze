@@ -73,7 +73,6 @@ final class MazeCanvasView: UIView {
 
     /// The image overload also permits viewport testing without GPU rendering.
     func beginLevelTransition(outgoingImage: UIImage) {
-        cancelLevelTransition()
         layoutIfNeeded()
         levelTransition.begin(outgoingImage: outgoingImage)
         setPreparing(isPreparing)

@@ -10,15 +10,15 @@ struct ReviewPromptPolicy: Codable, Equatable {
     mutating func recordEngagement(at date: Date, calendar: Calendar = .current) {
         let day = calendar.startOfDay(for: date)
         guard lastEngagedDay.map({ day > $0 }) ?? true else { return }
-        engagedDays = min(365, engagedDays + 1)
+        engagedDays = min(364, max(0, engagedDays)) + 1
         lastEngagedDay = day
     }
 
     func isEligible(completedLevels: Int, at date: Date) -> Bool {
         guard engagedDays >= 3, completedLevels >= 10,
-              completedLevels - completionsAtLastRequest >= 10 else { return false }
+              completionsAtLastRequest >= 0, completionsAtLastRequest <= completedLevels - 10 else { return false }
         if let last = requestedAt.max(), date.timeIntervalSince(last) < 120 * 86_400 { return false }
-        return requestedAt.filter { date.timeIntervalSince($0) < 365 * 86_400 }.count < 3
+        return requestedAt.lazy.filter { date.timeIntervalSince($0) < 365 * 86_400 }.count < 3
     }
 
     @discardableResult

@@ -27,6 +27,7 @@ final class MazeRunOptimalHintTests: XCTestCase {
         XCTAssertTrue(resumed.undo())
         XCTAssertEqual(resumed.painted, first.painted)
         XCTAssertFalse(resumed.hintIsOptimal)
+        XCTAssertFalse(resumed.hintIsGuaranteed)
         XCTAssertNil(resumed.lastProvenTotalMoves)
     }
 
@@ -161,6 +162,7 @@ final class MazeRunOptimalHintTests: XCTestCase {
         run.move(.right)
         let data = try JSONEncoder().encode(run)
         let restored = try JSONDecoder().decode(MazeRun.self, from: data)
+        XCTAssertEqual(restored.hintDirection, .down)
         XCTAssertEqual(restored.position, run.position)
         XCTAssertEqual(restored.painted, run.painted)
         XCTAssertEqual(restored.moves, run.moves)
@@ -170,6 +172,19 @@ final class MazeRunOptimalHintTests: XCTestCase {
         XCTAssertEqual(run.position, run.level.start)
         XCTAssertEqual(run.painted, [run.level.start])
         XCTAssertFalse(run.hintIsOptimal)
+    }
+
+    func testInvalidSavedHintIsReplannedWithoutDiscardingTheRun() throws {
+        var run = MazeRun(level: square())
+        run.move(.right)
+        let data = try JSONEncoder().encode(run)
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for route in [["right"], ["down"], ["unknown"]] {
+            saved["hintRoute"] = route
+            let restored = try JSONDecoder().decode(MazeRun.self, from: JSONSerialization.data(withJSONObject: saved))
+            XCTAssertEqual(restored, run)
+            XCTAssertFalse(restored.hintIsOptimal)
+        }
     }
 
     private func square() -> MazeLevel {

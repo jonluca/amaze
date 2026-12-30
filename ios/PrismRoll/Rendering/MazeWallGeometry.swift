@@ -12,7 +12,7 @@ enum MazeWallGeometry {
     static func make(level: MazeLevel) -> SCNGeometry {
         // Every contour and bevel breakpoint lies on this adaptive lattice.
         let xs = coordinates(size: level.width)
-        let zs = coordinates(size: level.height)
+        let zs = level.height == level.width ? xs : coordinates(size: level.height)
         let columns = xs.count - 1
         let rows = zs.count - 1
         // The rim is narrower than half a tile. Only the four cells sharing
@@ -168,7 +168,8 @@ enum MazeWallGeometry {
         let width = Double(rimWidth)
         let bevel = Double(bevelWidth)
         let offsets = [-width, -width + bevel, -bevel, 0, bevel, width - bevel, width]
-        return (0...size).flatMap { boundary in offsets.map { Double(boundary) + $0 } }.sorted()
+        // Each ordered band is narrower than one cell, so adjacent bands never overlap.
+        return (0...size).flatMap { boundary in offsets.map { Double(boundary) + $0 } }
     }
 
     private static func height(distance: Double) -> Float {

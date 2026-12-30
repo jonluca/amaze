@@ -1,5 +1,3 @@
-import Foundation
-
 @MainActor
 protocol MazeHapticOutput: AnyObject {
     var onInterruption: (() -> Void)? { get set }

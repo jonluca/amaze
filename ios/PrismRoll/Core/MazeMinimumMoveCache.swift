@@ -17,14 +17,10 @@ actor MazeMinimumMoveCache {
         }
     }
 
-    private struct State: Hashable, Sendable {
-        let position: GridCell
-        let painted: Set<GridCell>
-    }
-
     private struct Key: Hashable, Sendable {
         let grid: Grid
-        let state: State
+        let position: GridCell
+        let painted: Set<GridCell>
     }
 
     private struct Proof {
@@ -54,14 +50,9 @@ actor MazeMinimumMoveCache {
         var waiters: [UUID: CheckedContinuation<MazeNativeOptimizer.Result?, Never>]
     }
 
-    private struct QueuedWork {
-        let key: Key
-        let id: UUID
-    }
-
     private var entries: [Entry] = []
     private var pending: [Key: Work] = [:]
-    private var queue: [QueuedWork] = []
+    private var queue: [Key] = []
     // A cancelled native solve occupies its slot until its callback actually
     // returns. Rapid swipes must not create overlapping abandoned solvers.
     private var runningWorkIDs: Set<UUID> = []
@@ -114,7 +105,7 @@ actor MazeMinimumMoveCache {
     func cachedSolution(
         for level: MazeLevel, position: GridCell, painted: Set<GridCell>
     ) -> MazeNativeOptimizer.Result? {
-        lookup(Key(grid: Grid(level), state: State(position: position, painted: painted)))
+        lookup(Key(grid: Grid(level), position: position, painted: painted))
     }
 
     func solution(
@@ -127,7 +118,7 @@ actor MazeMinimumMoveCache {
         for level: MazeLevel, position: GridCell, painted: Set<GridCell>, isInteractive: Bool
     ) async -> MazeNativeOptimizer.Result? {
         guard !Task.isCancelled else { return nil }
-        let key = Key(grid: Grid(level), state: State(position: position, painted: painted))
+        let key = Key(grid: Grid(level), position: position, painted: painted)
         if let result = lookup(key) { return Task.isCancelled ? nil : result }
         // A return to the starting stop after a detour can have a shorter
         // completion. Only the untouched state matches the offline proof.
@@ -150,15 +141,15 @@ actor MazeMinimumMoveCache {
                     work.isInteractive = work.isInteractive || isInteractive
                     pending[key] = work
                     if promote {
-                        queue.removeAll { $0.id == work.id }
-                        enqueue(QueuedWork(key: key, id: work.id), isInteractive: true)
+                        queue.removeAll { $0 == key }
+                        enqueue(key, isInteractive: true)
                     }
                     return
                 }
                 let workID = UUID()
                 pending[key] = Work(id: workID, level: level, isInteractive: isInteractive,
                                     waiters: [waiter: continuation])
-                enqueue(QueuedWork(key: key, id: workID), isInteractive: isInteractive)
+                enqueue(key, isInteractive: isInteractive)
                 startAvailableWork()
             }
         } onCancel: {
@@ -169,21 +160,20 @@ actor MazeMinimumMoveCache {
         return Task.isCancelled ? nil : result
     }
 
-    private func enqueue(_ work: QueuedWork, isInteractive: Bool) {
+    private func enqueue(_ key: Key, isInteractive: Bool) {
         if isInteractive,
-           let index = queue.firstIndex(where: { pending[$0.key]?.isInteractive == false }) {
-            queue.insert(work, at: index)
+           let index = queue.firstIndex(where: { pending[$0]?.isInteractive == false }) {
+            queue.insert(key, at: index)
         } else {
-            queue.append(work)
+            queue.append(key)
         }
     }
 
     private func startAvailableWork() {
         var index = 0
         while index < queue.count {
-            let queued = queue[index]
-            let key = queued.key
-            guard var work = pending[key], work.id == queued.id else {
+            let key = queue[index]
+            guard var work = pending[key] else {
                 queue.remove(at: index)
                 continue
             }
@@ -205,7 +195,7 @@ actor MazeMinimumMoveCache {
             let solver = solver
             runningWorkIDs.insert(workID)
             work.task = Task.detached(priority: .userInitiated) { [weak self] in
-                let result = solver(level, key.state.position, key.state.painted)
+                let result = solver(level, key.position, key.painted)
                 await self?.finish(key: key, workID: workID, result: result)
             }
             pending[key] = work
@@ -214,7 +204,7 @@ actor MazeMinimumMoveCache {
 
     private func lookup(_ key: Key) -> MazeNativeOptimizer.Result? {
         guard let index = entries.lastIndex(where: { $0.grid == key.grid }),
-              let state = MazeRouteState(position: key.state.position, painted: key.state.painted),
+              let state = MazeRouteState(position: key.position, painted: key.painted),
               let proof = entries[index].states[state] else { return nil }
         if index == entries.count - 1, entries[index].proofOrder.last == proof.bufferID {
             return proof.result
@@ -235,7 +225,7 @@ actor MazeMinimumMoveCache {
         pending.removeValue(forKey: key)
         var proven: MazeNativeOptimizer.Result?
         if case let .optimal(_, route) = result {
-            if var state = MazeRouteState(position: key.state.position, painted: key.state.painted),
+            if var state = MazeRouteState(position: key.position, painted: key.painted),
                let open = MazeRouteState.mask(for: key.grid.openCells) {
                 var states = [state]
                 states.reserveCapacity(min(256, route.count) + 1)
@@ -255,7 +245,7 @@ actor MazeMinimumMoveCache {
         if work.waiters.isEmpty {
             pending.removeValue(forKey: key)
             work.task?.cancel()
-            queue.removeAll { $0.id == work.id }
+            queue.removeAll { $0 == key }
         } else {
             pending[key] = work
         }
@@ -294,8 +284,7 @@ actor MazeMinimumMoveCache {
             retained -= buffers.removeValue(forKey: discarded) ?? 0
             entry.states = entry.states.filter { $0.value.bufferID != discarded }
         }
-        let retainedStates = Set(entry.states.keys)
-        entry.order.removeAll { !retainedStates.contains($0) }
+        entry.order.removeAll { entry.states[$0] == nil }
     }
 
     deinit {

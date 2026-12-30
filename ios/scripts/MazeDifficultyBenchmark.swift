@@ -1,9 +1,7 @@
 import Foundation
 
-/// Compile against either the captured baseline Core files or the current Core sources.
 /// Reports structural measures separately; feasible route length is not a difficulty score.
-@main
-struct MazeDifficultyBenchmark {
+package enum MazeDifficultyBenchmark {
     struct Edge {
         let destination: Int
         let mask: UInt64
@@ -60,7 +58,7 @@ struct MazeDifficultyBenchmark {
     }()
     static let exactStateLimit = 80_000
 
-    static func main() throws {
+    package static func main() throws {
         let arguments = CommandLine.arguments
         func argument(_ flag: String, default fallback: String) -> String {
             guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return fallback }

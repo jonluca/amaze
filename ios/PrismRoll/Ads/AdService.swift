@@ -38,7 +38,7 @@ final class AdService: NSObject, ObservableObject {
     }
 
     @Published private(set) var rewardedAvailability: RewardedAdAvailability = .loading
-    @Published private(set) var isPresenting = false
+    @Published private var activePresentation: AdPresentation?
     @Published private(set) var privacyForm: AdPrivacy.Form?
     @Published private(set) var statusMessage = "Preparing optional ads…"
     @Published private(set) var isPrivacyFormPresenting = false
@@ -64,12 +64,11 @@ final class AdService: NSObject, ObservableObject {
     private var didUpdateConsent = false
     private var didStartSDK = false
     private var consentRevision = 0
-    private var lastConsentAttempt: Date?
+    private var consentRetry = AdLoadRetryPolicy()
     private var rewardedRetry = AdLoadRetryPolicy()
     private var interstitialRetry = AdLoadRetryPolicy()
     private var rewardedAd: LoadedAd<RewardedAd>?
     private var interstitialAd: LoadedAd<InterstitialAd>?
-    private var activePresentation: AdPresentation?
     private var activeRewardedPlacement: RewardedPlacement = .gameplay
     private var recordedPresentationShown = false
     private var frequency = InterstitialFrequencyPolicy()
@@ -86,10 +85,11 @@ final class AdService: NSObject, ObservableObject {
         if configuration == nil { rewardedAvailability = .unavailable }
     }
 
+    var isPresenting: Bool { activePresentation != nil }
     var allowsAdvertising: Bool { distribution == .appStore }
     var instantRewards: Bool { distribution == .testFlight }
     var canOfferReward: Bool { instantRewards || canShowRewarded }
-    var canShowRewarded: Bool { rewardedAvailability == .ready && rewardedAd?.isFresh == true }
+    var canShowRewarded: Bool { rewardedAvailability == .ready && rewardedAd?.isFresh(at: now()) == true }
 
     private var canRequestAds: Bool {
         allowsAdvertising && !isPrivacyFormPresenting && privacy.currentForm() != .consent && privacy.canRequestAds()
@@ -102,24 +102,23 @@ final class AdService: NSObject, ObservableObject {
     /// Call after the root view is visible, on foreground, and after level transitions.
     /// UMP is refreshed once per launch; failed requests can retry on a later call.
     func prepare() {
-        guard distribution == nil || allowsAdvertising else { return }
-        guard !isPrivacyFormPresenting, !isPresenting else { return }
+        guard !instantRewards, !isPrivacyFormPresenting, !isPresenting else { return }
         discardExpiredAds()
         if didUpdateConsent {
             startAdsIfAllowed()
             return
         }
-        guard consentTask == nil, retryIsDue(lastConsentAttempt) else { return }
-        lastConsentAttempt = now()
+        guard consentTask == nil, consentRetry.canAttempt(at: now()) else { return }
         isUpdatingConsent = true
         consentTask = Task { [weak self] in
             guard let self else { return }
             defer {
+                if !didUpdateConsent { consentRetry.failed(at: now()) }
                 consentTask = nil
                 isUpdatingConsent = false
                 updateRewardedAvailability()
             }
-            if distribution == nil {
+            if !allowsAdvertising {
                 distribution = await checkDistribution()
             }
             guard allowsAdvertising else { return }
@@ -181,12 +180,8 @@ final class AdService: NSObject, ObservableObject {
             return
         }
         rewardedAd = nil
-        activePresentation = .rewarded(loaded.ad, reward: onReward, dismiss: onDismiss)
         activeRewardedPlacement = placement
-        recordedPresentationShown = false
-        isPresenting = true
-        updateRewardedAvailability()
-        frequency.presentedAd()
+        beginPresentation(.rewarded(loaded.ad, reward: onReward, dismiss: onDismiss))
         loaded.ad.present(from: nil) { [weak self, weak ad = loaded.ad] in
             guard let ad else { return }
             self?.grantEarnedReward(for: ad)
@@ -197,11 +192,10 @@ final class AdService: NSObject, ObservableObject {
     /// Session grace comes first, then four completions and 90 seconds after an ad.
     /// Unavailable ads never delay the next level or appear when loading finishes later.
     func presentInterstitial(onDismiss: @escaping () -> Void) {
-        guard allowsAdvertising, configuration != nil, !interstitialsDisabled else {
+        guard allowsAdvertising, configuration != nil, !interstitialsDisabled, !isPresenting else {
             onDismiss()
             return
         }
-        guard !isPresenting else { return }
         let isEligible = frequency.completedLevel(at: now())
         discardExpiredAds()
         // Frequency suppression and No Ads are not failed ad requests.
@@ -223,12 +217,15 @@ final class AdService: NSObject, ObservableObject {
             return
         }
         interstitialAd = nil
-        activePresentation = .interstitial(loaded.ad, dismiss: onDismiss)
+        beginPresentation(.interstitial(loaded.ad, dismiss: onDismiss))
+        loaded.ad.present(from: nil)
+    }
+
+    private func beginPresentation(_ presentation: AdPresentation) {
+        activePresentation = presentation
         recordedPresentationShown = false
         frequency.presentedAd()
-        isPresenting = true
         updateRewardedAvailability()
-        loaded.ad.present(from: nil)
     }
 
     /// Only the player's Manage ad privacy action in Settings opens a Google form.
@@ -282,7 +279,6 @@ final class AdService: NSObject, ObservableObject {
     func finishPresentation(_ ad: any FullScreenPresentingAd, failed: Bool) {
         guard let presentation = activePresentation, presentation.ad === ad else { return }
         activePresentation = nil
-        isPresenting = false
         recordPresentationEvent(failed ? "ad_failed" : "ad_dismissed", presentation: presentation,
                                 failure: failed ? .presentationFailed : nil)
         if !failed { frequency.dismissedAd(at: now()) }
@@ -357,7 +353,7 @@ final class AdService: NSObject, ObservableObject {
                       canRequestAds else { return }
                 ad.fullScreenContentDelegate = self
                 ad.paidEventHandler = makePaidEventHandler(rewarded: true)
-                rewardedAd = LoadedAd(ad: ad)
+                rewardedAd = LoadedAd(ad: ad, loadedAt: now())
                 rewardedRetry.succeeded()
                 statusMessage = "Optional reward videos are ready."
             } catch {
@@ -387,7 +383,7 @@ final class AdService: NSObject, ObservableObject {
                       canRequestAds else { return }
                 ad.fullScreenContentDelegate = self
                 ad.paidEventHandler = makePaidEventHandler(rewarded: false)
-                interstitialAd = LoadedAd(ad: ad)
+                interstitialAd = LoadedAd(ad: ad, loadedAt: now())
                 interstitialRetry.succeeded()
             } catch {
                 guard !Task.isCancelled, revision == consentRevision else { return }
@@ -397,8 +393,8 @@ final class AdService: NSObject, ObservableObject {
     }
 
     private func discardExpiredAds() {
-        if rewardedAd?.isFresh == false { rewardedAd = nil }
-        if interstitialAd?.isFresh == false { interstitialAd = nil }
+        if rewardedAd?.isFresh(at: now()) == false { rewardedAd = nil }
+        if interstitialAd?.isFresh(at: now()) == false { interstitialAd = nil }
         updateRewardedAvailability()
     }
 
@@ -412,16 +408,11 @@ final class AdService: NSObject, ObservableObject {
         // Tasks clear their own handles on completion; their results are revision-checked.
     }
 
-    private func retryIsDue(_ previousAttempt: Date?) -> Bool {
-        guard let previousAttempt else { return true }
-        return now().timeIntervalSince(previousAttempt) >= 30
-    }
-
     private func updateRewardedAvailability() {
         let availability: RewardedAdAvailability
         if !allowsAdvertising || configuration == nil || isPresenting || isPrivacyFormPresenting {
             availability = .unavailable
-        } else if rewardedAd?.isFresh == true && canRequestAds {
+        } else if rewardedAd?.isFresh(at: now()) == true && canRequestAds {
             availability = .ready
         } else if rewardedTask != nil || consentTask != nil {
             availability = .loading

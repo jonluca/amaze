@@ -1,57 +1,71 @@
 import SceneKit
 
-/// The board has no backing rectangle: both meshes contain playable cells only.
+/// Build the three path surfaces in the same cell order. Blocked cells stay open.
 @MainActor
-enum MazePathGeometry {
-    static let gridHeight: Float = 0.021
-    static let gridInset: Float = 0.028
-    static let gridWidth: Float = 0.02
+struct MazePathGeometry {
+    let floor: SCNGeometry
+    let grid: SCNGeometry
+    let occlusion: SCNGeometry
 
-    static func makeFloor(level: MazeLevel) -> SCNGeometry {
-        make(level: level, grid: false)
+    init(level: MazeLevel) {
+        let count = level.openCells.count
+        var floor = Surface(height: 0, capacity: count)
+        var grid = Surface(height: 0.021, capacity: count * 4)
+        var shade = Surface(height: 0.023, capacity: count * 2)
+        let inset: Float = 0.028
+        let line: Float = 0.02
+        let sides = [(0, -1), (0, 1), (-1, 0), (1, 0)]
+        for cell in level.openCells.sorted() {
+            let center = MazeBoardBuilder.position(of: cell, in: level)
+            let x = center.x - 0.5
+            let z = center.z - 0.5
+            floor.quad(x, x + 1, z, z + 1)
+
+            // Inset outlines meet without overlapping at their corners.
+            let left = x + inset, right = x + 1 - inset
+            let back = z + inset, front = z + 1 - inset
+            grid.quad(left, right, back, back + line)
+            grid.quad(left, right, front - line, front)
+            grid.quad(left, left + line, back + line, front - line)
+            grid.quad(right - line, right, back + line, front - line)
+
+            for (row, column) in sides where !level.openCells.contains(GridCell(row: cell.row + row, column: cell.column + column)) {
+                let edgeX = center.x + Float(column) * 0.44
+                let edgeZ = center.z + Float(row) * 0.44
+                let dx: Float = column == 0 ? 0.5 : 0.06
+                let dz: Float = row == 0 ? 0.5 : 0.06
+                shade.quad(edgeX - dx, edgeX + dx, edgeZ - dz, edgeZ + dz)
+            }
+        }
+        self.floor = floor.geometry
+        self.grid = grid.geometry
+        occlusion = shade.geometry
     }
 
-    static func makeGrid(level: MazeLevel) -> SCNGeometry {
-        make(level: level, grid: true)
-    }
-
-    private static func make(level: MazeLevel, grid: Bool) -> SCNGeometry {
+    private struct Surface {
+        let height: Float
         var vertices: [SCNVector3] = []
         var indices: [Int32] = []
-        let quadsPerCell = grid ? 4 : 1
-        vertices.reserveCapacity(level.openCells.count * quadsPerCell * 4)
-        indices.reserveCapacity(level.openCells.count * quadsPerCell * 6)
 
-        func quad(x0: Float, x1: Float, z0: Float, z1: Float) {
+        init(height: Float, capacity: Int) {
+            self.height = height
+            vertices.reserveCapacity(capacity * 4)
+            indices.reserveCapacity(capacity * 6)
+        }
+
+        mutating func quad(_ x0: Float, _ x1: Float, _ z0: Float, _ z1: Float) {
             let first = Int32(vertices.count)
-            let y = grid ? gridHeight : 0
-            vertices.append(contentsOf: [SCNVector3(x0, y, z0), SCNVector3(x0, y, z1),
-                                         SCNVector3(x1, y, z1), SCNVector3(x1, y, z0)])
+            vertices.append(contentsOf: [SCNVector3(x0, height, z0), SCNVector3(x0, height, z1),
+                                         SCNVector3(x1, height, z1), SCNVector3(x1, height, z0)])
             indices.append(contentsOf: [first, first + 1, first + 2, first, first + 2, first + 3])
         }
 
-        for cell in level.openCells.sorted() {
-            let x0 = Float(cell.column) - Float(level.width) / 2
-            let z0 = Float(cell.row) - Float(level.height) / 2
-            guard grid else {
-                quad(x0: x0, x1: x0 + 1, z0: z0, z1: z0 + 1)
-                continue
-            }
-            // Separate inset outlines keep individual squares legible on painted
-            // paths. The four strips meet without overlapping at their corners.
-            let left = x0 + gridInset
-            let right = x0 + 1 - gridInset
-            let back = z0 + gridInset
-            let front = z0 + 1 - gridInset
-            quad(x0: left, x1: right, z0: back, z1: back + gridWidth)
-            quad(x0: left, x1: right, z0: front - gridWidth, z1: front)
-            quad(x0: left, x1: left + gridWidth, z0: back + gridWidth, z1: front - gridWidth)
-            quad(x0: right - gridWidth, x1: right, z0: back + gridWidth, z1: front - gridWidth)
+        var geometry: SCNGeometry {
+            SCNGeometry(
+                sources: [SCNGeometrySource(vertices: vertices),
+                          SCNGeometrySource(normals: Array(repeating: SCNVector3(0, 1, 0), count: vertices.count))],
+                elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+            )
         }
-        return SCNGeometry(
-            sources: [SCNGeometrySource(vertices: vertices),
-                      SCNGeometrySource(normals: Array(repeating: SCNVector3(0, 1, 0), count: vertices.count))],
-            elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
-        )
     }
 }

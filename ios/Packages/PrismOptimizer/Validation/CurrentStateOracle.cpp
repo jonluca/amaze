@@ -3,7 +3,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cmath>
-#include <cstdlib>
+#include <charconv>
+#include <cstring>
 #include <vector>
 
 struct State { int position; unsigned painted; int moves; };
@@ -38,7 +39,13 @@ int oracle(unsigned open, unsigned painted, int position) {
     return -1;
 }
 int main(int argc, char **argv) {
-    int stride = argc > 1 ? std::atoi(argv[1]) : 1;
+    if (argc > 2) return 64;
+    int stride = 1;
+    if (argc == 2) {
+        const auto end = argv[1] + std::strlen(argv[1]);
+        const auto parsed = std::from_chars(argv[1], end, stride);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || stride <= 0) return 64;
+    }
     uint8_t route[PrismOptimizerMaximumRouteCount];
     int total = 0, checked = 0, feasible = 0;
     const auto started = std::chrono::steady_clock::now();
@@ -76,6 +83,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+    if (!checked) return 64;
     std::array<uint8_t,9> cells{1,1,1,1,1,1,1,1,1}, painted{1,0,0,0,0,0,0,0,0};
     auto result = PrismOptimizerSolveState(3,3,cells.data(),0,painted.data(),nullptr,0,[](void*) -> int32_t {return 1;},nullptr,route,sizeof(route));
     if (result.status != PrismOptimizerStatusCancelled) return 5;

@@ -1,5 +1,3 @@
-import Foundation
-
 /// A durable high-water queue. Taking an operation never removes it: only an
 /// acknowledgement does, and it acknowledges exactly the value that was sent.
 struct GameCenterReportLedger: Codable, Equatable {
@@ -25,18 +23,15 @@ struct GameCenterReportLedger: Codable, Equatable {
 
     mutating func observe(_ snapshot: GameCenterProgressSnapshot, playerID: String, allowBanners: Bool) {
         guard lastPlayerID == playerID, var account = accounts[playerID],
-              let previous = lastObservedSnapshot else { return }
-        var counters = account.progress.counters
-        var observedHighWater = previous.counters
-        for (key, value) in snapshot.counters {
-            let previousValue = max(0, observedHighWater[key] ?? 0)
-            let currentValue = max(0, value)
-            let increment = max(0, currentValue - previousValue)
-            let total = (counters[key] ?? 0).addingReportingOverflow(increment)
-            counters[key] = total.overflow ? Int.max : total.partialValue
-            observedHighWater[key] = max(previousValue, currentValue)
+              let previous = lastObservedSnapshot, previous != snapshot else { return }
+        // A restored save can decrease individual counts. Only credit new highs.
+        let highWater = previous.combining(snapshot, using: max)
+        guard highWater != previous else { return }
+        let gains = highWater.combining(previous) { $0 - max(0, $1) }
+        let updated = account.progress.combining(gains) { earned, gain in
+            let sum = earned.addingReportingOverflow(gain)
+            return sum.overflow ? Int.max : sum.partialValue
         }
-        let updated = GameCenterProgressSnapshot(counters: counters)
         if allowBanners {
             for achievement in GameCenterAchievement.allCases
             where achievement.percentComplete(in: account.progress) < 100
@@ -47,9 +42,7 @@ struct GameCenterReportLedger: Codable, Equatable {
         }
         account.progress = updated
         accounts[playerID] = account
-        // A restored older save or replaced board proof can reduce a count.
-        // Recovering that old count must not earn the same progress twice.
-        lastObservedSnapshot = GameCenterProgressSnapshot(counters: observedHighWater)
+        lastObservedSnapshot = highWater
     }
 
     mutating func mergeRemoteAchievements(_ percentages: [String: Double], playerID: String) {

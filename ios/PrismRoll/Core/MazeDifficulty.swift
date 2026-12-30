@@ -65,10 +65,14 @@ struct MazeDifficulty: Sendable {
             && layout.cells.contains { $0.column == 0 }
             && layout.cells.contains { $0.row == size - 1 }
             && layout.cells.contains { $0.column == size - 1 }
-            && layout.topology.minimumSegments >= minimumSegments
-            && layout.topology.decisionStops >= minimumDecisions
-            && layout.topology.deadEnds >= minimumDeadEnds
-            && layout.topology.minimumRevisitedSteps >= minimumReturns
+            && accepts(layout.topology)
+    }
+
+    func accepts(_ topology: MazeTopology) -> Bool {
+        topology.minimumSegments >= minimumSegments
+            && topology.decisionStops >= minimumDecisions
+            && topology.deadEnds >= minimumDeadEnds
+            && topology.minimumRevisitedSteps >= minimumReturns
     }
 
     func score(_ layout: MazeLayout) -> Int {

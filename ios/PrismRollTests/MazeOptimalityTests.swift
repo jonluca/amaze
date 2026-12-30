@@ -145,12 +145,7 @@ final class MazeOptimalityTests: XCTestCase {
                 }) else { continue }
                 var detour = MazeRun(level: level)
                 detour.move(direction)
-                let reverse: MoveDirection = switch direction {
-                case .up: .down
-                case .down: .up
-                case .left: .right
-                case .right: .left
-                }
+                let reverse = direction.opposite
                 detour.move(reverse)
                 guard !detour.isComplete,
                       let route = MazeSolver.coveringRoute(openCells: cells, position: detour.position, painted: detour.painted)

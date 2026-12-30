@@ -6,6 +6,7 @@ import Combine
 final class GameCenterActivityCoordinator: NSObject, ObservableObject {
     @Published private(set) var pendingDestination: GameCenterActivityDestination?
     private var registered = false
+    private var isPlaying = false
     private var pendingActivity: AnyObject?
     private var activeActivity: AnyObject?
     private var activeDestination: GameCenterActivityDestination?
@@ -22,6 +23,7 @@ final class GameCenterActivityCoordinator: NSObject, ObservableObject {
         if authenticated {
             start()
         } else {
+            (pendingActivity as? GKGameActivity)?.end()
             pendingDestination = nil
             pendingActivity = nil
             finish()
@@ -48,10 +50,13 @@ final class GameCenterActivityCoordinator: NSObject, ObservableObject {
         pendingActivity = nil
         pendingDestination = nil
         pending.start()
+        isPlaying = true
     }
 
     func setPlaying(_ playing: Bool) {
-        guard #available(iOS 26.0, *), let activity = activeActivity as? GKGameActivity else { return }
+        guard #available(iOS 26.0, *), playing != isPlaying,
+              let activity = activeActivity as? GKGameActivity else { return }
+        isPlaying = playing
         if playing { activity.resume() } else { activity.pause() }
     }
 
@@ -68,6 +73,7 @@ final class GameCenterActivityCoordinator: NSObject, ObservableObject {
 
     func finish() {
         if #available(iOS 26.0, *), let activity = activeActivity as? GKGameActivity { activity.end() }
+        isPlaying = false
         activeActivity = nil
         activeDestination = nil
     }

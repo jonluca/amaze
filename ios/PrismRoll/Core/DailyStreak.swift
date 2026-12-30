@@ -17,7 +17,7 @@ struct DailyStreak: Codable, Equatable, Sendable {
         guard let lastDayID else { return 1 }
         guard let distance = DailyCalendar.dayDistance(from: lastDayID, to: date, calendar: calendar),
               distance > 0 else { return nil }
-        return distance == 1 ? count + 1 : 1
+        return distance == 1 ? min(max(0, count), Int.max - 1) + 1 : 1
     }
 
     @discardableResult

@@ -11,11 +11,6 @@ final class MazePaintEffects {
     private let splashRoots: [SCNNode]
     private let splashActions: [SCNAction]
     private let splashRemoval: SCNAction
-    private let celebrationRoot: SCNNode
-    private let celebrationActions: [SCNAction]
-    private let celebrationRemoval: SCNAction
-    private let ballCelebration: SCNAction
-    private weak var celebratingBall: SCNNode?
     private var nextSplash = 0
 
     // Explicit resources include inactive, unattached pool members, so the
@@ -35,14 +30,7 @@ final class MazePaintEffects {
         ring.ringSegmentCount = 24
         ring.pipeSegmentCount = 4
         ring.materials = [paint]
-        let colors = [UIColor.white, BallMaterialFactory.color(hex: "FFD46B"), BallMaterialFactory.color(hex: "66E5EC")]
-        let confettiMaterials = [paint] + colors.map { BallMaterialFactory.paint($0) }
-        let boxes = confettiMaterials.map { material -> SCNBox in
-            let box = SCNBox(width: 0.05, height: 0.035, length: 0.12, chamferRadius: 0.008)
-            box.materials = [material]
-            return box
-        }
-        geometries = (spheres as [SCNGeometry]) + [ring] + boxes
+        geometries = (spheres as [SCNGeometry]) + [ring]
 
         splashRoots = (0..<Self.splashCapacity).map { _ in
             let root = SCNNode()
@@ -72,32 +60,6 @@ final class MazePaintEffects {
                                                .group([.scale(to: 2.6, duration: 0.32), .fadeOut(duration: 0.32)])])
         splashActions = dropletActions + [rippleAction]
         splashRemoval = .sequence([.wait(duration: 0.345), .removeFromParentNode()])
-
-        let celebration = SCNNode()
-        celebration.name = "celebration"
-        celebration.castsShadow = false
-        var confettiActions: [SCNAction] = []
-        for index in 0..<34 {
-            let piece = SCNNode(geometry: boxes[index % boxes.count])
-            piece.castsShadow = false
-            celebration.addChildNode(piece)
-            let angle = Float(index) * 2.39996
-            let distance = Float(0.85 + Double(index % 5) * 0.23)
-            let target = SCNVector3(cos(angle) * distance, Float(1.3 + Double(index % 4) * 0.21), sin(angle) * distance)
-            let fly = SCNAction.move(to: target, duration: 0.7)
-            fly.timingMode = .easeOut
-            confettiActions.append(.sequence([.fadeIn(duration: 0.02),
-                                               .group([fly, .rotateBy(x: 4, y: 3, z: 5, duration: 0.9)]),
-                                               .fadeOut(duration: 0.3)]))
-        }
-        celebrationRoot = celebration
-        celebrationActions = confettiActions
-        celebrationRemoval = .sequence([.wait(duration: 1.22), .removeFromParentNode()])
-        let lift = SCNAction.moveBy(x: 0, y: 0.3, z: 0, duration: 0.2)
-        lift.timingMode = .easeOut
-        let land = SCNAction.moveBy(x: 0, y: -0.3, z: 0, duration: 0.25)
-        land.timingMode = .easeIn
-        ballCelebration = .sequence([lift, land])
     }
 
     func setTint(_ tint: UIColor) {
@@ -130,30 +92,8 @@ final class MazePaintEffects {
         SCNTransaction.commit()
     }
 
-    func celebrate(at cell: GridCell, level: MazeLevel, root board: SCNNode, ball: SCNNode) {
-        SCNTransaction.begin()
-        SCNTransaction.disableActions = true
-        clear(celebrationRoot)
-        celebratingBall?.removeAction(forKey: "celebrate")
-        celebratingBall = ball
-        celebrationRoot.position = MazeBoardBuilder.position(of: cell, in: level)
-        for (index, piece) in celebrationRoot.childNodes.enumerated() {
-            piece.position = SCNVector3(0, 0.3, 0)
-            piece.eulerAngles = SCNVector3Zero
-            piece.opacity = 0
-            piece.runAction(celebrationActions[index])
-        }
-        board.addChildNode(celebrationRoot)
-        celebrationRoot.runAction(celebrationRemoval)
-        ball.runAction(ballCelebration, forKey: "celebrate")
-        SCNTransaction.commit()
-    }
-
     func reset() {
         for root in splashRoots { clear(root) }
-        clear(celebrationRoot)
-        celebratingBall?.removeAction(forKey: "celebrate")
-        celebratingBall = nil
         nextSplash = 0
     }
 

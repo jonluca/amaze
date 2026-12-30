@@ -5,9 +5,7 @@ import XCTest
 @MainActor
 final class GamePendingCompletionTests: XCTestCase {
     func testNoncanonicalClassicPendingProofIsDiscardedBeforeVerification() throws {
-        let suite = "PrismRoll.GamePendingCompletionTests.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let level = MazeLevel.generate(number: 8, mode: .endless)
         let minimum = try XCTUnwrap(MazePerfectMoveCatalog.minimumMoves(for: level))
         let changedStart = try XCTUnwrap(level.openCells.sorted().first { $0 != level.start })

@@ -11,13 +11,14 @@ enum BallTrailTexture {
         format.scale = 1
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96), format: format)
-        var images = (0..<2).map { variant in
+        let palette = colors(for: style)
+        var images = palette.enumerated().map { variant, color in
             renderer.image { context in
-                draw(style, variant: variant, in: context.cgContext)
+                draw(style, color: color, variant: variant, in: context.cgContext)
             }
         }
         images.append(renderer.image { context in
-            wake(color: colors(for: style)[0], in: context.cgContext)
+            wake(color: palette[0], in: context.cgContext)
         })
         cache[style] = images
         return images
@@ -35,9 +36,7 @@ enum BallTrailTexture {
                                    endCenter: CGPoint(x: 48, y: 48), endRadius: 46, options: [])
     }
 
-    private static func draw(_ style: BallTrailStyle, variant: Int, in context: CGContext) {
-        let palette = colors(for: style)
-        let color = palette[variant]
+    private static func draw(_ style: BallTrailStyle, color: UIColor, variant: Int, in context: CGContext) {
         context.setLineCap(.round)
         context.setLineJoin(.round)
         context.setFillColor(color.cgColor)

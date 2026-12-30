@@ -1,5 +1,3 @@
-import Foundation
-
 enum GameplayReward: String {
     case hint, extraTime, extraMoves, skip
 

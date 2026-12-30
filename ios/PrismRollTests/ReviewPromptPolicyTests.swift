@@ -43,6 +43,16 @@ final class ReviewPromptPolicyTests: XCTestCase {
         XCTAssertEqual(policy.engagedDays, 3)
     }
 
+    func testCorruptCountersCannotOverflowOrTriggerAReview() throws {
+        let data = Data("""
+        {"engagedDays":\(Int.max),"requestedAt":[],"completionsAtLastRequest":\(Int.min)}
+        """.utf8)
+        var policy = try JSONDecoder().decode(ReviewPromptPolicy.self, from: data)
+        policy.recordEngagement(at: start)
+        XCTAssertEqual(policy.engagedDays, 365)
+        XCTAssertFalse(policy.isEligible(completedLevels: Int.max, at: start))
+    }
+
     private func day(_ offset: Int) -> Date { start.addingTimeInterval(Double(offset) * 86_400) }
 
     private func engagedPolicy() -> ReviewPromptPolicy {

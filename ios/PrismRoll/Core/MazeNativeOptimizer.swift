@@ -41,32 +41,25 @@ enum MazeNativeOptimizer {
         for cell in level.openCells { cells[cell.row * level.width + cell.column] = 1 }
         var initialPaint = [UInt8](repeating: 0, count: cells.count)
         for cell in painted { initialPaint[cell.row * level.width + cell.column] = 1 }
-        let hint = position == level.start ? level.solution.map(encode) : []
+        let directions = MazeSolver.directionOrder
+        let hint = position == level.start ? level.solution.map { UInt8(directions.firstIndex(of: $0)!) } : []
         guard hint.count <= Int(Int32.max) else { return .failure }
         var nativeRoute = [UInt8](repeating: 0, count: Int(PrismOptimizerMaximumRouteCount))
         let context = CallbackContext(isCancelled: isCancelled)
         // Native callbacks run synchronously on this solving thread. This keeps
         // Task cancellation attached to its original task throughout the call.
         let result = withExtendedLifetime(context) {
-            cells.withUnsafeBufferPointer { cells in
-                hint.withUnsafeBufferPointer { hint in
-                    nativeRoute.withUnsafeMutableBufferPointer { route in
-                        initialPaint.withUnsafeBufferPointer { paint in
-                            PrismOptimizerSolveState(
-                                Int32(level.width), Int32(level.height), cells.baseAddress,
-                                Int32(position.row * level.width + position.column), paint.baseAddress,
-                                hint.baseAddress, Int32(hint.count),
-                                { pointer in
-                                    guard let pointer else { return 1 }
-                                    let context = Unmanaged<CallbackContext>.fromOpaque(pointer).takeUnretainedValue()
-                                    return context.isCancelled() ? 1 : 0
-                                }, Unmanaged.passUnretained(context).toOpaque(),
-                                route.baseAddress, Int32(route.count)
-                            )
-                        }
-                    }
-                }
-            }
+            PrismOptimizerSolveState(
+                Int32(level.width), Int32(level.height), cells,
+                Int32(position.row * level.width + position.column), initialPaint,
+                hint, Int32(hint.count),
+                { pointer in
+                    guard let pointer else { return 1 }
+                    let context = Unmanaged<CallbackContext>.fromOpaque(pointer).takeUnretainedValue()
+                    return context.isCancelled() ? 1 : 0
+                }, Unmanaged.passUnretained(context).toOpaque(),
+                &nativeRoute, Int32(PrismOptimizerMaximumRouteCount)
+            )
         }
         guard !isCancelled() else { return .cancelled }
         switch result.status {
@@ -80,38 +73,15 @@ enum MazeNativeOptimizer {
 
         // Independently replay the C++ result through the actual game rules.
         // No native incumbent or numerical rounding alone can supply a target.
-        let route = nativeRoute.prefix(Int(result.route_count)).compactMap(decode)
-        guard route.count == Int(result.route_count) else { return .failure }
-        var cursor = position
-        var covered = painted
-        for (index, direction) in route.enumerated() {
-            if index.isMultiple(of: 128), isCancelled() { return .cancelled }
-            guard covered != level.openCells else { return .failure }
-            let cells = MazeSolver.path(from: cursor, direction: direction, in: level.openCells)
-            guard let destination = cells.last else { return .failure }
-            covered.formUnion(cells)
-            cursor = destination
+        var route: [MoveDirection] = []
+        route.reserveCapacity(Int(result.route_count))
+        for code in nativeRoute.prefix(Int(result.route_count)) {
+            guard Int(code) < directions.count else { return .failure }
+            route.append(directions[Int(code)])
         }
-        guard covered == level.openCells else { return .failure }
-        return .optimal(moves: route.count, route: route)
-    }
-
-    private static func encode(_ direction: MoveDirection) -> UInt8 {
-        switch direction {
-        case .up: 0
-        case .down: 1
-        case .left: 2
-        case .right: 3
-        }
-    }
-
-    private static func decode(_ direction: UInt8) -> MoveDirection? {
-        switch direction {
-        case 0: .up
-        case 1: .down
-        case 2: .left
-        case 3: .right
-        default: nil
-        }
+        let valid = MazeSolver.covers(route, from: position, painted: painted, in: level.openCells,
+                                      isCancelled: isCancelled)
+        guard !isCancelled() else { return .cancelled }
+        return valid ? .optimal(moves: route.count, route: route) : .failure
     }
 }

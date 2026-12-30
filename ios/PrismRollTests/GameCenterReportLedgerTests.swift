@@ -1,4 +1,3 @@
-#if canImport(UIKit)
 import XCTest
 @testable import PrismRoll
 
@@ -113,9 +112,7 @@ final class GameCenterReportLedgerTests: XCTestCase {
     }
 
     func testPersistenceRestoresQueuedProgressAndAcknowledgements() throws {
-        let suite = "GameCenterReportLedgerTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let persistence = GameCenterReportPersistence(defaults: defaults)
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 7))
@@ -166,10 +163,20 @@ final class GameCenterReportLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.accounts["first"]?.progress.perfectCompleted, 11)
     }
 
+    func testMixedCounterChangesSaturateOnlyTheOverflowingScore() {
+        var ledger = GameCenterReportLedger()
+        ledger.activate(playerID: "one", snapshot: .init(classicCompleted: Int.max, rushCompleted: 3))
+        ledger.activate(playerID: "two", snapshot: .empty)
+        ledger.activate(playerID: "one", snapshot: .init(rushCompleted: 10))
+        ledger.observe(.init(classicCompleted: 1, rushCompleted: 8, dailyCompleted: 2), playerID: "one", allowBanners: true)
+        ledger.observe(.init(rushCompleted: 11, dailyCompleted: 2), playerID: "one", allowBanners: true)
+        XCTAssertEqual(ledger.accounts["one"]?.progress, .init(classicCompleted: Int.max, rushCompleted: 4, dailyCompleted: 2))
+        XCTAssertEqual(ledger.accounts["two"]?.progress, .empty)
+    }
+
     private func drain(_ ledger: inout GameCenterReportLedger, player: String) {
         while let operation = ledger.nextOperation(playerID: player, allowBanners: false) {
             ledger.acknowledge(operation, playerID: player)
         }
     }
 }
-#endif

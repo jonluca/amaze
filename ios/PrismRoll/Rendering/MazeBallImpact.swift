@@ -8,22 +8,16 @@ struct MazeBallImpact {
     private var direction = SIMD2<Float>(1, 0)
     var isPlaying: Bool { elapsed < Self.duration }
 
-    private var compression: Float {
-        guard isPlaying else { return 0 }
+    var deformation: (scale: SIMD3<Float>, offset: SIMD3<Float>) {
+        guard isPlaying else { return (SIMD3(repeating: 1), .zero) }
         let progress = Float(elapsed / Self.duration)
-        return 0.22 * cos(progress * .pi * 2.4) * pow(1 - progress, 2)
-    }
-
-    var scale: SIMD3<Float> {
+        let compression = 0.22 * cos(progress * .pi * 2.4) * pow(1 - progress, 2)
         let along = 1 - compression
         let across = 1 / sqrt(along)
-        return abs(direction.x) > abs(direction.y)
+        let scale = abs(direction.x) > abs(direction.y)
             ? SIMD3(along, across, across) : SIMD3(across, across, along)
-    }
-
-    var offset: SIMD3<Float> {
         let press = max(0, compression) * 0.20
-        return SIMD3(direction.x * press, 0.405 * (scale.y - 1), direction.y * press)
+        return (scale, SIMD3(direction.x * press, 0.405 * (across - 1), direction.y * press))
     }
 
     mutating func begin(direction: SIMD2<Float>) {

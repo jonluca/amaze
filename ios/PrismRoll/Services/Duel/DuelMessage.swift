@@ -1,5 +1,3 @@
-import Foundation
-
 /// Reliable, bounded, versioned peer messages. No economy or account state is transmitted.
 enum DuelMessage: Codable, Sendable {
     case hello(version: Int)

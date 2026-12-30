@@ -5,9 +5,7 @@ import XCTest
 @MainActor
 final class SharedChallengeSessionTests: XCTestCase {
     func testSolvingLockedSharedPuzzlePreservesSoloDailyAndCurrencyAcrossRelaunch() throws {
-        let suite = "SharedChallengeTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let store = GameStore(defaults: defaults, completionVerifier: { _ in .undetermined })
         store.move(store.run.level.solution[0])
         let solo = store.run
@@ -46,9 +44,7 @@ final class SharedChallengeSessionTests: XCTestCase {
     }
 
     func testSharedPresentationPausesAndRestoresExistingTimeRushClock() throws {
-        let suite = "SharedChallengeClockTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         var uptime: TimeInterval = 100
         let store = GameStore(defaults: defaults, uptime: { uptime }, completionVerifier: { _ in .undetermined })
         store.switchMode(.timed)
@@ -71,9 +67,7 @@ final class SharedChallengeSessionTests: XCTestCase {
     }
 
     func testReviewStorePersistsConsumedRequestAcrossInstances() throws {
-        let suite = "ReviewPromptTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeGameDefaults()
         let start = Date(timeIntervalSince1970: 1_780_000_000)
         let prompts = ReviewPromptStore(defaults: defaults)
         for day in 0..<3 { prompts.recordEngagement(at: start.addingTimeInterval(Double(day) * 86_400)) }

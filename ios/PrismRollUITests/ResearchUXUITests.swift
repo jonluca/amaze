@@ -21,7 +21,7 @@ final class ResearchUXUITests: XCTestCase {
         app.navigationBars["Settings"].buttons["Done"].tap()
 
         app.buttons["reward_hint"].tap()
-        swipe(app.otherElements["mazeBoard"], hintDirection(app))
+        app.otherElements["mazeBoard"].followHint(app.staticTexts["playInstructions"].label)
         XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
         app.terminate()
         app.launchArguments = ["--no-ads"]
@@ -46,7 +46,7 @@ final class ResearchUXUITests: XCTestCase {
         app.segmentedControls["modePicker"].buttons["Time Rush"].tap()
         app.buttons["reward_hint"].tap()
         let board = app.otherElements["mazeBoard"]
-        swipe(board, hintDirection(app))
+        board.followHint(app.staticTexts["playInstructions"].label)
         let paintedBoard = board.value as? String
         let stage = app.staticTexts["timeRushStage"].label
         let beforeShop = remainingSeconds(app)
@@ -88,8 +88,7 @@ final class ResearchUXUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["hideTutorial"].exists)
         app.buttons["reward_hint"].tap()
-        let direction = hintDirection(app)
-        swipe(app.otherElements["mazeBoard"], direction)
+        app.otherElements["mazeBoard"].followHint(app.staticTexts["playInstructions"].label)
         XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
         XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertFalse(app.buttons["reward_skip"].exists)
@@ -111,7 +110,7 @@ final class ResearchUXUITests: XCTestCase {
         app.segmentedControls["modePicker"].buttons["Time Rush"].tap()
         app.buttons["reward_hint"].tap()
         let board = app.otherElements["mazeBoard"]
-        swipe(board, hintDirection(app))
+        board.followHint(app.staticTexts["playInstructions"].label)
         let paintedBoard = board.value as? String
         let stage = app.staticTexts["timeRushStage"].label
         let beforeSettings = remainingSeconds(app)
@@ -147,7 +146,9 @@ final class ResearchUXUITests: XCTestCase {
         let app = launch()
         app.buttons["hideTutorial"].tap()
         app.buttons["reward_hint"].tap()
-        let direction = hintDirection(app)
+        let hint = app.staticTexts["playInstructions"].label
+        XCTAssertTrue(hint.hasPrefix("Swipe "))
+        let direction = hint.dropFirst(6)
         app.buttons["Settings"].tap()
         let toggle = app.switches["directionButtonsToggle"]
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
@@ -177,55 +178,15 @@ final class ResearchUXUITests: XCTestCase {
 
     @MainActor
     private func launch() -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["--uitesting"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        let app = launchGame()
         XCTAssertFalse(app.buttons["pauseGame"].exists)
         XCTAssertFalse(app.progressIndicators["Maze painted"].exists)
         return app
     }
 
     @MainActor
-    private func remainingSeconds(_ app: XCUIApplication) -> Int {
-        let text = app.staticTexts["timeRemaining"].label
-        let parts = text.split(separator: ":")
-        guard parts.count == 2, let minutes = Int(parts[0]), let seconds = Int(parts[1]) else {
-            XCTFail("Unexpected timer text: \(text)")
-            return 0
-        }
-        return minutes * 60 + seconds
-    }
-
-    @MainActor
     private func visibleControls(_ app: XCUIApplication) -> XCUIElement? {
         let controls = app.scrollViews["accessiblePlayControls"]
         return controls.exists ? controls : nil
-    }
-
-    @MainActor
-    private func hintDirection(_ app: XCUIApplication) -> String {
-        let instruction = app.staticTexts["playInstructions"].label
-        XCTAssertTrue(instruction.hasPrefix("Swipe "))
-        return String(instruction.dropFirst(6))
-    }
-
-    @MainActor
-    private func swipe(_ board: XCUIElement, _ direction: String) {
-        switch direction {
-        case "up": board.swipeUp(velocity: .fast)
-        case "down": board.swipeDown(velocity: .fast)
-        case "left": board.swipeLeft(velocity: .fast)
-        case "right": board.swipeRight(velocity: .fast)
-        default: XCTFail("Missing direction: \(direction)")
-        }
-    }
-
-    @MainActor
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

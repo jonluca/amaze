@@ -1,4 +1,3 @@
-#if canImport(UIKit) || DUEL_STANDALONE_TESTS
 import Foundation
 import XCTest
 @testable import PrismRoll
@@ -41,6 +40,20 @@ final class DuelHandshakeTests: XCTestCase {
         XCTAssertTrue(handshake.isCompatible)
     }
 
+    func testProgressIsBoundedToAnActiveRoundAndKnownBoard() {
+        var session = DuelSession(id: "match", seed: 1, localID: "a", opponentID: "b", hostID: "a")
+        XCTAssertFalse(session.accepts(painted: 1, total: 4, moves: 0))
+        session.started = true
+        XCTAssertTrue(session.accepts(painted: 1, total: 4, moves: 0))
+        session.total = 4
+        XCTAssertFalse(session.accepts(painted: 1, total: 0, moves: 0))
+        XCTAssertFalse(session.accepts(painted: 5, total: 4, moves: 1))
+        XCTAssertFalse(session.accepts(painted: 4, total: 5, moves: 1))
+        XCTAssertFalse(session.accepts(painted: 4, total: 4, moves: -1))
+        session.winnerID = "a"
+        XCTAssertFalse(session.accepts(painted: 4, total: 4, moves: 3))
+    }
+
     func testNewMatchCannotInheritPreviousCompatibility() {
         var handshake = DuelHandshake()
         XCTAssertTrue(handshake.accepts(.hello(version: DuelHandshake.version)))
@@ -53,4 +66,3 @@ final class DuelHandshakeTests: XCTestCase {
         XCTAssertFalse(handshake.accepts(.finish(id: "match")))
     }
 }
-#endif

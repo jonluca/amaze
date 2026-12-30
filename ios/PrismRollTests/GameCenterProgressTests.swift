@@ -19,7 +19,10 @@ final class GameCenterProgressTests: XCTestCase {
         """)
         XCTAssertEqual(GameCenterProgressSnapshot(progress: progress),
                        GameCenterProgressSnapshot(classicCompleted: 2, limitedCompleted: 1, rushCompleted: 1))
-        XCTAssertEqual(progress.completedLevelNumbers(in: .endless), [2, 9])
+        XCTAssertTrue(progress.hasCompleted(number: 2, mode: .endless))
+        XCTAssertTrue(progress.hasCompleted(number: 9, mode: .endless))
+        XCTAssertFalse(progress.hasCompleted(number: 3, mode: .endless))
+        XCTAssertEqual(progress.completedLevelCount(in: .timed), 1, "A stage cannot earn a second round for milestones")
     }
 
     func testReplaysRemainOneCompletionAndPerfectEvidenceArrivesIndependently() throws {
@@ -111,8 +114,8 @@ final class GameCenterProgressTests: XCTestCase {
         XCTAssertEqual(GameCenterAchievement.coins100.percentComplete(in: snapshot), 20)
         XCTAssertEqual(GameCenterAchievement.firstMaze.percentComplete(in: snapshot), 100)
 
-        let enormous = GameCenterProgressSnapshot(counters: snapshot.counters.mapValues { _ in Int.max })
-        let negative = GameCenterProgressSnapshot(counters: snapshot.counters.mapValues { _ in -1 })
+        let enormous = snapshot.combining(.empty) { _, _ in Int.max }
+        let negative = snapshot.combining(.empty) { _, _ in -1 }
         for achievement in GameCenterAchievement.allCases {
             XCTAssertEqual(achievement.percentComplete(in: enormous), 100)
             XCTAssertEqual(achievement.percentComplete(in: negative), 0)
@@ -133,7 +136,8 @@ final class GameCenterProgressTests: XCTestCase {
         XCTAssertEqual(GameCenterLeaderboard.allCases.map(\.id),
                        ["classic_completed", "perfect_completed", "limited_completed", "rush_completed", "daily_completed"]
                         .map { "com.jonluca.prismroll.leaderboard.\($0)" })
-        XCTAssertEqual(GameCenterProgressSnapshot(counters: snapshot.counters), snapshot)
+        XCTAssertEqual(snapshot.combining(.empty, using: +), snapshot)
+        XCTAssertEqual(GameCenterProgressSnapshot.empty.combining(snapshot, using: +), snapshot)
         XCTAssertEqual(try JSONDecoder().decode(GameCenterProgressSnapshot.self, from: JSONEncoder().encode(snapshot)), snapshot)
     }
 

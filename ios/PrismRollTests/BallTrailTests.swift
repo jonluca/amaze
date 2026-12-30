@@ -23,13 +23,13 @@ final class BallTrailTests: XCTestCase {
     }
 
     func testTrailEmitsOnAlreadyPaintedRevisitsAndDrainsWhileBallIsIdle() async throws {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
         let runID = UUID()
         var run = MazeRun(level: trailLevel())
-        await prepare(renderer, run: run, runID: runID)
+        await prepareRenderer(renderer, run: run, runID: runID)
 
-        move(.right, run: &run, renderer: renderer, runID: runID)
+        renderMove(.right, run: &run, renderer: renderer, runID: runID)
         for _ in 0..<4 { renderer.advance(by: 1.0 / 60) }
         XCTAssertFalse(visibleParticles(in: renderer.scene.rootNode).isEmpty)
         for _ in 0..<150 { renderer.advance(by: 1.0 / 60) }
@@ -38,7 +38,7 @@ final class BallTrailTests: XCTestCase {
                       "Particles must keep aging after movement finishes")
 
         let painted = renderer.renderedPainted
-        move(.left, run: &run, renderer: renderer, runID: runID)
+        renderMove(.left, run: &run, renderer: renderer, runID: runID)
         for _ in 0..<4 { renderer.advance(by: 1.0 / 60) }
         XCTAssertEqual(renderer.renderedPainted, painted)
         XCTAssertFalse(visibleParticles(in: renderer.scene.rootNode).isEmpty,
@@ -48,16 +48,16 @@ final class BallTrailTests: XCTestCase {
     }
 
     func testReplaySkinChangeAndStopClearExistingTrail() async throws {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
         var runID = UUID()
         var run = MazeRun(level: trailLevel())
-        await prepare(renderer, run: run, runID: runID)
-        move(.right, run: &run, renderer: renderer, runID: runID)
+        await prepareRenderer(renderer, run: run, runID: runID)
+        renderMove(.right, run: &run, renderer: renderer, runID: runID)
         renderer.advance(by: 1.0 / 30)
         XCTAssertFalse(visibleParticles(in: renderer.scene.rootNode).isEmpty)
 
-        await prepare(renderer, run: run, runID: runID, skin: BallSkin.catalog[4])
+        await prepareRenderer(renderer, run: run, runID: runID, skin: BallSkin.catalog[4])
         XCTAssertTrue(visibleParticles(in: renderer.scene.rootNode).isEmpty,
                       "Changing balls must discard the previous ball's particles")
         renderer.advance(by: 1.0 / 30)
@@ -65,10 +65,10 @@ final class BallTrailTests: XCTestCase {
 
         run = MazeRun(level: run.level)
         runID = UUID()
-        await prepare(renderer, run: run, runID: runID, skin: BallSkin.catalog[4])
+        await prepareRenderer(renderer, run: run, runID: runID, skin: BallSkin.catalog[4])
         XCTAssertEqual(renderer.pendingMoveCount, 0)
         XCTAssertTrue(visibleParticles(in: renderer.scene.rootNode).isEmpty)
-        move(.right, run: &run, renderer: renderer, runID: runID)
+        renderMove(.right, run: &run, renderer: renderer, runID: runID)
         renderer.advance(by: 1.0 / 30)
         XCTAssertFalse(visibleParticles(in: renderer.scene.rootNode).isEmpty)
         renderer.stop()
@@ -76,34 +76,34 @@ final class BallTrailTests: XCTestCase {
     }
 
     func testReduceMotionClearsCurrentTrailAndSuppressesNewParticlesUntilDisabled() async {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
         let runID = UUID()
         var run = MazeRun(level: trailLevel())
-        await prepare(renderer, run: run, runID: runID)
-        move(.right, run: &run, renderer: renderer, runID: runID)
+        await prepareRenderer(renderer, run: run, runID: runID)
+        renderMove(.right, run: &run, renderer: renderer, runID: runID)
         renderer.advance(by: 1.0 / 30)
         XCTAssertFalse(visibleParticles(in: renderer.scene.rootNode).isEmpty)
 
         renderer.setReduceMotion(true)
         XCTAssertTrue(visibleParticles(in: renderer.scene.rootNode).isEmpty)
-        move(.left, run: &run, renderer: renderer, runID: runID)
+        renderMove(.left, run: &run, renderer: renderer, runID: runID)
         renderer.advance(by: 1.0 / 30)
         XCTAssertEqual(renderer.pendingMoveCount, 0)
         XCTAssertTrue(visibleParticles(in: renderer.scene.rootNode).isEmpty)
 
         renderer.setReduceMotion(false)
-        move(.right, run: &run, renderer: renderer, runID: runID)
+        renderMove(.right, run: &run, renderer: renderer, runID: runID)
         renderer.advance(by: 1.0 / 30)
         XCTAssertFalse(visibleParticles(in: renderer.scene.rootNode).isEmpty)
     }
 
     func testRapidQueuedTurnsLeaveParticlesOnlyAlongTraversedCorridors() async throws {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
         let level = trailLevel(width: 9, height: 7)
         let runID = UUID()
-        await prepare(renderer, run: MazeRun(level: level), runID: runID)
+        await prepareRenderer(renderer, run: MazeRun(level: level), runID: runID)
         var position = level.start
         var painted: Set<GridCell> = [position]
         let directions: [MoveDirection] = [.right, .down, .left, .up]
@@ -140,6 +140,8 @@ final class BallTrailTests: XCTestCase {
             XCTAssertFalse(prepared.isEmpty, "Particle geometry should be prepared before the first moving frame")
             let level = trailLevel(width: 9, height: 7)
             let root = SCNNode()
+            effects.emit(from: .zero, segments: [SIMD2(0.001, 0)], level: level, root: root, interval: 1.0 / 120)
+            XCTAssertTrue(root.childNodes.isEmpty, "A sub-spacing move should leave the hidden pool detached")
             let corners: [SIMD2<Float>] = [SIMD2(8, 0), SIMD2(0, 6), SIMD2(-8, 0), SIMD2(0, -6)]
             let segments = (0..<80).map { corners[$0 % 4] }
             effects.emit(from: .zero, segments: segments, level: level, root: root, interval: 1.0 / 120)
@@ -205,23 +207,15 @@ final class BallTrailTests: XCTestCase {
         let viewport = CGSize(width: cellSize.width, height: cellSize.height - 36)
         var previews: [(String, UIImage)] = []
         for skin in BallSkin.catalog {
-            let renderer = MazeSceneRenderer()
+            let renderer = animatedRenderer()
             let runID = UUID()
             var run = MazeRun(level: trailLevel(width: 7, height: 5))
-            await prepare(renderer, run: run, runID: runID, skin: skin)
+            await prepareRenderer(renderer, run: run, runID: runID, skin: skin)
             renderer.resize(to: viewport)
-            move(.right, run: &run, renderer: renderer, runID: runID)
+            renderMove(.right, run: &run, renderer: renderer, runID: runID)
             for _ in 0..<10 { renderer.advance(by: 1.0 / 120) }
             XCTAssertFalse(visibleParticles(in: renderer.scene.rootNode).isEmpty, skin.name)
-            let snapshotter = SCNRenderer(device: nil, options: nil)
-            snapshotter.scene = renderer.scene
-            snapshotter.pointOfView = renderer.cameraNode
-            let prepared = await withCheckedContinuation { continuation in
-                snapshotter.prepare(renderer.preparationResources) { success in
-                    continuation.resume(returning: success)
-                }
-            }
-            XCTAssertTrue(prepared, "SceneKit could not prepare \(skin.name) for its snapshot")
+            let snapshotter = await snapshotter(for: renderer)
             let snapshot = snapshotter.snapshot(atTime: 1, with: viewport, antialiasingMode: .multisampling4X)
             SnapshotAssertions.assertImage(snapshot, named: skin.id)
             previews.append((skin.name, snapshot))
@@ -252,26 +246,6 @@ final class BallTrailTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("prismroll-ball-trails.png")
         try XCTUnwrap(montage.pngData()).write(to: url)
         print("PRISM_BALL_TRAILS_MONTAGE=\(url.path)")
-    }
-
-    private func prepare(_ renderer: MazeSceneRenderer, run: MazeRun, runID: UUID,
-                         skin: BallSkin = BallSkin.catalog[0]) async {
-        renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
-        let ready = expectation(description: "\(skin.name) materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: run.level, position: run.position, painted: run.painted, skin: skin,
-                        isComplete: run.isComplete, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
-        renderer.onResourcesReady = nil
-    }
-
-    private func move(_ direction: MoveDirection, run: inout MazeRun, renderer: MazeSceneRenderer, runID: UUID) {
-        let start = run.position
-        let path = run.move(direction)
-        XCTAssertFalse(path.isEmpty)
-        renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                       painted: run.painted, isComplete: run.isComplete, moves: run.moves))
     }
 
     private func particles(in root: SCNNode) -> [SCNNode] {

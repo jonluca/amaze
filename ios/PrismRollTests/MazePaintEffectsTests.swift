@@ -31,52 +31,40 @@ final class MazePaintEffectsTests: XCTestCase {
         }
         XCTAssertEqual(encounteredNodes.count, MazePaintEffects.splashCapacity * 6,
                        "A burst should reuse the same effect nodes")
-        XCTAssertEqual(resources.count, 8)
-        XCTAssertEqual(preparedGeometry.count, 8)
-        XCTAssertEqual(preparedMaterials.count, 4)
+        XCTAssertEqual(resources.count, 4)
+        XCTAssertEqual(preparedGeometry.count, 4)
+        XCTAssertEqual(preparedMaterials.count, 1)
         XCTAssertEqual(Set(effects.preparationResources.compactMap { $0 as? SCNGeometry }.map(ObjectIdentifier.init)), preparedGeometry)
-        print("PRISM_EFFECT_POOL splashes=300 meshNodes=74 geometries=\(preparedGeometry.count) materials=\(preparedMaterials.count) hotPathGeometryAllocations=0")
+        print("PRISM_EFFECT_POOL splashes=300 meshNodes=40 geometries=\(preparedGeometry.count) materials=\(preparedMaterials.count) hotPathGeometryAllocations=0")
         effects.reset()
     }
 
-    func testRepeatedCelebrationReusesEveryPieceAndPreparedMaterial() throws {
+    func testRecyclingAnActiveSplashRestartsTheOriginalNodes() throws {
         let effects = MazePaintEffects()
         let level = MazeLevel.generate(number: 1, mode: .endless)
         let board = SCNNode()
-        let ball = SCNNode()
-        effects.celebrate(at: level.start, level: level, root: board, ball: ball)
-        let celebration = try XCTUnwrap(board.childNode(withName: "celebration", recursively: false))
-        let originalPieces = Set(celebration.childNodes.map(ObjectIdentifier.init))
-        let resources = Set(effects.preparationResources.compactMap { $0 as? SCNGeometry }.map(ObjectIdentifier.init))
-        XCTAssertEqual(originalPieces.count, 34)
-        for _ in 0..<20 {
-            effects.celebrate(at: level.start, level: level, root: board, ball: ball)
-            XCTAssertEqual(board.childNodes.count, 1)
-            XCTAssertTrue(board.childNodes[0] === celebration)
-            XCTAssertEqual(Set(celebration.childNodes.map(ObjectIdentifier.init)), originalPieces)
-            for piece in celebration.childNodes {
-                XCTAssertTrue(resources.contains(ObjectIdentifier(try XCTUnwrap(piece.geometry))))
-                XCTAssertFalse(piece.castsShadow)
-            }
+        effects.splash(at: level.start, level: level, root: board)
+        let first = try XCTUnwrap(board.childNodes.first)
+        let next = try XCTUnwrap(level.openCells.first { $0 != level.start })
+        for _ in 0..<MazePaintEffects.splashCapacity {
+            effects.splash(at: next, level: level, root: board)
         }
-        effects.reset()
-        XCTAssertTrue(board.childNodes.isEmpty)
-        XCTAssertNil(ball.action(forKey: "celebrate"))
+        let center = MazeBoardBuilder.position(of: next, in: level)
+        XCTAssertTrue(board.childNodes.last === first)
+        XCTAssertEqual(first.position.x, center.x)
+        XCTAssertEqual(first.position.z, center.z)
+        XCTAssertTrue(first.childNodes.allSatisfy(\.hasActions))
     }
 
     func testResetCancelsDetachedActionsAndReusesPoolOnNewBoardWithNewTint() throws {
         let effects = MazePaintEffects(tint: .systemPink)
         let oldLevel = MazeLevel.generate(number: 1, mode: .endless)
         let oldBoard = SCNNode()
-        let ball = SCNNode()
         effects.splash(at: oldLevel.start, level: oldLevel, root: oldBoard)
         let firstSplash = try XCTUnwrap(oldBoard.childNode(withName: "paint-effect", recursively: false))
-        effects.celebrate(at: oldLevel.start, level: oldLevel, root: oldBoard, ball: ball)
         let previousRoots = oldBoard.childNodes
-        XCTAssertNotNil(ball.action(forKey: "celebrate"))
         effects.reset()
         XCTAssertTrue(oldBoard.childNodes.isEmpty)
-        XCTAssertNil(ball.action(forKey: "celebrate"))
         for root in previousRoots {
             XCTAssertNil(root.parent)
             XCTAssertFalse(root.hasActions)
@@ -104,8 +92,8 @@ final class MazePaintEffectsTests: XCTestCase {
         let renderer = MazeSceneRenderer()
         XCTAssertTrue((renderer.preparationResources.first as? SCNScene) === renderer.scene)
         let geometries = renderer.preparationResources.compactMap { $0 as? SCNGeometry }
-        XCTAssertEqual(geometries.count, 8, "Scene preparation must include unattached effect resources")
-        XCTAssertFalse(renderer.scene.rootNode.childNodes.contains { $0.name == "paint-effect" || $0.name == "celebration" })
+        XCTAssertEqual(geometries.count, 7, "Prepare four splash meshes and three completion coin meshes")
+        XCTAssertFalse(renderer.scene.rootNode.childNodes.contains { $0.name == "paint-effect" || $0.name == "completion-coins" })
         renderer.stop()
     }
 }

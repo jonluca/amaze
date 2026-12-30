@@ -31,13 +31,15 @@ struct MazeSolver {
     static func traverse(
         from position: GridCell, direction: MoveDirection, enter: (GridCell) -> Bool
     ) -> GridCell? {
-        var cursor = position.neighbor(in: direction)
-        var destination: GridCell?
-        while enter(cursor) {
-            destination = cursor
-            cursor = cursor.neighbor(in: direction)
+        var cursor = position
+        while true {
+            let (row, rowOverflow) = cursor.row.addingReportingOverflow(direction.rowDelta)
+            let (column, columnOverflow) = cursor.column.addingReportingOverflow(direction.columnDelta)
+            let cell = GridCell(row: row, column: column)
+            guard !rowOverflow, !columnOverflow, enter(cell) else { break }
+            cursor = cell
         }
-        return destination
+        return cursor == position ? nil : cursor
     }
 
     /// Keep the mutually reachable stops whose slides cover the most tiles.
@@ -51,7 +53,7 @@ struct MazeSolver {
     static func isFullyPlayable(openCells: Set<GridCell>, start: GridCell) -> Bool {
         guard openCells.count > 1, openCells.contains(start),
               let graph = MazeSlideGraph(openCells) else { return false }
-        return graph.region(from: start.row * 16 + start.column)?.mask == graph.open
+        return graph.region(from: start.maskIndex)?.mask == graph.open
     }
 
     /// A deterministic covering route; each BFS segment reaches at least one new tile.
@@ -62,41 +64,59 @@ struct MazeSolver {
         painted: Set<GridCell>
     ) -> [MoveDirection]? {
         guard openCells.contains(position), painted.isSubset(of: openCells) else { return nil }
+        let covered = painted.union([position])
+        if covered.count == openCells.count { return [] }
+        if let graph = MazeSlideGraph(openCells), let initial = MazeRouteState(position: position, painted: covered) {
+            return MazeRoutePlanner.greedyRoute(graph: graph, from: initial)
+        }
+        // Older saves can have coordinates outside the numbered 16×16 catalog.
+        var painted = covered
         var cursor = position
-        var covered = painted.union([position])
         var solution: [MoveDirection] = []
-        var cache: [GridCell: [MazeSlide]] = [:]
-        while covered.count < openCells.count {
-            var queue: [(cell: GridCell, route: [MoveDirection])] = [(cursor, [])]
+        while painted.count < openCells.count {
+            var queue: [(GridCell, [MoveDirection])] = [(cursor, [])]
             var visited: Set<GridCell> = [cursor]
             var index = 0
-            var found: [MoveDirection]?
-            while index < queue.count && found == nil {
-                let item = queue[index]
+            search: while index < queue.count {
+                let (cell, prefix) = queue[index]
                 index += 1
-                let moves = cache[item.cell] ?? slides(from: item.cell, in: openCells)
-                cache[item.cell] = moves
-                for slide in moves {
-                    let route = item.route + [slide.direction]
-                    if slide.cells.contains(where: { !covered.contains($0) }) {
-                        found = route
-                        break
+                for slide in slides(from: cell, in: openCells) {
+                    if slide.cells.contains(where: { !painted.contains($0) }) {
+                        solution += prefix
+                        solution.append(slide.direction)
+                        painted.formUnion(slide.cells)
+                        cursor = slide.destination
+                        break search
                     }
                     if visited.insert(slide.destination).inserted {
-                        queue.append((slide.destination, route))
+                        queue.append((slide.destination, prefix + [slide.direction]))
                     }
                 }
+                if index == queue.count { return nil }
             }
-            guard let route = found else { return nil }
-            for direction in route {
-                let cells = path(from: cursor, direction: direction, in: openCells)
-                guard let destination = cells.last else { return nil }
-                covered.formUnion(cells)
-                cursor = destination
-            }
-            solution.append(contentsOf: route)
         }
         return solution
+    }
+
+    /// Reject blocked swipes and directions after the last open cell is covered.
+    static func covers(
+        _ route: [MoveDirection], from position: GridCell, painted: Set<GridCell>, in open: Set<GridCell>,
+        isCancelled: () -> Bool = { false }
+    ) -> Bool {
+        guard open.contains(position), painted.contains(position) else { return false }
+        var cursor = position
+        var covered = painted
+        for (index, direction) in route.enumerated() {
+            if index.isMultiple(of: 128), isCancelled() { return false }
+            guard covered.count < open.count,
+                  let stop = traverse(from: cursor, direction: direction, enter: { cell in
+                      guard open.contains(cell) else { return false }
+                      covered.insert(cell)
+                      return true
+                  }) else { return false }
+            cursor = stop
+        }
+        return covered == open
     }
 }
 
@@ -106,27 +126,21 @@ struct MazeRouteState: Hashable, Sendable {
     private(set) var painted: SIMD4<UInt64>
 
     init?(position: GridCell, painted: Set<GridCell>) {
-        guard let mask = Self.mask(for: painted) else { return nil }
+        guard (0..<16).contains(position.row), (0..<16).contains(position.column),
+              let mask = Self.mask(for: painted) else { return nil }
         self.position = position
         self.painted = mask
     }
 
     static func mask(for cells: Set<GridCell>, width: Int = 16, height: Int = 16) -> SIMD4<UInt64>? {
         guard (1...16).contains(width), (1...16).contains(height) else { return nil }
-        var words: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+        var words = SIMD4<UInt64>.zero
         for cell in cells {
             guard (0..<height).contains(cell.row), (0..<width).contains(cell.column) else { return nil }
-            let index = cell.row * 16 + cell.column
-            let bit = UInt64(1) << (index % 64)
-            switch index / 64 {
-            case 0: words.0 |= bit
-            case 1: words.1 |= bit
-            case 2: words.2 |= bit
-            case 3: words.3 |= bit
-            default: return nil
-            }
+            let index = cell.maskIndex
+            words[index / 64] |= UInt64(1) << (index % 64)
         }
-        return SIMD4(words.0, words.1, words.2, words.3)
+        return words
     }
 
     static func cellCount(in mask: SIMD4<UInt64>) -> Int {
@@ -149,7 +163,7 @@ struct MazeRouteState: Hashable, Sendable {
     mutating func advance(_ direction: MoveDirection, in open: SIMD4<UInt64>) -> Bool {
         let destination = MazeSolver.traverse(from: position, direction: direction) { cell in
             guard (0..<16).contains(cell.row), (0..<16).contains(cell.column) else { return false }
-            let index = cell.row * 16 + cell.column
+            let index = cell.maskIndex
             let bit = UInt64(1) << (index % 64)
             guard open[index / 64] & bit != 0 else { return false }
             painted[index / 64] |= bit

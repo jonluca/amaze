@@ -20,6 +20,7 @@ struct PlayView: View {
             let compact = geometry.size.height < 570
             let renderRunID = store.runID
             let renderInputID = store.inputID
+            let presentingResult = showsAward || hasResult
             Group {
                 if dynamicTypeSize.isAccessibilitySize || (compact && (dynamicTypeSize >= .xxLarge || store.progress.directionButtonsEnabled)) {
                     VStack(spacing: 0) {
@@ -54,26 +55,19 @@ struct PlayView: View {
             }
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .allowsHitTesting(!hasResult && !showsAward)
-            .accessibilityHidden(hasResult || showsAward)
+            .allowsHitTesting(!presentingResult)
+            .accessibilityHidden(presentingResult)
             .overlay {
-                if showsAward {
+                if presentingResult {
                     ZStack {
-                        Palette.background.opacity(0.35)
+                        Palette.background.opacity(showsAward ? 0.35 : 0.8)
                         ScrollView {
-                            PerfectSolveAward(moves: store.run.moves)
-                                .padding(20)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .defaultScrollAnchor(.center)
-                    }
-                } else if hasResult {
-                    ZStack {
-                        Palette.background.opacity(0.8)
-                        ScrollView {
-                            CompletionView().padding(20)
-                                .frame(maxWidth: .infinity)
+                            Group {
+                                if showsAward { PerfectSolveAward(moves: store.run.moves) }
+                                else { CompletionView() }
+                            }
+                            .padding(20)
+                            .frame(maxWidth: .infinity)
                         }
                         .scrollBounceBehavior(.basedOnSize)
                         .defaultScrollAnchor(.center)
@@ -192,7 +186,6 @@ struct PlayView: View {
 
     @MainActor
     private func presentCompletion(for runID: UUID) async {
-        let finishedRun = store.run
         // Native proofs have no time cutoff. Celebrate one that's ready while
         // allowing pending proofs to update saved crowns after the next level.
         let result = store.completedRunOptimalityIfReady(for: runID)
@@ -201,7 +194,7 @@ struct PlayView: View {
             awardRunID = runID
             if voiceOverEnabled {
                 UIAccessibility.post(notification: .announcement,
-                                     argument: "Perfect solve. \(finishedRun.moves) moves. Best possible.")
+                                     argument: "Perfect solve. \(store.run.moves) moves. Best possible.")
             }
             // This is the visible celebration interval, after the final roll.
             // Returning from a menu gives the player the full reveal again.

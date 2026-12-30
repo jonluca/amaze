@@ -23,8 +23,7 @@ final class SharedChallengeSession: ObservableObject {
         let previousMoves = run.moves
         let path = run.move(direction, recomputeFallbackHint: false)
         guard !path.isEmpty else { return }
-        moveEvents.send(GameMoveEvent(runID: runID, start: start, path: path, position: run.position,
-                                     painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+        moveEvents.send(GameMoveEvent(runID: runID, start: start, path: path, run: run))
         if previousMoves == 0 { analytics.record("challenge_started", parameters: [:]) }
         if run.isComplete {
             analytics.record("challenge_completed", parameters: ["moves": run.moves])

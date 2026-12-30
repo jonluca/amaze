@@ -105,6 +105,12 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(all_summary["opt_in_rows"][0]["rate_in_row"], 0.5)
         self.assertIsNone(summary["opt_in_rate"])
 
+    def test_duplicate_columns_and_ambiguous_dates_cannot_replace_a_partition(self):
+        for text in ("Date\tApp Apple Identifier\tDate\n2026-09-17\t6809253424\t2026-09-18\n",
+                     "Date\tApp Apple Identifier\n20260918\t6809253424\n"):
+            with self.assertRaises(ValueError):
+                c.parse_rows(text.encode(), c.APP_ID)
+
     def test_wrong_app_and_malformed_data_rejected(self):
         with self.assertRaises(ValueError):
             c.parse_rows(b"Date\tApp Apple Identifier\n2026-09-18\twrong\n", c.APP_ID)
@@ -132,7 +138,7 @@ class FakeAsc:
         if args[:2] == ["instances", "view"]:
             return {"data": {"attributes": {"granularity": "DAILY", "processingDate": "2026-09-19"}}}
         if args[:2] == ["instances", "links"]:
-            return {"data": [{"id": "segment-a"}, {"id": "segment-b"}]}
+            return {"data": [{"id": "segment-a"}, {"id": "segment-b"}, {"id": "segment-a"}]}
         if args[0] == "download":
             path = Path(args[args.index("--output") + 1])
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,6 +167,13 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(FakeAsc.downloads, 2)
             self.assertFalse(second["data_changed"])
             latest = (root / "latest.json").read_bytes()
+            redirect = root / "dashboard.html"
+            redirect.unlink()
+            redirect.mkdir()
+            with self.assertRaises(OSError):
+                c.run(args)
+            self.assertEqual((root / "latest.json").read_bytes(), latest)
+            self.assertEqual(json.loads(latest)["app_id"], c.APP_ID)
             FakeAsc.broken = True
             with self.assertRaises(RuntimeError):
                 c.run(args)
@@ -168,7 +181,8 @@ class CollectionTests(unittest.TestCase):
 
     def test_corrupt_cache_detected_without_trusting_existing_rows(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp); source = root / "raw.gz"
+            root = Path(temp)
+            source = root / "raw.gz"
             source.write_bytes(gzip.compress(b"Date\tApp Apple Identifier\n2026-09-18\t6809253424\n"))
             c.segment_cache(root, "segment", {}, source)
             (root / "cache/segments/segment/report.txt").write_text("tampered")

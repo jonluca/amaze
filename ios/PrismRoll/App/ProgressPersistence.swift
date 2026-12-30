@@ -4,6 +4,7 @@ import Foundation
 /// frequently changing run snapshots. Owned synchronously by GameStore.
 final class ProgressPersistence {
     private let url: URL?
+    private let encoder = GameSnapshotEncoder()
     private var cached: ProgressData?
     private var unreadable = false
 
@@ -26,12 +27,18 @@ final class ProgressPersistence {
         }
     }
 
+    func persist(_ snapshot: GameSnapshot) throws -> Data {
+        let data = try encoder.encode(snapshot)
+        try persist(snapshot.progress)
+        return data
+    }
+
     func persist(_ progress: ProgressData) throws {
         guard !unreadable else { throw CocoaError(.fileReadCorruptFile) }
         guard cached != progress else { return }
         if let url {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(progress).write(to: url, options: .atomic)
+            try encoder.encode(progress).write(to: url, options: .atomic)
         }
         cached = progress
     }

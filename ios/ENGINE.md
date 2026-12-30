@@ -52,8 +52,8 @@ All **31 pure unit tests passed in 6.15 seconds**. Coverage includes 1,050 deter
 
 ## Backward migration and limits
 
-- Custom Codable decoding accepts original v1 payloads. Existing `points` remain the coin balance; preferences, purchased/selected skins, frontiers, completion counts, and reward ledgers are retained. Missing timed/daily/coin/milestone state uses defaults. Original boards retain their saved shape and hint route, with no timer, coin tiles, or extra moves added during restoration. The app can carry this state into its v2 snapshot.
-- Saved runs include the board, paint state, moves, extra-move grants, and remaining hint route. Restoration does not require regeneration. Round trips preserve values; raw JSON byte order is not canonical because several fields are sets.
+- Custom Codable decoding accepts original v1 payloads. Existing `points` remain the coin balance; preferences, purchased/selected skins, frontiers, completion counts, and reward ledgers are retained. Missing timed/daily/coin/milestone state uses defaults. Original boards retain their saved shape and valid hint routes, with no timer, coin tiles, or extra moves added during restoration. The app can carry this state into its v2 snapshot.
+- Saved runs include the board, paint state, moves, extra-move grants, and remaining hint route. Missing or invalid routes can be replanned on the saved board. Round trips preserve values; raw JSON byte order is not canonical because several fields are sets.
 - The caller awards completion only after a valid finish, and ad benefits only from earned-reward callbacks. Daily challenges have a separate date ledger; coin tiles, milestones, base completions, and ad bonuses each retain their own replay protection.
 - A save with 10,000 completions and 5,000 bonuses measured 223,707 bytes. Local ledgers grow with use; there is no cloud synchronization or trusted server clock.
 - “Endless” is a procedural sequence with bounded board sizes. Uniqueness across the entire sequence is not guaranteed. Difficulty varies between seeds and stops increasing in board dimensions after level 26.
@@ -65,9 +65,8 @@ From the repository root:
 
 ```sh
 swift test --package-path ios/EnginePackage
-swiftc -O ios/PrismRoll/Core/*.swift ios/scripts/EngineAudit.swift -o /tmp/prism-engine-audit
-/tmp/prism-engine-audit
-/tmp/prism-engine-audit --fingerprint-only
+swift run -c release --package-path ios/EnginePackage EngineAudit
+swift run -c release --package-path ios/EnginePackage EngineAudit --fingerprint-only
 ```
 
 The audit script is outside the iOS application target. Its exact shortest-path search is capped at 250,000 states and reports `-1` if that measurement cap is reached; runtime gameplay does not run that exhaustive search.

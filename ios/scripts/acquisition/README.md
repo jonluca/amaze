@@ -42,7 +42,7 @@ Example after an authorized project/dataset is available (the collector does not
 bq load --replace --source_format=NEWLINE_DELIMITED_JSON PROJECT:DATASET.apple_acquisition_current /absolute/run/observations.jsonl ios/scripts/acquisition/bigquery-schema.json
 ```
 
-`looker-aggregate.sql` is a template over that table. It only sums explicitly additive event measures; unique/opt-in counts stay out. Null sums must remain null in charts. Retain `report_key`, `population`, source, Date and metric labels when combining with separate GA4 web or Firebase app reporting. Put those datasets alongside Apple metrics with explicit labels; they do not have a shared user denominator. No Google account/project is embedded in these files.
+`looker-aggregate.sql` is a template over that table. It only sums explicitly additive event measures; unique/opt-in counts stay out. Null sums must remain null in charts. Retain `report_key`, `population`, source, Date and metric labels when combining with separate GA4 web or Firebase app reporting. Put those datasets alongside Apple metrics with explicit labels; they do not have a shared user denominator. The separate queries under `sql/` reference the Prism Roll export project and dataset.
 
 Daily scheduling is intentionally external. The owner can schedule the command and use `metrics_changed` plus errors to decide notifications. A successful empty report is not an acquisition failure; it is an availability observation.
 

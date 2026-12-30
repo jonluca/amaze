@@ -89,9 +89,8 @@ struct MazeLevel: Codable, Equatable, Sendable {
         var seed = UInt64(number) &* 0x9E3779B97F4A7C15 ^ salt
         if variation != 0 { seed ^= variation &* 0xD1B54A32D192ED03 }
         var random = SeededGenerator(seed: seed)
-        let width = size
-        let height = size
         var selected: MazeLayout?
+        var bestScore = Int.min
         var qualifyingCandidates = 0
         let baseline = size > 5 ? MazeFallbackLayouts.make(
             size: size, orientation: random.integer(lessThan: 8),
@@ -107,8 +106,8 @@ struct MazeLevel: Codable, Equatable, Sendable {
             if attempt >= 4, !attempt.isMultiple(of: 4), let baseline, let baselineMask {
                 preferredStart = baseline.start
                 for _ in 0..<(1 + random.integer(lessThan: 3)) {
-                    let row = random.integer(lessThan: height)
-                    let column = random.integer(lessThan: width)
+                    let row = random.integer(lessThan: size)
+                    let column = random.integer(lessThan: size)
                     guard row != baseline.start.row || column != baseline.start.column else { continue }
                     let index = row * 16 + column
                     mask[index / 64] |= UInt64(1) << (index % 64)
@@ -116,9 +115,9 @@ struct MazeLevel: Codable, Equatable, Sendable {
                 mask ^= baselineMask
             } else {
                 let density = [66, 72, 78, 74][attempt % 4]
-                for row in 0..<height {
+                for row in 0..<size {
                     var bits: UInt64 = 0
-                    for column in 0..<width {
+                    for column in 0..<size {
                         if random.integer(lessThan: 100) < density { bits |= UInt64(1) << column }
                     }
                     mask[row / 4] |= bits << ((row % 4) * 16)
@@ -128,7 +127,9 @@ struct MazeLevel: Codable, Equatable, Sendable {
                                                      preferredStart: preferredStart, excluding: baselineMask)
             else { continue }
             qualifyingCandidates += 1
-            if selected == nil || difficulty.score(layout) > difficulty.score(selected!) {
+            let score = difficulty.score(layout)
+            if score > bestScore {
+                bestScore = score
                 selected = layout
             }
             if attempt >= 11 && qualifyingCandidates >= (size == 5 ? 3 : 2) { break }
@@ -140,7 +141,7 @@ struct MazeLevel: Codable, Equatable, Sendable {
         let allowance = difficultyNumber <= 5 ? 3 : difficultyNumber <= 20 ? 2 : 1
         let moveLimit = mode == .challenge ? board.route.count + allowance : nil
         let timeLimit = mode == .timed ? Double(max(30, board.route.count * 2 + 15)) : nil
-        return MazeLevel(number: number, mode: mode, width: width, height: height,
+        return MazeLevel(number: number, mode: mode, width: size, height: size,
                          openCells: board.cells, start: board.start, solution: board.route,
                          moveLimit: moveLimit, timeLimit: timeLimit)
     }

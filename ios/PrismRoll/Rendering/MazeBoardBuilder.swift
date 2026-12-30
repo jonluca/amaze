@@ -13,14 +13,14 @@ enum MazeBoardBuilder {
         topMaterial.shininess = 0.65
         let sideMaterial = matte(BallMaterialFactory.color(hex: theme.sideHex))
         let edgeMaterial = matte(BallMaterialFactory.color(hex: theme.edgeHex))
-        edgeMaterial.emission.contents = BallMaterialFactory.color(hex: theme.edgeHex)
+        edgeMaterial.emission.contents = edgeMaterial.diffuse.contents
         edgeMaterial.emission.intensity = 0.22
 
         // Only playable cells have a floor. There is no rectangular tray behind
         // the contour: exterior notches and interior islands show the backdrop.
-        let floorGeometry = MazePathGeometry.makeFloor(level: level)
-        floorGeometry.materials = [matte(BallMaterialFactory.color(hex: theme.pathHex))]
-        let floor = SCNNode(geometry: floorGeometry)
+        let paths = MazePathGeometry(level: level)
+        paths.floor.materials = [matte(BallMaterialFactory.color(hex: theme.pathHex))]
+        let floor = SCNNode(geometry: paths.floor)
         floor.name = "path-floor"
         floor.castsShadow = false
         root.addChildNode(floor)
@@ -31,7 +31,7 @@ enum MazeBoardBuilder {
         walls.name = "sculpted-walls"
         root.addChildNode(walls)
 
-        var tiles: [GridCell: SCNNode] = [:]
+        var tiles = Dictionary<GridCell, SCNNode>(minimumCapacity: level.openCells.count)
         let paintGeometry = SCNPlane(width: 0.92, height: 0.92)
         paintGeometry.cornerRadius = 0.06
         paintGeometry.cornerSegmentCount = 6
@@ -48,21 +48,24 @@ enum MazeBoardBuilder {
             root.addChildNode(paint)
             tiles[cell] = paint
         }
-        let gridMaterial = SCNMaterial()
-        gridMaterial.lightingModel = .constant
-        gridMaterial.diffuse.contents = BallMaterialFactory.color(hex: theme.gridHex).withAlphaComponent(0.3)
-        gridMaterial.writesToDepthBuffer = false
-        let gridGeometry = MazePathGeometry.makeGrid(level: level)
-        gridGeometry.materials = [gridMaterial]
-        let grid = SCNNode(geometry: gridGeometry)
-        grid.name = "path-grid"
-        grid.castsShadow = false
-        root.addChildNode(grid)
-        root.addChildNode(MazeChannelOcclusion.make(level: level))
+        func overlay(_ geometry: SCNGeometry, name: String, color: UIColor) {
+            let material = SCNMaterial()
+            material.lightingModel = .constant
+            material.diffuse.contents = color
+            material.writesToDepthBuffer = false
+            geometry.materials = [material]
+            let node = SCNNode(geometry: geometry)
+            node.name = name
+            node.castsShadow = false
+            root.addChildNode(node)
+        }
+        overlay(paths.grid, name: "path-grid", color: BallMaterialFactory.color(hex: theme.gridHex).withAlphaComponent(0.3))
+        overlay(paths.occlusion, name: "channel-occlusion", color: UIColor.black.withAlphaComponent(0.22))
 
         var coins: [GridCell: SCNNode] = [:]
+        lazy var template = MazeCoinBuilder.make()
         for cell in level.coinCells {
-            let coin = MazeCoinBuilder.make()
+            let coin = template.clone()
             let center = position(of: cell, in: level)
             coin.position = SCNVector3(center.x, 0.39, center.z)
             root.addChildNode(coin)

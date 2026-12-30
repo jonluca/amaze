@@ -7,6 +7,7 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
     private var sdk: AppsFlyerLib?
     private let readiness = AttributionSessionReadiness()
     #if DEBUG
+    private let diagnosticsEnabled = ProcessInfo.processInfo.arguments.contains("--analytics-debug")
     private let diagnosticLogger = Logger(subsystem: "com.jonluca.prismroll", category: "AppsFlyerQA")
     #endif
 
@@ -32,7 +33,7 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
 
     func startSession() {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--analytics-debug") {
+        if diagnosticsEnabled {
             let logger = diagnosticLogger
             logger.notice("start_requested")
             sdk?.start { _, error in
@@ -84,7 +85,7 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
 
     private func recordDiagnostic(_ message: String) {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--analytics-debug") {
+        if diagnosticsEnabled {
             diagnosticLogger.notice("\(message, privacy: .public)")
         }
         #endif
@@ -92,7 +93,7 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
 
     private func recordConfigurationDiagnostics(_ sdk: AppsFlyerLib, expected: AppsFlyerConfiguration) {
         #if DEBUG
-        guard ProcessInfo.processInfo.arguments.contains("--analytics-debug") else { return }
+        guard diagnosticsEnabled else { return }
         recordDiagnostic("configuration_app_id_matches=\(sdk.appleAppID == AppsFlyerConfiguration.appleAppID)")
         recordDiagnostic("configuration_dev_key_matches=\(sdk.appsFlyerDevKey == expected.developerKey)")
         recordPrivacyDiagnostics(sdk, stage: "after_initialize")
@@ -101,7 +102,7 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
 
     private func recordPrivacyDiagnostics(_ sdk: AppsFlyerLib, stage: String) {
         #if DEBUG
-        guard ProcessInfo.processInfo.arguments.contains("--analytics-debug") else { return }
+        guard diagnosticsEnabled else { return }
         recordDiagnostic("\(stage)_idfv_disabled=\(sdk.disableIDFVCollection)")
         recordDiagnostic("\(stage)_skan_disable_public_getter=\(sdk.disableSKAdNetwork)")
         recordDiagnostic("\(stage)_apple_ads_disabled=\(sdk.disableAppleAdsAttribution)")

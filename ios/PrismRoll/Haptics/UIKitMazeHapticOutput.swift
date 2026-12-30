@@ -13,7 +13,7 @@ final class UIKitMazeHapticOutput: MazeHapticOutput {
     }
 
     func setRolling(_ rolling: Bool) {
-        if rolling { impact.impactOccurred(intensity: 0.90) }
+        if rolling { playStep() }
     }
 
     func playStep() { impact.impactOccurred(intensity: 0.90) }

@@ -1,48 +1,30 @@
 import json
 from collections import deque
+from itertools import pairwise
 
 import networkx as nx
 import numpy as np
 from termcolor import colored
 
 
-def add_tuples(a, b):
-    return tuple(p + q for p, q in zip(a, b))
+DIRECTIONS = {"U": (-1, 0), "D": (1, 0), "L": (0, -1), "R": (0, 1)}
 
 
-def AGL_to_str(agl):
-    return str(agl.index)
-
-
-# this function is used to convert networkx to Cytoscape.js JSON format
-# returns string of JSON
-def convert2cytoscapeJSON(G):
-    # load all nodes into nodes array
-    final = {}
-    final["nodes"] = []
-    final["edges"] = []
-    for node in G.nodes():
-        nx = {}
-        nx["data"] = {}
-        nx["data"]["id"] = str(node)
-        nx["data"]["label"] = str(node)
-        final["nodes"].append(nx.copy())
-    # load all edges to edges array
-    for edge in G.edges():
-        nx = {}
-        nx["data"] = {}
-        nx["data"]["id"] = str(edge[0]) + str(edge[1])
-        nx["data"]["source"] = str(edge[0])
-        nx["data"]["target"] = str(edge[1])
-        final["edges"].append(nx)
-    return json.dumps(final)
+def convert2cytoscapeJSON(graph):
+    return json.dumps({
+        "nodes": [{"data": {"id": str(node), "label": str(node)}} for node in graph],
+        "edges": [
+            {"data": {"id": f"{source}{target}", "source": str(source), "target": str(target)}}
+            for source, target in graph.edges
+        ],
+    })
 
 
 class AmazeGameLocation:
 
     def __init__(self, index):
         self.index = index
-        self.dirs = {'U': None, 'D': None, 'L': None, 'R': None, }
+        self.dirs = dict.fromkeys(DIRECTIONS)
 
     def __str__(self):
         return str(self.index)
@@ -52,9 +34,9 @@ class AmazeGame:
 
     def __init__(self, board_size):
         self.board_size = board_size
-        self.board = np.zeros((board_size, board_size))
+        self.board = np.zeros((board_size, board_size), dtype=np.uint8)
         self.nodes = np.empty((board_size, board_size), dtype=object)
-        self.traversed = np.full((board_size, board_size), False)
+        self.traversed = np.zeros_like(self.board, dtype=bool)
         self.paths = nx.DiGraph()
         self.ball = (0, 0)
         self.last_loc = None
@@ -69,92 +51,60 @@ class AmazeGame:
         self.ball = ind
         self.nodes.fill(None)
         self.paths.clear()
-        locs = [ind]
-        next_loc = None
-        while len(locs):
-            next_loc = locs.pop()
-            if not self.nodes[next_loc]:
-                self.nodes[next_loc] = AmazeGameLocation(next_loc)
-                self.paths.add_node(self.nodes[next_loc])
-
-            moves = [("U", (-1, 0)), ("D", (1, 0)), ("L", (0, -1)), ("R", (0, 1))]
-            for move in moves:
-                next_move_loc = add_tuples(move[1], next_loc)
-                if self.is_move_possible(next_move_loc):
-                    next_attempt = add_tuples(move[1], next_move_loc)
-                    cells = [next_loc, next_move_loc]
-                    while self.is_move_possible(next_attempt):
-                        next_move_loc = next_attempt
-                        cells.append(next_move_loc)
-                        next_attempt = add_tuples(move[1], next_move_loc)
-                    if not self.nodes[next_move_loc]:
-                        self.nodes[next_move_loc] = AmazeGameLocation(next_move_loc)
-                        self.paths.add_node(self.nodes[next_move_loc])
-                        locs.append(next_move_loc)
-                    self.paths.add_edge(self.nodes[next_loc], self.nodes[next_move_loc],
-                                        weight=len(cells) - 1, cells=tuple(cells))
-                    self.nodes[next_loc].dirs[move[0]] = self.nodes[next_move_loc]
-        self.last_loc = next_loc
+        start = self.nodes[ind] = AmazeGameLocation(ind)
+        self.paths.add_node(start)
+        pending = [start]
+        while pending:
+            source = pending.pop()
+            for letter, (dr, dc) in DIRECTIONS.items():
+                row, column = source.index
+                cells = [source.index]
+                while self.is_move_possible((row + dr, column + dc)):
+                    row += dr
+                    column += dc
+                    cells.append((row, column))
+                if len(cells) == 1:
+                    continue
+                stop = cells[-1]
+                target = self.nodes[stop]
+                if target is None:
+                    target = self.nodes[stop] = AmazeGameLocation(stop)
+                    pending.append(target)
+                source.dirs[letter] = target
+                self.paths.add_edge(source, target, weight=len(cells) - 1, cells=tuple(cells))
+        self.last_loc = source.index
 
     def print_board(self):
-        printed = ''
-        for i in self.board:
-            for j in i:
-                letter = 'X'
-                color = 'white'
-                if j == 1:
-                    color = 'red'
-                    letter = '.'
-                elif j == 2:
-                    color = 'blue'
-                    letter = 'O'
-                elif j == 3:
-                    color = 'green'
-                    letter = 'Y'
-                printed += colored(letter, color)
-            printed += '\n'
-        print(printed)
-        # fig_size = plt.rcParams["figure.figsize"]
-        # fig_size[0] = 12
-        # fig_size[1] = 9
-        # plt.rcParams["figure.figsize"] = fig_size
-        # nx.draw_networkx(self.paths, pos=nx.spring_layout(self.paths, k=0.7), with_labels=True)
-        # plt.savefig('graph.png', dpi=300)
+        symbols = [colored("X", "white"), colored(".", "red"), colored("O", "blue"), colored("Y", "green")]
+        for row in self.board:
+            print("".join(symbols[int(cell)] for cell in row))
+        print()
 
     def save_cyto(self):
-        cyto = convert2cytoscapeJSON(self.paths)
-        with open('cyto.json', 'w') as out:
-            out.write(cyto)
+        if not self.paths:
+            self.generate_graph()
+        with open("cyto.json", "w") as out:
+            out.write(convert2cytoscapeJSON(self.paths))
 
     def is_move_possible(self, move):
-        return all(0 <= v < self.board_size for v in move) and self.board[move] != 0
+        row, column = move
+        return 0 <= row < self.board_size and 0 <= column < self.board_size and self.board[move] != 0
 
     def make_move(self, letter):
-        if letter not in ('U', 'D', 'L', 'R'):
+        if not isinstance(letter, str) or letter not in DIRECTIONS:
             raise ValueError("Direction must be U, D, L, or R")
-        if letter == 'U':
-            move = (-1, 0)
-        elif letter == 'D':
-            move = (1, 0)
-        elif letter == 'L':
-            move = (0, -1)
-        elif letter == 'R':
-            move = (0, 1)
+        if not self.paths:
+            self.generate_graph()
+        source = self.nodes[self.ball]
+        target = source.dirs[letter]
+        if target is None:
+            return
 
         self.board[self.ball] = 3
-        next_move_loc = add_tuples(self.ball, move)
-        if self.is_move_possible(next_move_loc):
-            self.ball = next_move_loc
-            self.board[self.ball] = 3
-            self.traversed[self.ball] = True
-            next_attempt = add_tuples(move, next_move_loc)
-            while self.is_move_possible(next_attempt):
-                self.ball = next_attempt
-                self.board[self.ball] = 3
-                self.traversed[self.ball] = True
-                next_attempt = add_tuples(move, next_attempt)
-        else:
-            print('error')
+        for cell in self.paths[source][target]["cells"][1:]:
+            self.board[cell] = 3
+            self.traversed[cell] = True
+        self.ball = target.index
         self.board[self.ball] = 2
 
     def solve_dfs(self):
@@ -163,13 +113,18 @@ class AmazeGame:
         if solution is not None:
             return solution
 
-        nodes = self.paths.nodes()
-        sol = nx.dijkstra_path(self.paths, self.nodes[self.ball], self.nodes[self.last_loc])
-        nodes = [n for n in nodes if n not in sol]
-        while len(nodes):
-            sol += nx.dijkstra_path(self.paths, sol[-1], nodes[0])[1:]
-            nodes = [n for n in nodes if n not in sol]
-        return sol
+        walk = [self.nodes[self.ball]]
+        visited = set(walk)
+        for node in (self.nodes[self.last_loc], *self.paths):
+            if node in visited:
+                continue
+            try:
+                segment = nx.dijkstra_path(self.paths, walk[-1], node)
+            except nx.NetworkXNoPath:
+                return None
+            walk.extend(segment[1:])
+            visited.update(segment)
+        return walk
 
     def _coverage_requirements(self, edges, outgoing, start):
         """Represent each unpainted cell by the set of swipes that cover it."""
@@ -177,9 +132,10 @@ class AmazeGame:
         # The ball's cell is painted even on boards that use self.ball without a 2 marker.
         painters.pop(self.ball, None)
         for i, (_, _, cells) in enumerate(edges):
+            bit = 1 << i
             for cell in cells:
                 if cell in painters:
-                    painters[cell] |= 1 << i
+                    painters[cell] |= bit
         if 0 in painters.values():
             return None
 
@@ -249,7 +205,8 @@ class AmazeGame:
                 while state is not None:
                     path.append(nodes[state & stop_mask])
                     state = parent[state]
-                return path[::-1]
+                path.reverse()
+                return path
             for target, keep in moves[state & stop_mask]:
                 child = target | (state & keep)
                 if child not in parent:
@@ -258,29 +215,24 @@ class AmazeGame:
         return None
 
 
-def get_dfs_solution(amaze):
-    solution = amaze.solve_bfs()
+def replay(game):
+    solution = game.solve_bfs()
     if solution is None:
         print("No solution")
         return
-    move_num = 0
     moves = []
-    for i in range(len(solution) - 1):
-        for letter in ('U', 'D', 'L', 'R'):
-            if solution[i].dirs[letter] == solution[i + 1]:
-                print(f'Move number {move_num}, move {letter}')
-                move_num += 1
-                moves.append(letter)
-                amaze.make_move(letter)
-                amaze.print_board()
-                break
-    for move in moves:
-        print(move)
+    for number, (source, target) in enumerate(pairwise(solution), 1):
+        letter = next(d for d, node in source.dirs.items() if node is target)
+        print(f"Move number {number}, move {letter}")
+        moves.append(letter)
+        game.make_move(letter)
+        game.print_board()
+    print(*moves, sep="\n")
 
 
 def example_game():
     amaze = AmazeGame(13)
-    ### 0 = wall, 1 = path, 2 = ball
+    # 0 = wall, 1 = path, 2 = ball
     amaze.board = np.array([[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1],
                             [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1], [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1],
                             [1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1], [1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1],
@@ -295,7 +247,7 @@ def example_game():
 def main():
     amaze = example_game()
     amaze.print_board()
-    get_dfs_solution(amaze)
+    replay(amaze)
 
 
 if __name__ == "__main__":

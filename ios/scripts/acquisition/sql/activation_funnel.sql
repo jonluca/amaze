@@ -32,6 +32,12 @@ WITH exported_days AS (
       WHERE key IN ('debug_mode', '_dbg')
       AND (value.int_value = 1 OR LOWER(value.string_value) IN ('1', 'true')))
     AND event_name IN ('first_open', 'level_start', 'level_end')
+), steps AS (
+  SELECT stream_id, user_pseudo_id, event_timestamp, event_name, level
+  FROM events
+  WHERE game_mode = 'endless' AND play_context = 'solo'
+    AND ((event_name = 'level_start' AND level = 1)
+      OR (event_name = 'level_end' AND success = 1 AND level IN (1, 3, 5)))
 ), first_observed_open AS (
   SELECT stream_id, user_pseudo_id,
     ARRAY_AGG(STRUCT(event_timestamp, event_day) ORDER BY event_timestamp LIMIT 1)[OFFSET(0)] AS first_open
@@ -46,35 +52,31 @@ WITH exported_days AS (
 ), fresh_move AS (
   SELECT c.stream_id, c.user_pseudo_id, c.cohort_day, c.t0, c.window_end,
     MIN(e.event_timestamp) AS t_move
-  FROM cohorts c LEFT JOIN events e
+  FROM cohorts c LEFT JOIN steps e
     ON e.stream_id = c.stream_id AND e.user_pseudo_id = c.user_pseudo_id
     AND e.event_timestamp > c.t0 AND e.event_timestamp <= c.window_end
-    AND e.event_name = 'level_start' AND e.game_mode = 'endless'
-    AND e.play_context = 'solo' AND e.level = 1
+    AND e.event_name = 'level_start'
   GROUP BY 1,2,3,4,5
 ), completed_one AS (
   SELECT c.*, MIN(e.event_timestamp) AS t_level1
-  FROM fresh_move c LEFT JOIN events e
+  FROM fresh_move c LEFT JOIN steps e
     ON e.stream_id = c.stream_id AND e.user_pseudo_id = c.user_pseudo_id
     AND e.event_timestamp > c.t_move AND e.event_timestamp <= c.window_end
-    AND e.event_name = 'level_end' AND e.success = 1
-    AND e.game_mode = 'endless' AND e.play_context = 'solo' AND e.level = 1
+    AND e.event_name = 'level_end' AND e.level = 1
   GROUP BY c.stream_id, c.user_pseudo_id, c.cohort_day, c.t0, c.window_end, c.t_move
 ), completed_three AS (
   SELECT c.*, MIN(e.event_timestamp) AS t_level3
-  FROM completed_one c LEFT JOIN events e
+  FROM completed_one c LEFT JOIN steps e
     ON e.stream_id = c.stream_id AND e.user_pseudo_id = c.user_pseudo_id
     AND e.event_timestamp > c.t_level1 AND e.event_timestamp <= c.window_end
-    AND e.event_name = 'level_end' AND e.success = 1
-    AND e.game_mode = 'endless' AND e.play_context = 'solo' AND e.level = 3
+    AND e.event_name = 'level_end' AND e.level = 3
   GROUP BY c.stream_id, c.user_pseudo_id, c.cohort_day, c.t0, c.window_end, c.t_move, c.t_level1
 ), completed_five AS (
   SELECT c.*, MIN(e.event_timestamp) AS t_level5
-  FROM completed_three c LEFT JOIN events e
+  FROM completed_three c LEFT JOIN steps e
     ON e.stream_id = c.stream_id AND e.user_pseudo_id = c.user_pseudo_id
     AND e.event_timestamp > c.t_level3 AND e.event_timestamp <= c.window_end
-    AND e.event_name = 'level_end' AND e.success = 1
-    AND e.game_mode = 'endless' AND e.play_context = 'solo' AND e.level = 5
+    AND e.event_name = 'level_end' AND e.level = 5
   GROUP BY c.stream_id, c.user_pseudo_id, c.cohort_day, c.t0, c.window_end, c.t_move, c.t_level1, c.t_level3
 ), counts AS (
   SELECT cohort_day, COUNT(*) AS observed_first_open_installations,

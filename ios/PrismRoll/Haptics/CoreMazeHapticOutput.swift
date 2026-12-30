@@ -4,8 +4,7 @@ import UIKit
 final class CoreMazeHapticOutput: MazeHapticOutput {
     var onInterruption: (() -> Void)?
     private let worker = MazeHapticEngineWorker()
-    private let fallbackImpact = UIImpactFeedbackGenerator(style: .medium)
-    private let fallbackCompletion = UINotificationFeedbackGenerator()
+    private let fallback = UIKitMazeHapticOutput()
     private var sessionID: UUID?
     private var availability = MazeHapticAvailability.preparing
     private var rolling = false
@@ -32,8 +31,7 @@ final class CoreMazeHapticOutput: MazeHapticOutput {
     func prepare() {
         if sessionID == nil { sessionID = UUID() }
         guard let sessionID else { return }
-        fallbackImpact.prepare()
-        fallbackCompletion.prepare()
+        fallback.prepare()
         worker.prepare(sessionID: sessionID)
     }
 
@@ -52,13 +50,13 @@ final class CoreMazeHapticOutput: MazeHapticOutput {
             worker.playCompletion(sessionID: sessionID)
         } else {
             // A cold engine must not replay the celebration after its animation.
-            fallbackCompletion.notificationOccurred(.success)
+            fallback.playCompletion()
         }
     }
 
     func playStep() {
         guard sessionID != nil else { return }
-        fallbackImpact.impactOccurred(intensity: 0.90)
+        fallback.playStep()
     }
 
     func stop() {
@@ -79,7 +77,7 @@ final class CoreMazeHapticOutput: MazeHapticOutput {
     private func playFallbackIfRolling() {
         guard sessionID != nil, rolling, !usedFallback else { return }
         usedFallback = true
-        fallbackImpact.impactOccurred(intensity: 0.90)
+        fallback.playStep()
     }
 
     deinit { worker.shutdown() }

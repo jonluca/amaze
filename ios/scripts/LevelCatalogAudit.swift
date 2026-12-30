@@ -1,11 +1,9 @@
 import Foundation
 
-/// Compile with the Core sources, then run to compare independently seeded processes.
-@main
-struct LevelCatalogAudit {
+package enum LevelCatalogAudit {
     static let numbers = [1, 2, 4, 5, 7, 10, 15, 22, 30, 42, 56, 75, 100, 150, 200, 10_000, Int.max]
 
-    static func main() throws {
+    package static func main() throws {
         if CommandLine.arguments.contains("--snapshot") {
             var requests = GameMode.allCases.flatMap { mode in numbers.map { (mode, $0) } }
             if CommandLine.arguments.contains("--reverse") { requests.reverse() }

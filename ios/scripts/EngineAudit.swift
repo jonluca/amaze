@@ -1,15 +1,13 @@
 import CryptoKit
 import Foundation
 
-/// Compile with Core/*.swift using `swiftc -O`; this is separate from the iOS target.
-@main
-struct EngineAudit {
+package enum EngineAudit {
     struct SearchState: Hashable {
         let position: Int
         let painted: UInt64
     }
 
-    static func main() throws {
+    package static func main() throws {
         let fingerprintLevels = [1, 2, 5, 10, 26, 100, 1_000_000, Int.max]
         let canonical = fingerprintLevels.flatMap { number in
             GameMode.allCases.map { mode in

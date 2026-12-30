@@ -31,20 +31,20 @@ struct MazeSceneView: UIViewRepresentable {
     func makeUIView(context: Context) -> MazeCanvasView {
         let view = MazeCanvasView()
         context.coordinator.configure(view)
-        updateUIView(view, context: context)
         return view
     }
 
     func updateUIView(_ view: MazeCanvasView, context: Context) {
-        context.coordinator.onSwipe = onSwipe
-        context.coordinator.onReady = onReady
-        context.coordinator.onResultReady = onResultReady
-        context.coordinator.configureFeedback(enabled: hapticsEnabled, reduceMotion: reduceMotion)
-        context.coordinator.bind(moveEvents, levelTransitions: levelTransitions, runID: resetID)
-        context.coordinator.setActive(isActive)
-        context.coordinator.renderer.setReduceMotion(reduceMotion)
-        context.coordinator.renderer.setDifferentiateWithoutColor(differentiateWithoutColor)
-        context.coordinator.renderer.update(
+        let coordinator = context.coordinator
+        coordinator.onSwipe = onSwipe
+        coordinator.onReady = onReady
+        coordinator.onResultReady = onResultReady
+        coordinator.configureFeedback(enabled: hapticsEnabled, reduceMotion: reduceMotion)
+        coordinator.bind(moveEvents, levelTransitions: levelTransitions, runID: resetID)
+        coordinator.setActive(isActive)
+        coordinator.renderer.setReduceMotion(reduceMotion)
+        coordinator.renderer.setDifferentiateWithoutColor(differentiateWithoutColor)
+        coordinator.renderer.update(
             level: level,
             position: position,
             painted: painted,
@@ -55,8 +55,8 @@ struct MazeSceneView: UIViewRepresentable {
             theme: theme,
             resetID: resetID
         )
-        context.coordinator.publishReadiness()
-        context.coordinator.publishResultIfReady()
+        coordinator.publishReadiness()
+        coordinator.publishResultIfReady()
         view.accessibilityValue = "Row \(position.row + 1), column \(position.column + 1). \(painted.count) of \(level.openCells.count) squares painted."
         if isComplete { view.accessibilityHint = "Level complete." }
         else if isFailed { view.accessibilityHint = "Run ended." }

@@ -3,59 +3,33 @@
 <head>
     <meta charset="UTF-8">
     <title>NetworkX to Cytoscape</title>
-    <script
-            src="https://code.jquery.com/jquery-4.0.0.min.js"
-            integrity="sha256-OaVG6prZf4v69dPg6PhVattBXkcOWQB62pdZ3ORyrao="
+    <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.34.3/dist/cytoscape.min.js"
+            integrity="sha256-XztbUpVG1a8fxWKFkK8DO3RRGltveJ9fRoKEWGMii5E="
             crossorigin="anonymous"></script>
-<script
-        src="https://cdn.jsdelivr.net/npm/cytoscape@3.34.3/dist/cytoscape.min.js"
-        integrity="sha256-XztbUpVG1a8fxWKFkK8DO3RRGltveJ9fRoKEWGMii5E="
-        crossorigin="anonymous"></script></head>
-<style>
-    #cy {
-        width: 100%;
-        height: 100%;
-        position: absolute;
-        top: 0px;
-        left: 0px;
-    }
-</style>
-
+    <style>
+        #cy { position: absolute; inset: 0; }
+    </style>
+</head>
 <body>
 <div id="cy"></div>
-<script>
-    $.getJSON("cyto.json", function (data) {
-        //console.log(data);
-        var cy = cytoscape({
-            container: document.getElementById('cy'),
-            elements: data,
+<script type="module">
+    const container = document.getElementById("cy");
+    try {
+        const response = await fetch("cyto.json");
+        if (!response.ok) throw new Error(response.statusText);
+        cytoscape({
+            container,
+            elements: await response.json(),
             style: [
-                {
-                    selector: 'node',
-                    style: {
-                        'label': 'data(label)',
-                        'width': '60px',
-                        'height': '60px',
-                        'color': 'blue',
-                        'background-fit': 'contain',
-                        'background-clip': 'none'
-                    }
-                }, {
-                    selector: 'edge',
-                    style: {
-                        'text-background-color': 'yellow',
-                        'text-background-opacity': 0.4,
-                        'width': '6px',
-                        'target-arrow-shape': 'triangle',
-                        'control-point-step-size': '140px'
-                    }
-                }
+                { selector: "node", style: { label: "data(label)", width: 60, height: 60, color: "blue" } },
+                { selector: "edge", style: { width: 6, "curve-style": "bezier", "target-arrow-shape": "triangle" } }
             ],
-            layout: {
-                name: 'circle'
-            }
+            layout: { name: "circle" }
         });
-    });
+    } catch (error) {
+        container.textContent = "Could not load the graph. Serve this directory over HTTP and check cyto.json.";
+        console.error(error);
+    }
 </script>
 </body>
 </html>

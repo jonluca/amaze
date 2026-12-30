@@ -10,8 +10,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
     private let smallPack = "com.jonluca.prismroll.coins.1000"
 
     func testVerifiedConsumablesAreRepeatableAndDoNotChangeNoAds() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        try makeStoreKitSession()
         var delivered: [CoinPurchase] = []
         let purchases = PurchaseService { purchase in
             guard !delivered.contains(where: { $0.transactionID == purchase.transactionID }) else { return .alreadyDelivered }
@@ -39,8 +38,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
     }
 
     func testPendingCoinsDeliverOnlyAfterApprovalAndRefundDoesNotDeliverAgain() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let session = try makeStoreKitSession()
         session.askToBuyEnabled = true
         var delivered: [CoinPurchase] = []
         let approval = expectation(description: "Approved transaction delivers coins")
@@ -68,8 +66,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
     }
 
     func testCancellationFailureAndUnverifiedPurchaseNeverDeliverCoins() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let session = try makeStoreKitSession()
         var deliveryCount = 0
         let purchases = PurchaseService { _ in
             deliveryCount += 1
@@ -101,8 +98,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
     }
 
     func testFailedPersistenceLeavesTransactionForColdStartRecovery() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        try makeStoreKitSession()
         var first: PurchaseService? = PurchaseService { _ in
             throw CocoaError(.fileWriteOutOfSpace)
         }
@@ -135,8 +131,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
     }
 
     func testMissingWalletAndRevokedUnfinishedPurchaseCannotCreateCoins() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let session = try makeStoreKitSession()
         let purchases = PurchaseService()
         await purchases.load()
         let product = try XCTUnwrap(purchases.coinProducts.first { $0.id == smallPack })
@@ -164,8 +159,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
     }
 
     func testRecoveryAcknowledgesAlreadyPersistedCreditWithoutAddingItAgain() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        try makeStoreKitSession()
         var receivedIDs: Set<String> = []
         var balance = 0
         var first: PurchaseService? = PurchaseService { purchase in
@@ -192,8 +186,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
     }
 
     func testExternalMultiQuantityPurchaseArrivesThroughUpdates() async throws {
-        let session = try makeSession()
-        defer { session.clearTransactions(); session.resetToDefaultState() }
+        let session = try makeStoreKitSession()
         let received = expectation(description: "External purchase is processed by transaction listener")
         var delivered: CoinPurchase?
         let purchases = PurchaseService { purchase in
@@ -217,15 +210,6 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
             ids.insert(String(transaction.id))
         }
         return ids
-    }
-
-    private func makeSession() throws -> SKTestSession {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "PrismRoll-Local", withExtension: "storekit"))
-        let session = try SKTestSession(contentsOf: url)
-        session.resetToDefaultState()
-        session.clearTransactions()
-        session.disableDialogs = true
-        return session
     }
 }
 #endif

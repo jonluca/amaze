@@ -1,19 +1,20 @@
 #if canImport(UIKit) && canImport(SceneKit)
 import SceneKit
+#endif
+import simd
 import XCTest
 @testable import PrismRoll
 
-@MainActor
 final class MazeBallImpactTests: XCTestCase {
     func testImpactCompressesAlongEachWallAndPreservesVolumeAndFloorContact() {
         for direction in [SIMD2<Float>(1, 0), SIMD2(-1, 0), SIMD2(0, 1), SIMD2(0, -1)] {
             var impact = MazeBallImpact()
             impact.begin(direction: direction)
-            let scale = impact.scale
+            let scale = impact.deformation.scale
             XCTAssertLessThan(direction.x == 0 ? scale.z : scale.x, 0.85)
             XCTAssertGreaterThan(scale.y, 1)
             XCTAssertEqual(scale.x * scale.y * scale.z, 1, accuracy: 0.0001)
-            XCTAssertEqual(0.423 + impact.offset.y - 0.405 * scale.y, 0.018, accuracy: 0.0001)
+            XCTAssertEqual(0.423 + impact.deformation.offset.y - 0.405 * scale.y, 0.018, accuracy: 0.0001)
         }
     }
 
@@ -24,12 +25,12 @@ final class MazeBallImpactTests: XCTestCase {
             var rebounded = false
             for _ in 0..<Int(ceil(MazeBallImpact.duration * rate) + 1) {
                 impact.advance(by: 1 / rate)
-                if impact.scale.x > 1 { rebounded = true }
+                if impact.deformation.scale.x > 1 { rebounded = true }
             }
             XCTAssertTrue(rebounded)
             XCTAssertFalse(impact.isPlaying)
-            XCTAssertEqual(impact.scale, SIMD3(repeating: 1))
-            XCTAssertEqual(impact.offset, .zero)
+            XCTAssertEqual(impact.deformation.scale, SIMD3(repeating: 1))
+            XCTAssertEqual(impact.deformation.offset, .zero)
         }
     }
 
@@ -51,13 +52,13 @@ final class MazeBallImpactTests: XCTestCase {
         impact.begin(direction: SIMD2(1, 0))
         impact.advance(by: 0.03)
         impact.begin(direction: SIMD2(0, -1))
-        XCTAssertLessThan(impact.scale.z, 1)
-        XCTAssertGreaterThan(impact.scale.x, 1)
+        XCTAssertLessThan(impact.deformation.scale.z, 1)
+        XCTAssertGreaterThan(impact.deformation.scale.x, 1)
         for step in [0.0, -1, .nan, .infinity] { impact.advance(by: step) }
         XCTAssertTrue(impact.isPlaying)
         impact.reset()
         XCTAssertFalse(impact.isPlaying)
-        XCTAssertEqual(impact.scale, SIMD3(repeating: 1))
+        XCTAssertEqual(impact.deformation.scale, SIMD3(repeating: 1))
     }
 
     func testQueuedTurnDoesNotSquashAwayFromThePreviousWall() {
@@ -80,22 +81,15 @@ final class MazeBallImpactTests: XCTestCase {
         XCTAssertEqual(lastImpact, SIMD2(0, 10))
     }
 
+    #if canImport(UIKit) && canImport(SceneKit)
+    @MainActor
     func testRendererSquashesOnArrivalAndReduceMotionClearsIt() async throws {
-        let renderer = MazeSceneRenderer()
+        let renderer = animatedRenderer()
         defer { renderer.stop() }
-        renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
         let runID = UUID()
         var run = MazeRun(level: MazeLevel.generate(number: 16, mode: .endless))
-        let ready = expectation(description: "Materials ready")
-        renderer.onResourcesReady = { ready.fulfill() }
-        renderer.update(level: run.level, position: run.position, painted: run.painted,
-                        skin: BallSkin.catalog[0], isComplete: false, resetID: runID)
-        await fulfillment(of: [ready], timeout: 10)
-        let origin = run.position
-        let path = run.move(run.level.solution[0])
-        renderer.receive(GameMoveEvent(runID: runID, start: origin, path: path, position: run.position,
-                                       painted: run.painted, isComplete: run.isComplete, moves: run.moves))
+        await prepareRenderer(renderer, run: run, runID: runID)
+        renderMove(run.level.solution[0], run: &run, renderer: renderer, runID: runID)
         while renderer.pendingMoveCount > 0 { renderer.advance(by: 1.0 / 120) }
         let shape = try XCTUnwrap(renderer.scene.rootNode.childNode(withName: "ball-impact", recursively: true))
         XCTAssertNotEqual(shape.simdScale, SIMD3(repeating: 1))
@@ -104,5 +98,5 @@ final class MazeBallImpactTests: XCTestCase {
         XCTAssertEqual(shape.simdScale, SIMD3(repeating: 1))
         XCTAssertEqual(shape.position.y, 0.423, accuracy: 0.0001)
     }
+    #endif
 }
-#endif

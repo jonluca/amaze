@@ -77,81 +77,69 @@ final class PurchaseService: ObservableObject {
     }
 
     func purchaseCoins(productID: String) async {
-        guard !isBusy else { return }
-        recordPurchaseStarted(productID: productID)
-        guard deliverCoins != nil,
-              let product = coinProducts.first(where: { $0.id == productID }) else {
-            coinStatus = "This coin pack is unavailable. Try again later."
-            recordPurchaseResult(.unavailable, productID: productID)
-            return
-        }
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            switch try await product.purchase() {
-            case .success(let result):
-                let outcome = await receiveCoinPurchase(result, expectedProductID: productID)
-                recordPurchaseResult(outcome, productID: productID)
-            case .userCancelled:
-                coinStatus = "Purchase cancelled."
-                recordPurchaseResult(.cancelled, productID: productID)
-            case .pending:
-                coinStatus = "Your purchase is awaiting approval."
-                recordPurchaseResult(.pending, productID: productID)
-            @unknown default:
-                coinStatus = "The App Store could not complete this purchase."
-                recordPurchaseResult(.unknown, productID: productID)
-            }
-        } catch StoreKitError.userCancelled {
-            coinStatus = "Purchase cancelled."
-            recordPurchaseResult(.cancelled, productID: productID)
-        } catch {
-            coinStatus = "The purchase could not complete. Please try again."
-            recordPurchaseResult(.failed, productID: productID)
-        }
+        let pack = coinProducts.first { $0.id == productID }
+        await purchase(deliverCoins == nil ? nil : pack, coinPackID: productID)
     }
 
     func purchase() async {
+        await purchase(product, coinPackID: nil)
+    }
+
+    private func purchase(_ requested: Product?, coinPackID: String?) async {
         guard !isBusy else { return }
-        recordPurchaseStarted(productID: productID)
-        guard let product else {
-            status = "No Ads is not available from the App Store yet."
-            recordPurchaseResult(.unavailable, productID: productID)
+        let id = coinPackID ?? productID
+        let known = coinPackID == nil || CoinPack.byID[id] != nil
+        if known { analytics.record("purchase_started", parameters: ["product_id": id]) }
+
+        func report(_ message: String) {
+            if coinPackID == nil { status = message } else { coinStatus = message }
+        }
+
+        // Only explicit attempts enter this funnel. Updates and recovery may deliver
+        // a transaction again, but must never add another attempt or result.
+        var outcome = PurchaseOutcome.unavailable
+        defer {
+            if known {
+                analytics.record("purchase_result", parameters: ["product_id": id, "result": outcome.rawValue])
+            }
+        }
+        guard let requested else {
+            report(coinPackID == nil ? "No Ads is not available from the App Store yet." :
+                "This coin pack is unavailable. Try again later.")
             return
         }
         isBusy = true
         defer { isBusy = false }
         do {
-            switch try await product.purchase() {
-            case .success(let verification):
-                guard case .verified(let transaction) = verification, transaction.productID == productID else {
+            switch try await requested.purchase() {
+            case .success(let result):
+                if let coinPackID {
+                    outcome = await receiveCoinPurchase(result, expectedProductID: coinPackID)
+                } else if case .verified(let transaction) = result,
+                          transaction.productID == productID, transaction.productType == .nonConsumable {
+                    await finishNoAdsPurchase(transaction)
+                    outcome = removesAds ? .success : .inactive
+                    status = removesAds ? "No Ads is active. Thank you!" : "This purchase is not currently active."
+                } else {
+                    outcome = .unverified
                     status = "The purchase could not be verified. No entitlement was changed."
-                    recordPurchaseResult(.unverified, productID: productID)
-                    return
                 }
-                await refreshEntitlements()
-                if removesAds { purchaseAnalytics.recordVerifiedPurchase(transaction) }
-                await transaction.finish()
-                status = removesAds ? "No Ads is active. Thank you!" : "This purchase is not currently active."
-                recordPurchaseResult(removesAds ? .success : .inactive, productID: productID)
             case .userCancelled:
-                status = "Purchase cancelled."
-                recordPurchaseResult(.cancelled, productID: productID)
+                outcome = .cancelled
             case .pending:
-                status = "Your purchase is awaiting approval."
-                recordPurchaseResult(.pending, productID: productID)
+                outcome = .pending
+                report("Your purchase is awaiting approval.")
             @unknown default:
-                status = "The App Store could not complete this purchase."
-                recordPurchaseResult(.unknown, productID: productID)
+                outcome = .unknown
+                report("The App Store could not complete this purchase.")
             }
+        } catch StoreKitError.userCancelled {
+            outcome = .cancelled
         } catch {
-            status = "The purchase could not complete. Please try again."
-            if case StoreKitError.userCancelled = error {
-                recordPurchaseResult(.cancelled, productID: productID)
-            } else {
-                recordPurchaseResult(.failed, productID: productID)
-            }
+            outcome = .failed
+            report("The purchase could not complete. Please try again.")
         }
+        if outcome == .cancelled { report("Purchase cancelled.") }
     }
 
     func restore() async {
@@ -182,40 +170,46 @@ final class PurchaseService: ObservableObject {
         var entitled = false
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result,
-                  transaction.productID == productID,
-                  transaction.revocationDate == nil,
-                  transaction.expirationDate.map({ $0 > Date() }) ?? true else { continue }
+                  transaction.productID == productID, transaction.productType == .nonConsumable,
+                  isActive(transaction) else { continue }
             entitled = true
+            break
         }
         removesAds = entitled
     }
 
     private func receiveUpdate(_ result: VerificationResult<Transaction>) async {
         guard case .verified(let transaction) = result else { return }
-        if CoinPack.catalog.contains(where: { $0.id == transaction.productID }) {
+        if CoinPack.byID[transaction.productID] != nil {
             await receiveCoinPurchase(result)
             return
         }
         guard transaction.productID == productID, transaction.productType == .nonConsumable else { return }
-        await refreshEntitlements()
-        if removesAds, transaction.revocationDate == nil, !transaction.isUpgraded {
-            purchaseAnalytics.recordVerifiedPurchase(transaction)
-        }
-        await transaction.finish()
+        await finishNoAdsPurchase(transaction)
         status = removesAds ? "No Ads is active." : "No Ads is no longer active for this account."
+    }
+
+    private func isActive(_ transaction: Transaction) -> Bool {
+        transaction.revocationDate == nil && !transaction.isUpgraded
+            && (transaction.expirationDate.map { $0 > Date() } ?? true)
+    }
+
+    private func finishNoAdsPurchase(_ transaction: Transaction) async {
+        await refreshEntitlements()
+        if removesAds, isActive(transaction) { purchaseAnalytics.recordVerifiedPurchase(transaction) }
+        await transaction.finish()
     }
 
     @discardableResult
     func receiveCoinPurchase(_ result: VerificationResult<Transaction>, expectedProductID: String? = nil) async -> PurchaseOutcome {
         guard case .verified(let transaction) = result,
               transaction.productType == .consumable,
-              CoinPack.catalog.contains(where: { $0.id == transaction.productID }),
+              CoinPack.byID[transaction.productID] != nil,
               expectedProductID.map({ $0 == transaction.productID }) ?? true else {
             coinStatus = "The purchase could not be verified. No coins were added."
             return .unverified
         }
-        guard transaction.revocationDate == nil, !transaction.isUpgraded,
-              transaction.expirationDate.map({ $0 > Date() }) ?? true else {
+        guard isActive(transaction) else {
             // A refunded transaction must never deliver currency, including on recovery.
             await transaction.finish()
             coinStatus = "This purchase is no longer active. No coins were added."
@@ -244,22 +238,5 @@ final class PurchaseService: ObservableObject {
             coinStatus = "Your purchase is saved by the App Store. Reopen the shop to finish adding your coins."
             return .deliveryPending
         }
-    }
-
-    private func recordPurchaseStarted(productID: String) {
-        guard isCatalogProduct(productID) else { return }
-        analytics.record("purchase_started", parameters: ["product_id": productID])
-    }
-
-    private func recordPurchaseResult(_ result: PurchaseOutcome, productID: String) {
-        guard isCatalogProduct(productID) else { return }
-        // Count the explicit purchase attempt once. StoreKit updates and recovery
-        // must not duplicate this funnel. The separate verified-purchase bridge
-        // uses Firebase's StoreKit 2 API for revenue instead of a custom event.
-        analytics.record("purchase_result", parameters: ["product_id": productID, "result": result.rawValue])
-    }
-
-    private func isCatalogProduct(_ id: String) -> Bool {
-        id == productID || CoinPack.catalog.contains { $0.id == id }
     }
 }

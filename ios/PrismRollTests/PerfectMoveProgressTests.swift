@@ -10,9 +10,7 @@ final class PerfectMoveProgressTests: XCTestCase {
             let minimum = try XCTUnwrap(MazePerfectMoveCatalog.minimumMoves(for: level))
             XCTAssertEqual(minimum, number == 1 ? 8 : 88)
             for (moves, wasPending) in [(minimum, false), (minimum, true), (minimum + 1, false), (minimum + 1, true)] {
-                let suite = "PerfectMoveProgressTests.Bundled.\(UUID().uuidString)"
-                let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-                defer { defaults.removePersistentDomain(forName: suite) }
+                let defaults = try makeGameDefaults()
                 var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(MazeRun(level: level))) as? [String: Any])
                 object["painted"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(level.openCells))
                 object["moves"] = moves
@@ -51,9 +49,7 @@ final class PerfectMoveProgressTests: XCTestCase {
         XCTAssertEqual(minimum, 38)
         let perfectMoves = try XCTUnwrap(minimum)
         for moves in [perfectMoves, perfectMoves + 2] {
-            let suite = "PerfectMoveProgressTests.\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = try makeGameDefaults()
             // Restore the same completed-run snapshot the app persists. The
             // separately proven level minimum controls whether it earns a crown.
             var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(MazeRun(level: level))) as? [String: Any])

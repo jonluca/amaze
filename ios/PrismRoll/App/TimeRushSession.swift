@@ -6,7 +6,7 @@ struct TimeRushSession: Codable, Equatable, Sendable {
     var stageIndex = 0
 
     var isValid: Bool {
-        course.number >= 1 && course.levels.count == 5
+        course.number >= 1 && course.levels.count == TimeRushCourse.stageCount
             && course.levels.indices.contains(stageIndex)
             && course.timeLimit.isFinite && course.timeLimit > 0
             && course.levels.allSatisfy { $0.mode == .timed && $0.number == course.number }

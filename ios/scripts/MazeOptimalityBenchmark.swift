@@ -5,128 +5,30 @@ import Foundation
 /// References include independent integer flow proofs; levels 8, 72 and 150
 /// use retained native proofs and replayed routes.
 /// See OPTIMAL_SOLVER.md and Validation/PerfectCounts for provenance.
-@main
-struct MazeOptimalityBenchmark {
-    static func main() async throws {
+package enum MazeOptimalityBenchmark {
+    package static func main() async throws {
         let openingHints = CommandLine.arguments.contains("--opening-hints")
         if openingHints || CommandLine.arguments.contains("--catalog-only") {
             try await benchmarkBundledCatalog(openingHints: openingHints)
             return
         }
         let currentStateOnly = CommandLine.arguments.contains("--current-state-only")
-        let sample: [(number: Int, minimum: Int)] = [
-            (1, 8),
-            (2, 19),
-            (3, 17),
-            (4, 20),
-            (5, 20),
-            (6, 19),
-            (7, 28),
-            (8, 26),
-            (9, 26),
-            (10, 31),
-            (11, 34),
-            (12, 32),
-            (13, 34),
-            (14, 36),
-            (15, 43),
-            (16, 38),
-            (17, 39),
-            (18, 39),
-            (19, 40),
-            (20, 46),
-            (21, 40),
-            (22, 51),
-            (23, 44),
-            (24, 47),
-            (25, 42),
-            (26, 42),
-            (27, 42),
-            (28, 50),
-            (29, 46),
-            (30, 58),
-            (31, 51),
-            (32, 53),
-            (33, 52),
-            (34, 51),
-            (35, 48),
-            (36, 55),
-            (37, 57),
-            (38, 56),
-            (39, 54),
-            (40, 52),
-            (41, 53),
-            (42, 62),
-            (43, 56),
-            (44, 56),
-            (45, 61),
-            (46, 58),
-            (47, 61),
-            (48, 58),
-            (49, 60),
-            (50, 58),
-            (51, 57),
-            (52, 61),
-            (53, 59),
-            (54, 58),
-            (55, 54),
-            (56, 62),
-            (57, 63),
-            (58, 64),
-            (59, 65),
-            (60, 62),
-            (61, 65),
-            (62, 67),
-            (63, 68),
-            (64, 66),
-            (65, 65),
-            (66, 63),
-            (67, 65),
-            (68, 60),
-            (69, 75),
-            (70, 68),
-            (71, 66),
-            (72, 62),
-            (73, 62),
-            (74, 62),
-            (75, 74),
-            (76, 80),
-            (77, 79),
-            (78, 79),
-            (79, 77),
-            (80, 80),
-            (81, 76),
-            (82, 77),
-            (83, 77),
-            (84, 81),
-            (85, 75),
-            (86, 82),
-            (87, 80),
-            (88, 78),
-            (89, 81),
-            (90, 76),
-            (91, 71),
-            (92, 80),
-            (93, 80),
-            (94, 79),
-            (95, 73),
-            (96, 80),
-            (97, 80),
-            (98, 77),
-            (99, 74),
-            (100, 90),
-            (150, 84),
-            (200, 91),
-            (250, 88),
-            (500, 91),
-            (1000, 88),
-            (1001, 85),
-            (10000, 86),
-            (100000, 89),
-            (1000000, 89),
-            (1000000000, 89),
-            (Int.max, 92)
+        // Index zero is level one. These counts are independent of the bundled table.
+        let firstHundred = [
+            8, 19, 17, 20, 20, 19, 28, 26, 26, 31,
+            34, 32, 34, 36, 43, 38, 39, 39, 40, 46,
+            40, 51, 44, 47, 42, 42, 42, 50, 46, 58,
+            51, 53, 52, 51, 48, 55, 57, 56, 54, 52,
+            53, 62, 56, 56, 61, 58, 61, 58, 60, 58,
+            57, 61, 59, 58, 54, 62, 63, 64, 65, 62,
+            65, 67, 68, 66, 65, 63, 65, 60, 75, 68,
+            66, 62, 62, 62, 74, 80, 79, 79, 77, 80,
+            76, 77, 77, 81, 75, 82, 80, 78, 81, 76,
+            71, 80, 80, 79, 73, 80, 80, 77, 74, 90
         ]
+        let sample: [(number: Int, minimum: Int)] = firstHundred.enumerated().map { ($0.offset + 1, $0.element) }
+            + [(150, 84), (200, 91), (250, 88), (500, 91), (1_000, 88), (1_001, 85),
+               (10_000, 86), (100_000, 89), (1_000_000, 89), (1_000_000_000, 89), (Int.max, 92)]
         // Catalog replay alone cannot detect a legal route that is too long.
         // Reprove the counts with normal gameplay hints, bypassing all caches.
         let reproveCatalog = CommandLine.arguments.contains("--reprove-catalog")
@@ -139,7 +41,6 @@ struct MazeOptimalityBenchmark {
         }
         let clock = ContinuousClock()
         var results: [[String: Any]] = []
-        var proved = 0
         for item in currentStateOnly ? [] : reference {
             let level = MazeLevel.generate(number: item.number, mode: .endless)
             if reproveCatalog {
@@ -150,25 +51,20 @@ struct MazeOptimalityBenchmark {
             guard let minimum = MazeOptimality.minimumMoves(for: level) else {
                 fatalError("No exact result for level \(item.number)")
             }
-            let duration = start.duration(to: clock.now).components
-            let milliseconds = Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
+            let elapsed = milliseconds(start.duration(to: clock.now))
             precondition(minimum == item.minimum, "Incorrect minimum for level \(item.number): \(minimum) != \(item.minimum)")
-            proved += 1
             let result: [String: Any] = [
                 "level": item.number, "minimum": minimum,
-                "reference": item.minimum, "milliseconds": milliseconds
+                "reference": item.minimum, "milliseconds": elapsed
             ]
             results.append(result)
-            print(String(data: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), encoding: .utf8)!)
+            try report(result)
         }
         if !currentStateOnly {
-            print("Proved \(proved)/\(reference.count); every reported minimum matches its verified reference count.")
+            print("Proved \(results.count)/\(reference.count); every reported minimum matches its verified reference count.")
         }
         results.append(contentsOf: try await benchmarkCurrentStates())
-        if let output = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("--") }) {
-            try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
-                .write(to: URL(fileURLWithPath: output))
-        }
+        try write(results)
     }
 
     private static func benchmarkBundledCatalog(openingHints: Bool) async throws {
@@ -218,11 +114,8 @@ struct MazeOptimalityBenchmark {
             "maximumMilliseconds": lookupTimes.last!
         ]
         results.append(summary)
-        print(String(data: try JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys]), encoding: .utf8)!)
-        if let output = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("--") }) {
-            try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
-                .write(to: URL(fileURLWithPath: output))
-        }
+        try report(summary)
+        try write(results)
     }
 
     private static func benchmarkCurrentStates() async throws -> [[String: Any]] {
@@ -284,17 +177,14 @@ struct MazeOptimalityBenchmark {
                 "suffixCacheMaximumMilliseconds": lookupTimes.last!
             ]
             results.append(result)
-            print(String(data: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), encoding: .utf8)!)
+            try report(result)
 
             // Also measure a real deviation from the optimum, where both the
             // position and paint set differ and a suffix is no longer enough.
-            if let detour = MoveDirection.allCases.first(where: {
-                $0 != route[halfway]
-                    && !MazeSolver.path(from: middlePosition, direction: $0, in: level.openCells).isEmpty
-            }) {
-                let path = MazeSolver.path(from: middlePosition, direction: detour, in: level.openCells)
-                let detourPosition = path.last!
-                let detourPainted = middlePainted.union(path)
+            if let detour = MazeSolver.slides(from: middlePosition, in: level.openCells)
+                .first(where: { $0.direction != route[halfway] }) {
+                let detourPosition = detour.destination
+                let detourPainted = middlePainted.union(detour.cells)
                 let detourStart = clock.now
                 let detourResult = MazeNativeOptimizer.solve(
                     level: level, position: detourPosition, painted: detourPainted
@@ -309,10 +199,22 @@ struct MazeOptimalityBenchmark {
                     "remainingMoves": detourMoves, "milliseconds": detourMilliseconds
                 ]
                 results.append(detourMeasurement)
-                print(String(data: try JSONSerialization.data(withJSONObject: detourMeasurement, options: [.sortedKeys]), encoding: .utf8)!)
+                try report(detourMeasurement)
             }
         }
         return results
+    }
+
+    private static func report(_ result: [String: Any]) throws {
+        let data = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+        print(String(decoding: data, as: UTF8.self))
+    }
+
+    private static func write(_ results: [[String: Any]]) throws {
+        if let output = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("--") }) {
+            try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
+                .write(to: URL(fileURLWithPath: output))
+        }
     }
 
     private static func milliseconds(_ duration: Duration) -> Double {
@@ -321,15 +223,7 @@ struct MazeOptimalityBenchmark {
     }
 
     private static func verify(route: [MoveDirection], level: MazeLevel, position: GridCell, painted: Set<GridCell>) {
-        var cursor = position
-        var covered = painted
-        for direction in route {
-            precondition(covered != level.openCells, "Route continues past completion")
-            let path = MazeSolver.path(from: cursor, direction: direction, in: level.openCells)
-            precondition(!path.isEmpty, "Blocked direction in native route")
-            cursor = path.last!
-            covered.formUnion(path)
-        }
-        precondition(covered == level.openCells, "Native route did not finish current state")
+        precondition(MazeSolver.covers(route, from: position, painted: painted, in: level.openCells),
+                     "The native route must finish exactly on its last move")
     }
 }

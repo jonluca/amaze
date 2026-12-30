@@ -16,8 +16,8 @@ final class AppsFlyerAttributionService: ObservableObject, InstallAttributionCon
     private let transport: any InstallAttributionTransport
     private let runtime: AnalyticsRuntime
     private var usageAnalyticsEnabled = false
-    private var isInitialized = false
-    private var isCollecting = false
+    private enum State { case idle, collecting, stopped }
+    private var state = State.idle
 
     init(defaults: UserDefaults, configuration: AppsFlyerConfiguration?,
          transport: any InstallAttributionTransport, runtime: AnalyticsRuntime) {
@@ -43,21 +43,22 @@ final class AppsFlyerAttributionService: ObservableObject, InstallAttributionCon
     private func applyChoice() {
         guard runtime.allowsCollection, isEnabled, usageAnalyticsEnabled,
               let configuration else {
-            if isCollecting {
-                isCollecting = false
+            if state == .collecting {
+                state = .stopped
                 transport.stop()
             }
             return
         }
-        guard !isCollecting else { return }
-        isCollecting = true
-        if isInitialized {
+        switch state {
+        case .collecting: return
+        case .stopped:
+            state = .collecting
             // AppsFlyer's stop(false) resumes the SDK. Do not also call start here.
             transport.resume()
-        } else {
-            isInitialized = true
+        case .idle:
+            state = .collecting
             transport.initialize(configuration: configuration) { [weak self] in
-                guard let self, self.isCollecting, self.isEnabled, self.usageAnalyticsEnabled else { return }
+                guard let self, self.state == .collecting else { return }
                 self.transport.startSession()
             }
         }

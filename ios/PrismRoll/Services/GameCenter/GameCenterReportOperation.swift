@@ -4,8 +4,7 @@ enum GameCenterReportOperation: Equatable, Sendable {
 
     var resourceKey: String {
         switch self {
-        case .achievement(let id, _, _): "achievement:\(id)"
-        case .leaderboard(let id, _): "leaderboard:\(id)"
+        case .achievement(let id, _, _), .leaderboard(let id, _): id
         }
     }
 }

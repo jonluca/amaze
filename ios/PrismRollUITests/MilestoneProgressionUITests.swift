@@ -1,10 +1,14 @@
 import XCTest
 
+@MainActor
 final class MilestoneProgressionUITests: XCTestCase {
-    @MainActor
-    func testClaimAdvancesFromFiveToTwentyFiveInlineAndSurvivesRelaunch() {
+    func testClaimAdvancesFromFiveToTwentyFiveInlineAndSurvivesRelaunch() throws {
         let app = launchGame(extra: englishLocale)
-        for level in 1...5 { solveLevel(level, in: app) }
+        for level in 1...5 {
+            XCTAssertEqual(app.levelTitle.label, "Level \(level)")
+            try app.solveMaze()
+            XCTAssertEqual(app.levelTitle.label, "Level \(level + 1)")
+        }
         let startingCoins = balance(in: app)
 
         openMilestones(in: app)
@@ -26,10 +30,8 @@ final class MilestoneProgressionUITests: XCTestCase {
         XCTAssertEqual(balance(in: app), startingCoins + 75)
         capture(app, "milestone-advances-inline-to-twenty-five")
 
-        app.terminate()
-        app.launchArguments = ["--no-ads", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        app.relaunch(arguments: ["--no-ads"] + englishLocale)
+        XCTAssertTrue(app.mazeBoard.waitForExistence(timeout: 15))
         XCTAssertEqual(balance(in: app), startingCoins + 75)
         openMilestones(in: app)
         XCTAssertEqual(app.staticTexts["milestoneTarget-levels"].label, "Finish 25 levels in any mode")
@@ -38,23 +40,12 @@ final class MilestoneProgressionUITests: XCTestCase {
         capture(app, "milestone-next-tier-persists-after-relaunch")
     }
 
-    @MainActor
-    private func solveLevel(_ level: Int, in app: XCUIApplication) {
-        let title = "Level \(level)"
-        XCTAssertEqual(app.staticTexts["levelTitle"].label, title)
-        app.solveMaze()
-        XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level \(level + 1)")
-    }
-
-    @MainActor
     private func openMilestones(in app: XCUIApplication) {
         app.tabBars.buttons["Challenges"].tap()
         let goal = app.staticTexts["milestoneTarget-levels"]
-        for _ in 0..<6 where !goal.isHittable { app.swipeUp() }
-        XCTAssertTrue(goal.isHittable)
+        app.scrollTo(goal, maxSwipes: 6)
     }
 
-    @MainActor
     private func balance(in app: XCUIApplication) -> Int {
         let label = app.buttons["pointsBalance"].label
         guard let value = Int(label.filter(\.isNumber)) else {

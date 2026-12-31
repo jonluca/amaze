@@ -34,12 +34,12 @@ final class MazeBallImpactTests: XCTestCase {
         }
     }
 
-    func testTimelineReportsWallOnlyWhenSlideReachesItsDestination() {
+    func testTimelineReportsWallOnlyWhenSlideReachesItsDestination() throws {
         let start = GridCell(row: 0, column: 0)
         let path = (1...4).map { GridCell(row: 0, column: $0) }
         var motion = MazeMotionTimeline()
         motion.reset(position: start, painted: [start])
-        motion.enqueue(MazeSceneMove(origin: start, path: path, position: path.last!,
+        motion.enqueue(MazeSceneMove(origin: start, path: path, position: try XCTUnwrap(path.last),
                                      painted: Set(path + [start]), isComplete: false))
         XCTAssertNil(motion.advance(by: 0.02).wallImpactDirection)
         XCTAssertEqual(motion.advance(by: 0.06).wallImpactDirection, SIMD2(4, 0))
@@ -61,15 +61,16 @@ final class MazeBallImpactTests: XCTestCase {
         XCTAssertEqual(impact.deformation.scale, SIMD3(repeating: 1))
     }
 
-    func testQueuedTurnDoesNotSquashAwayFromThePreviousWall() {
+    func testQueuedTurnDoesNotSquashAwayFromThePreviousWall() throws {
         var motion = MazeMotionTimeline()
         let start = GridCell(row: 0, column: 0)
         let horizontal = (1...10).map { GridCell(row: 0, column: $0) }
         let vertical = (1...10).map { GridCell(row: $0, column: 10) }
+        let corner = try XCTUnwrap(horizontal.last)
         motion.reset(position: start, painted: [start])
-        motion.enqueue(MazeSceneMove(origin: start, path: horizontal, position: horizontal.last!,
+        motion.enqueue(MazeSceneMove(origin: start, path: horizontal, position: corner,
                                      painted: Set(horizontal + [start]), isComplete: false))
-        motion.enqueue(MazeSceneMove(origin: horizontal.last!, path: vertical, position: vertical.last!,
+        motion.enqueue(MazeSceneMove(origin: corner, path: vertical, position: try XCTUnwrap(vertical.last),
                                      painted: Set(horizontal + vertical + [start]), isComplete: false))
         let turningFrame = motion.advance(by: 1.0 / 60)
         XCTAssertGreaterThan(motion.position.y, 0)

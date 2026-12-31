@@ -15,7 +15,10 @@ excluded:
   - artifacts
   - release
 only_rules:
+  - blanket_disable_command
   - compiler_protocol_init
+  - cyclomatic_complexity
+  - direct_return
   - discarded_notification_center_observer
   - duplicate_conditions
   - duplicate_enum_cases
@@ -23,18 +26,32 @@ only_rules:
   - duplicated_key_in_dictionary_literal
   - empty_xctest_method
   - fatal_error_message
+  - force_cast
+  - force_try
+  - force_unwrapping
   - identical_operands
+  - implicitly_unwrapped_optional
   - incompatible_concurrency_annotation
+  - no_fallthrough_only
   - notification_center_detachment
   - overridden_super_call
   - private_unit_test
   - prohibited_super_call
+  - redundant_discardable_let
+  - redundant_nil_coalescing
   - self_in_property_initialization
+  - superfluous_disable_command
   - unhandled_throwing_task
+  - unneeded_break_in_switch
+  - unneeded_synthesized_initializer
   - unowned_variable_capture
   - unused_closure_parameter
   - unused_control_flow_label
   - unused_enumerated
+  - unused_optional_binding
   - unused_setter_value
   - weak_delegate
   - xctfail_message
+cyclomatic_complexity:
+  warning: 10
+  ignores_case_statements: true

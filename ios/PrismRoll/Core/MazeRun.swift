@@ -4,21 +4,43 @@ struct MazeRun: Codable, Equatable, Sendable {
     private(set) var painted: Set<GridCell>
     private(set) var moves: Int
     private(set) var extraMovesGranted: Int
-    private var hintRoute: ArraySlice<MoveDirection>
-    private(set) var hintIsOptimal = false
-    // A deviation can only increase the shortest achievable total. Keep the
-    // last proof while the new state is being solved, even across fast swipes.
-    private(set) var lastProvenTotalMoves: Int?
+    private var hint: Hint
     private var undoSteps: [UndoStep] = []
+
+    /// A deviation can only increase the shortest achievable total. Keep the
+    /// previous lower bound during re-planning, but never trust it after decoding.
+    private enum Hint: Encodable, Equatable, Sendable {
+        case optimal(ArraySlice<MoveDirection>)
+        case fallback(ArraySlice<MoveDirection>, lowerBound: Int? = nil)
+
+        var route: ArraySlice<MoveDirection> {
+            switch self {
+            case .optimal(let route), .fallback(let route, _): route
+            }
+        }
+
+        func encode(to encoder: Encoder) throws { try Array(route).encode(to: encoder) }
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.route == rhs.route }
+    }
+
+    var hintIsOptimal: Bool {
+        if case .optimal = hint { return true }
+        return false
+    }
+
+    var lastProvenTotalMoves: Int? {
+        switch hint {
+        case .optimal(let route): moves + route.count
+        case .fallback(_, let lowerBound): lowerBound
+        }
+    }
 
     /// Only the tiles first painted by this swipe need to be cleared. Keep
     /// hints in memory for instant feedback, but never trust a saved proof.
     private struct UndoStep: Codable, Equatable, Sendable {
         let start: GridCell
         let newPaint: [GridCell]
-        var hintRoute: ArraySlice<MoveDirection> = []
-        var hintIsOptimal = false
-        var lastProvenTotalMoves: Int?
+        var hint: Hint = .fallback([])
 
         private enum CodingKeys: String, CodingKey { case start, newPaint }
 
@@ -28,7 +50,8 @@ struct MazeRun: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case level, position, painted, moves, extraMovesGranted, hintRoute, undoSteps
+        case level, position, painted, moves, extraMovesGranted, undoSteps
+        case hint = "hintRoute"
     }
 
     init(level: MazeLevel) {
@@ -37,7 +60,7 @@ struct MazeRun: Codable, Equatable, Sendable {
         painted = [level.start]
         moves = 0
         extraMovesGranted = 0
-        hintRoute = level.solution[...]
+        hint = .fallback(level.solution[...])
     }
 
     init(from decoder: Decoder) throws {
@@ -48,24 +71,13 @@ struct MazeRun: Codable, Equatable, Sendable {
         moves = max(0, try values.decode(Int.self, forKey: .moves))
         extraMovesGranted = max(0, try values.decodeIfPresent(Int.self, forKey: .extraMovesGranted) ?? 0)
         undoSteps = try values.decodeIfPresent([UndoStep].self, forKey: .undoSteps) ?? []
-        if let route = try? values.decode([MoveDirection].self, forKey: .hintRoute),
+        if let route = try? values.decode([MoveDirection].self, forKey: .hint),
            route.isEmpty || MazeSolver.covers(route, from: position, painted: painted, in: level.openCells) {
-            hintRoute = route[...]
+            hint = .fallback(route[...])
         } else {
-            hintRoute = (MazeSolver.coveringRoute(openCells: level.openCells, position: position, painted: painted) ?? [])[...]
+            let fallback = MazeSolver.coveringRoute(openCells: level.openCells, position: position, painted: painted)
+            hint = .fallback((fallback ?? [])[...])
         }
-    }
-
-    // Only the remaining suffix is persisted, in the original array format.
-    func encode(to encoder: Encoder) throws {
-        var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(level, forKey: .level)
-        try values.encode(position, forKey: .position)
-        try values.encode(painted, forKey: .painted)
-        try values.encode(moves, forKey: .moves)
-        try values.encode(extraMovesGranted, forKey: .extraMovesGranted)
-        try values.encode(Array(hintRoute), forKey: .hintRoute)
-        try values.encode(undoSteps, forKey: .undoSteps)
     }
 
     var isComplete: Bool { painted == level.openCells }
@@ -78,11 +90,11 @@ struct MazeRun: Codable, Equatable, Sendable {
     }
     var remainingMoves: Int? { effectiveMoveLimit.map { $0 > moves ? $0 - moves : 0 } }
     var collectedCoinCells: Set<GridCell> { painted.intersection(level.coinCells) }
-    var hintDirection: MoveDirection? { isComplete || isFailed ? nil : hintRoute.first }
+    var hintDirection: MoveDirection? { isComplete || isFailed ? nil : hint.route.first }
 
     /// A false value means useful guidance remains, but the challenge budget may not suffice.
     var hintIsGuaranteed: Bool {
-        hintDirection != nil && (remainingMoves.map { hintRoute.count <= $0 } ?? true)
+        hintDirection != nil && (remainingMoves.map { hint.route.count <= $0 } ?? true)
     }
 
     /// The app owns ad eligibility. A rewarded allowance can revive a failed move challenge.
@@ -103,27 +115,23 @@ struct MazeRun: Codable, Equatable, Sendable {
         guard let destination = cells.last else { return [] }
         if recordUndo {
             undoSteps.append(UndoStep(start: position, newPaint: cells.filter { !painted.contains($0) },
-                                      hintRoute: hintRoute, hintIsOptimal: hintIsOptimal,
-                                      lastProvenTotalMoves: lastProvenTotalMoves))
+                                      hint: hint))
         } else if !undoSteps.isEmpty {
             undoSteps.removeAll()
         }
         position = destination
         painted.formUnion(cells)
-        moves += 1
-        if hintRoute.first == direction {
-            hintRoute.removeFirst()
+        if hint.route.first == direction {
+            let suffix: ArraySlice<MoveDirection> = isComplete ? [] : hint.route.dropFirst()
+            hint = hintIsOptimal ? .optimal(suffix) : .fallback(suffix, lowerBound: lastProvenTotalMoves)
         } else {
-            hintIsOptimal = false
             let fallback = recomputeFallbackHint && !isComplete ? MazeSolver.coveringRoute(
                 openCells: level.openCells, position: position, painted: painted
             ) : nil
-            hintRoute = (fallback ?? [])[...]
+            hint = .fallback((fallback ?? [])[...], lowerBound: lastProvenTotalMoves)
         }
-        if isComplete {
-            hintRoute = []
-            undoSteps.removeAll()
-        }
+        moves += 1
+        if isComplete { undoSteps.removeAll() }
         return cells
     }
 
@@ -135,9 +143,7 @@ struct MazeRun: Codable, Equatable, Sendable {
         position = step.start
         painted.subtract(step.newPaint)
         moves -= 1
-        hintRoute = step.hintRoute
-        hintIsOptimal = step.hintIsOptimal
-        lastProvenTotalMoves = step.lastProvenTotalMoves
+        hint = step.hint
         return true
     }
 
@@ -147,18 +153,8 @@ struct MazeRun: Codable, Equatable, Sendable {
     mutating func installOptimalRoute(_ route: [MoveDirection]) -> Bool {
         guard moves <= Int.max - route.count,
               MazeSolver.covers(route, from: position, painted: painted, in: level.openCells) else { return false }
-        hintRoute = route[...]
-        hintIsOptimal = true
-        lastProvenTotalMoves = moves + route.count
+        hint = .optimal(route[...])
         return true
-    }
-
-    // Proof availability is ephemeral and is deliberately not trusted on decode.
-    // Equality continues to describe persisted gameplay state.
-    static func == (lhs: MazeRun, rhs: MazeRun) -> Bool {
-        lhs.level == rhs.level && lhs.position == rhs.position && lhs.painted == rhs.painted
-            && lhs.moves == rhs.moves && lhs.extraMovesGranted == rhs.extraMovesGranted
-            && lhs.hintRoute == rhs.hintRoute && lhs.undoSteps == rhs.undoSteps
     }
 
     mutating func reset() { self = MazeRun(level: level) }

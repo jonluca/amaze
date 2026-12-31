@@ -77,8 +77,7 @@ final class MazeMotionPolishVisualTests: XCTestCase {
         XCTAssertEqual(stationaryCoin.simdScale, stationaryScale)
         capture("Reduce Motion · completion +0.180 s", at: clock, renderer: snapshotter, viewport: viewport, previews: &previews)
 
-        renderer.update(level: run.level, position: run.level.start, painted: [run.level.start],
-                        skin: BallSkin.catalog[0], isComplete: false, resetID: UUID())
+        renderer.update(MazeRun(level: run.level), skin: BallSkin.catalog[0], resetID: UUID())
         XCTAssertNil(renderer.scene.rootNode.childNode(withName: "completion-coins", recursively: true),
                      "Replay must detach completion coins from the previous run")
         XCTAssertEqual(impact.simdScale, SIMD3<Float>(repeating: 1))

@@ -72,12 +72,12 @@ final class MazeCurrentStateOptimizerTests: MazeOptimizerTestCase {
         }
     }
 
-    func testCurrentStateOnHardLevelsHasExactlyTheProvenSuffixMinimum() {
+    func testCurrentStateOnHardLevelsHasExactlyTheProvenSuffixMinimum() throws {
         // Any suffix of a shortest route must itself be shortest for its exact
         // position and paint set, providing an independent current-state bound.
         for number in [100, 1_000, Int.max] {
             let level = MazeLevel.generate(number: number, mode: .endless)
-            guard case let .optimal(moves, route) = MazeNativeOptimizer.solve(level: level) else {
+            guard case let .optimal(route) = MazeNativeOptimizer.solve(level: level) else {
                 return XCTFail("Missing initial proof for level \(number)")
             }
             var position = level.start
@@ -85,15 +85,15 @@ final class MazeCurrentStateOptimizerTests: MazeOptimizerTestCase {
             let prefixCount = route.count * 3 / 4
             for direction in route.prefix(prefixCount) {
                 let path = literalSlide(cells: level.openCells, position: position, direction: direction)
-                position = path.last!
+                position = try XCTUnwrap(path.last)
                 painted.formUnion(path)
             }
             assertSolution(level: level, position: position, painted: painted,
-                           expected: moves - prefixCount, context: "level \(number)")
+                           expected: route.count - prefixCount, context: "level \(number)")
         }
     }
 
-    func testDetourIsSolvedFromTheActualPaintSet() {
+    func testDetourIsSolvedFromTheActualPaintSet() throws {
         let cells: Set<GridCell> = [
             GridCell(row: 0, column: 0), GridCell(row: 0, column: 1), GridCell(row: 0, column: 2),
             GridCell(row: 1, column: 0), GridCell(row: 1, column: 2),
@@ -106,7 +106,7 @@ final class MazeCurrentStateOptimizerTests: MazeOptimizerTestCase {
         // identify the remaining minimum: the top edge is now already painted.
         for direction in [MoveDirection.right, .left] {
             let path = literalSlide(cells: cells, position: position, direction: direction)
-            position = path.last!
+            position = try XCTUnwrap(path.last)
             painted.formUnion(path)
         }
         XCTAssertEqual(position, level.start)

@@ -11,10 +11,12 @@ final class MazeCompletionCoinEffects {
     private let coins: [SCNNode]
     private let geometries: [SCNGeometry]
     private var elapsed: TimeInterval = 0
-    private var reduceMotion = false
-    private var horizontalBias: Float = 0
-    private var riseScale: Float = 1
-    private(set) var hasParticles = false
+    private enum Animation {
+        case stationary
+        case fan(horizontalBias: Float, riseScale: Float)
+    }
+    private var animation: Animation?
+    var hasParticles: Bool { animation != nil }
 
     var preparationResources: [Any] { geometries }
 
@@ -44,27 +46,24 @@ final class MazeCompletionCoinEffects {
 
     func celebrate(at cell: GridCell, level: MazeLevel, root board: SCNNode, reduceMotion: Bool) {
         reset()
-        self.reduceMotion = reduceMotion
         // Keep edge completions inside the camera's board margin. Coins still
         // leave the ball, with the fan opening toward the board's center.
-        horizontalBias = level.width > 1
+        let horizontalBias = level.width > 1
             ? (1 - 2 * Float(cell.column) / Float(level.width - 1)) * 0.85 : 0
-        riseScale = 0.55 + 0.45 * min(1, Float(cell.row) / 1.5)
-        hasParticles = true
+        let riseScale = 0.55 + 0.45 * min(1, Float(cell.row) / 1.5)
+        let animation: Animation = reduceMotion ? .stationary : .fan(horizontalBias: horizontalBias, riseScale: riseScale)
+        self.animation = animation
         root.position = MazeBoardBuilder.position(of: cell, in: level)
         root.position.y = 0.58
         board.addChildNode(root)
-        render()
+        render(animation)
     }
 
     func advance(by interval: TimeInterval) {
-        guard hasParticles, interval.isFinite, interval > 0 else { return }
+        guard let animation, interval.isFinite, interval > 0 else { return }
         elapsed = min(Self.duration, elapsed + interval)
-        guard elapsed < Self.duration - 0.000_001 else {
-            reset()
-            return
-        }
-        render()
+        guard elapsed < Self.duration - 0.000_001 else { return reset() }
+        render(animation)
     }
 
     func reset() {
@@ -74,30 +73,25 @@ final class MazeCompletionCoinEffects {
             coin.opacity = 0
         }
         elapsed = 0
-        hasParticles = false
+        animation = nil
     }
 
-    private func render() {
-        let progress = Float(elapsed / Self.duration)
+    private func render(_ animation: Animation) {
+        guard case let .fan(horizontalBias, riseScale) = animation else {
+            // Reduce Motion leaves one coin still and fades it in place.
+            let coin = coins[Self.capacity / 2]
+            coin.isHidden = false
+            coin.position = SCNVector3(0, 0.48, 0.12)
+            coin.eulerAngles = SCNVector3Zero
+            coin.simdScale = SIMD3(repeating: 0.95)
+            let progress = Float(elapsed / Self.duration)
+            coin.opacity = CGFloat(min(1, 0.15 + progress / 0.18) * min(1, (1 - progress) / 0.4))
+            return
+        }
         for (index, coin) in coins.enumerated() {
-            if reduceMotion {
-                // Keep the completion reward visible without movement, scaling,
-                // or spinning when the player requests reduced motion.
-                coin.isHidden = index != Self.capacity / 2
-                if coin.isHidden { continue }
-                coin.position = SCNVector3(0, 0.48, 0.12)
-                coin.eulerAngles = SCNVector3Zero
-                coin.simdScale = SIMD3(repeating: 0.95)
-                coin.opacity = CGFloat(min(1, 0.15 + progress / 0.18) * min(1, (1 - progress) / 0.4))
-                continue
-            }
-
             let offset = Float(index - Self.capacity / 2)
             let delay = Double(abs(offset)) * 0.012
-            guard elapsed >= delay else {
-                coin.isHidden = true
-                continue
-            }
+            guard elapsed >= delay else { continue }
             coin.isHidden = false
             let phase = Float((elapsed - delay) / (Self.duration - delay))
             let spread = 1 - pow(1 - phase, 2)

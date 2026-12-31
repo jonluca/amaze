@@ -1,4 +1,5 @@
 import SceneKit
+import simd
 
 /// A thin raised contour around the union of playable squares. The blocked
 /// regions remain open to the background, including islands inside the maze.
@@ -13,15 +14,13 @@ enum MazeWallGeometry {
         // Every contour and bevel breakpoint lies on this adaptive lattice.
         let xs = coordinates(size: level.width)
         let zs = level.height == level.width ? xs : coordinates(size: level.height)
-        let columns = xs.count - 1
-        let rows = zs.count - 1
         // The rim is narrower than half a tile. Only the four cells sharing
         // the nearest grid corner can affect occupancy or bevel height.
         let stride = level.width + 2
-        var open = [Bool](repeating: false, count: stride * (level.height + 2))
+        var costs = [Double](repeating: .infinity, count: stride * (level.height + 2))
         for cell in level.openCells where (-1...level.height).contains(cell.row)
             && (-1...level.width).contains(cell.column) {
-            open[(cell.row + 1) * stride + cell.column + 1] = true
+            costs[(cell.row + 1) * stride + cell.column + 1] = 0
         }
 
         func distance(x: Double, z: Double) -> Double {
@@ -30,137 +29,97 @@ enum MazeWallGeometry {
             let base = row * stride + column
             let dx = x - Double(column)
             let dz = z - Double(row)
-            // Chebyshev distance preserves the square, mitered silhouette.
-            var nearest = Double.infinity
-            if open[base] { nearest = max(0, dx, dz) }
-            if open[base + 1] { nearest = min(nearest, max(0, -dx, dz)) }
-            if open[base + stride] { nearest = min(nearest, max(0, dx, -dz)) }
-            if open[base + stride + 1] { nearest = min(nearest, max(0, -dx, -dz)) }
-            return nearest
+            // Chebyshev distance to the nearest open cell. Closed cells cost infinity.
+            let cells = SIMD4(costs[base], costs[base + 1], costs[base + stride], costs[base + stride + 1])
+            let offsets = simd_max(SIMD4(dx, -dx, dx, -dx), SIMD4(dz, dz, -dz, -dz))
+            return simd_reduce_min(simd_max(cells, offsets))
         }
 
-        // Positive center heights mark occupied patches and also supply
-        // the center of each bevel fan without a second distance query.
-        var centers = [Float](repeating: 0, count: columns * rows)
-        var patchCount = 0
-        var heights = [Float](repeating: 0, count: xs.count * zs.count)
-        for row in 0..<rows {
-            for column in 0..<columns {
-                let d = distance(x: (xs[column] + xs[column + 1]) / 2,
-                                 z: (zs[row] + zs[row + 1]) / 2)
-                if d > 0 && d < Double(rimWidth) {
-                    patchCount += 1
-                    centers[row * columns + column] = height(distance: d)
-                }
+        // A zero border makes every patch's four neighbors addressable.
+        let pitch = xs.count + 1
+        var centers = [Float](repeating: 0, count: pitch * (zs.count + 1))
+        var patches: [Int] = []
+        for row in 1..<zs.count {
+            for column in 1..<xs.count {
+                let d = distance(x: (xs[column - 1] + xs[column]) / 2, z: (zs[row - 1] + zs[row]) / 2)
+                guard d > 0, d < Double(rimWidth) else { continue }
+                let index = row * pitch + column
+                centers[index] = height(distance: d)
+                patches.append(index)
             }
         }
-        for row in zs.indices {
-            for column in xs.indices {
-                heights[row * xs.count + column] = height(distance: distance(x: xs[column], z: zs[row]))
-            }
+
+        typealias Point = SIMD3<Float>
+        let width = Float(level.width), depth = Float(level.height)
+        func corner(_ column: Int, _ row: Int) -> Point {
+            let x = xs[column], z = zs[row]
+            return Point(Float(x) - width / 2, height(distance: distance(x: x, z: z)), Float(z) - depth / 2)
         }
 
         var vertices: [SCNVector3] = []
         var normals: [SCNVector3] = []
         var textureCoordinates: [CGPoint] = []
-        var topIndices: [Int32] = []
-        var sideIndices: [Int32] = []
-        var bevelIndices: [Int32] = []
+        var top: [Int32] = [], sides: [Int32] = [], bevel: [Int32] = []
+        vertices.reserveCapacity(patches.count * 14)
+        normals.reserveCapacity(patches.count * 14)
+        textureCoordinates.reserveCapacity(patches.count * 14)
+        top.reserveCapacity(patches.count * 2)
+        sides.reserveCapacity(patches.count * 4)
+        bevel.reserveCapacity(patches.count * 8)
 
-        // Typical straight rims use three patches across the width, with
-        // two top triangles, eight bevel triangles and four side triangles.
-        let capacity = patchCount * 14
-        vertices.reserveCapacity(capacity)
-        normals.reserveCapacity(capacity)
-        textureCoordinates.reserveCapacity(capacity)
-        topIndices.reserveCapacity(patchCount * 2)
-        sideIndices.reserveCapacity(patchCount * 4)
-        bevelIndices.reserveCapacity(patchCount * 8)
-
-        func triangle(_ first: SCNVector3, _ second: SCNVector3, _ third: SCNVector3,
-                      outward: SCNVector3, indices: inout [Int32]) {
-            var b = second
-            var c = third
-            var normal = cross(subtract(b, first), subtract(c, first))
-            if normal.x * outward.x + normal.y * outward.y + normal.z * outward.z < 0 {
-                swap(&b, &c)
-                normal = SCNVector3(-normal.x, -normal.y, -normal.z)
-            }
-            let length = sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z)
-            guard length > 0 else { return }
-            normal = SCNVector3(normal.x / length, normal.y / length, normal.z / length)
-            let start = Int32(vertices.count)
-            func vertex(_ point: SCNVector3) {
-                vertices.append(point)
+        // Winding is fixed by the ordered corners. Each face has one outward normal.
+        func triangle(_ a: Point, _ b: Point, _ c: Point, _ indices: inout [Int32]) {
+            let first = Int32(vertices.count)
+            let cross = simd_cross(b - a, c - a)
+            let normal = SCNVector3(cross / simd_length(cross))
+            func vertex(_ point: Point) {
+                vertices.append(SCNVector3(point))
                 normals.append(normal)
                 textureCoordinates.append(CGPoint(
-                    x: CGFloat((Float(point.x) + Float(level.width) / 2 + rimWidth) / (Float(level.width) + 2 * rimWidth)),
-                    y: CGFloat((Float(point.z) + Float(level.height) / 2 + rimWidth) / (Float(level.height) + 2 * rimWidth))
+                    x: CGFloat((point.x + width / 2 + rimWidth) / (width + 2 * rimWidth)),
+                    y: CGFloat((point.z + depth / 2 + rimWidth) / (depth + 2 * rimWidth))
                 ))
             }
-            vertex(first)
+            vertex(a)
             vertex(b)
             vertex(c)
-            indices.append(start)
-            indices.append(start + 1)
-            indices.append(start + 2)
+            indices.append(first)
+            indices.append(first + 1)
+            indices.append(first + 2)
         }
 
-        func side(_ a: SCNVector3, _ b: SCNVector3, normal: SCNVector3) {
-            let lowA = SCNVector3(Float(a.x), bottomHeight, Float(a.z))
-            let lowB = SCNVector3(Float(b.x), bottomHeight, Float(b.z))
-            triangle(lowA, lowB, b, outward: normal, indices: &sideIndices)
-            triangle(lowA, b, a, outward: normal, indices: &sideIndices)
+        // Keep the two triangle writes shared across all four sides.
+        @inline(never) func side(_ a: Point, _ b: Point, neighbor: Int) {
+            guard centers[neighbor] == 0 else { return }
+            let lowA = Point(a.x, bottomHeight, a.z), lowB = Point(b.x, bottomHeight, b.z)
+            triangle(lowA, b, lowB, &sides)
+            triangle(lowA, a, b, &sides)
         }
 
-        func contains(row: Int, column: Int) -> Bool {
-            row >= 0 && row < rows && column >= 0 && column < columns && centers[row * columns + column] > 0
-        }
-
-        for row in 0..<rows {
-            for column in 0..<columns where centers[row * columns + column] > 0 {
-                let x0 = Float(xs[column]) - Float(level.width) / 2
-                let x1 = Float(xs[column + 1]) - Float(level.width) / 2
-                let z0 = Float(zs[row]) - Float(level.height) / 2
-                let z1 = Float(zs[row + 1]) - Float(level.height) / 2
-                let backLeft = SCNVector3(x0, heights[row * xs.count + column], z0)
-                let backRight = SCNVector3(x1, heights[row * xs.count + column + 1], z0)
-                let frontRight = SCNVector3(x1, heights[(row + 1) * xs.count + column + 1], z1)
-                let frontLeft = SCNVector3(x0, heights[(row + 1) * xs.count + column], z1)
-                let up = SCNVector3(0, 1, 0)
-                if Float(backLeft.y) == topHeight && Float(backRight.y) == topHeight &&
-                   Float(frontLeft.y) == topHeight && Float(frontRight.y) == topHeight {
-                    triangle(backLeft, backRight, frontRight, outward: up, indices: &topIndices)
-                    triangle(backLeft, frontRight, frontLeft, outward: up, indices: &topIndices)
-                } else {
-                    // Shared corner heights and a center fan avoid tessellator
-                    // ambiguity and cracks where diagonal maze cells touch.
-                    let center = SCNVector3((x0 + x1) / 2, centers[row * columns + column], (z0 + z1) / 2)
-                    triangle(backLeft, backRight, center, outward: up, indices: &bevelIndices)
-                    triangle(backRight, frontRight, center, outward: up, indices: &bevelIndices)
-                    triangle(frontRight, frontLeft, center, outward: up, indices: &bevelIndices)
-                    triangle(frontLeft, backLeft, center, outward: up, indices: &bevelIndices)
-                }
-                if !contains(row: row - 1, column: column) {
-                    side(backLeft, backRight, normal: SCNVector3(0, 0, -1))
-                }
-                if !contains(row: row + 1, column: column) {
-                    side(frontRight, frontLeft, normal: SCNVector3(0, 0, 1))
-                }
-                if !contains(row: row, column: column - 1) {
-                    side(frontLeft, backLeft, normal: SCNVector3(-1, 0, 0))
-                }
-                if !contains(row: row, column: column + 1) {
-                    side(backRight, frontRight, normal: SCNVector3(1, 0, 0))
-                }
+        for index in patches {
+            let row = index / pitch, column = index % pitch
+            let a = corner(column - 1, row - 1), b = corner(column, row - 1)
+            let c = corner(column, row), d = corner(column - 1, row)
+            if SIMD4(a.y, b.y, c.y, d.y) == SIMD4(repeating: topHeight) {
+                triangle(a, c, b, &top)
+                triangle(a, d, c, &top)
+            } else {
+                // A center fan seals bevels where diagonal maze cells touch.
+                let center = Point((a.x + c.x) / 2, centers[index], (a.z + c.z) / 2)
+                triangle(a, center, b, &bevel)
+                triangle(b, center, c, &bevel)
+                triangle(c, center, d, &bevel)
+                triangle(d, center, a, &bevel)
             }
+            side(a, b, neighbor: index - pitch)
+            side(c, d, neighbor: index + pitch)
+            side(d, a, neighbor: index - 1)
+            side(b, c, neighbor: index + 1)
         }
         return SCNGeometry(
             sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals),
                       SCNGeometrySource(textureCoordinates: textureCoordinates)],
-            elements: [SCNGeometryElement(indices: topIndices, primitiveType: .triangles),
-                       SCNGeometryElement(indices: sideIndices, primitiveType: .triangles),
-                       SCNGeometryElement(indices: bevelIndices, primitiveType: .triangles)]
+            elements: [top, sides, bevel].map { SCNGeometryElement(indices: $0, primitiveType: .triangles) }
         )
     }
 
@@ -175,13 +134,5 @@ enum MazeWallGeometry {
     private static func height(distance: Double) -> Float {
         let rise = min(Double(bevelWidth), max(0, min(distance, Double(rimWidth) - distance)))
         return min(topHeight, topHeight - bevelWidth + Float(rise))
-    }
-
-    private static func subtract(_ a: SCNVector3, _ b: SCNVector3) -> SCNVector3 {
-        SCNVector3(a.x - b.x, a.y - b.y, a.z - b.z)
-    }
-
-    private static func cross(_ a: SCNVector3, _ b: SCNVector3) -> SCNVector3 {
-        SCNVector3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
     }
 }

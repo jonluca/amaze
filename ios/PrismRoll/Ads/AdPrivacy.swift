@@ -1,13 +1,14 @@
 import UserMessagingPlatform
 
 /// UMP owns the consent state. Checking it never opens a form.
-struct AdPrivacy {
+struct AdPrivacy: Sendable {
+    enum Activity { case refreshing, presenting }
     enum Form { case consent, options }
 
-    let refresh: @MainActor () async throws -> Void
-    let currentForm: @MainActor () -> Form?
-    let present: @MainActor (Form) async throws -> Void
-    let canRequestAds: @MainActor () -> Bool
+    let refresh: @MainActor @Sendable () async throws -> Void
+    let currentForm: @MainActor @Sendable () -> Form?
+    let present: @MainActor @Sendable (Form) async throws -> Void
+    let canRequestAds: @MainActor @Sendable () -> Bool
 
     static let google = AdPrivacy(
         refresh: {

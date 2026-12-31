@@ -1,83 +1,69 @@
 struct MazeDifficulty: Sendable {
+    // One row per side length, starting at five. Limited and timed games advance one row.
+    private static let curve: [(through: Int, moves: ClosedRange<Int>, target: Int,
+                                segments: Int, decisions: Int, returns: Int, deadEnds: Int)] = [
+        (1, 7...8, 8, 5, 2, 0, 2),
+        (3, 12...22, 18, 8, 4, 1, 3),
+        (6, 18...30, 24, 10, 6, 2, 3),
+        (9, 24...38, 31, 13, 8, 2, 3),
+        (14, 30...46, 39, 16, 11, 3, 4),
+        (21, 38...56, 47, 19, 14, 4, 4),
+        (29, 46...66, 56, 22, 17, 5, 4),
+        (41, 55...78, 66, 25, 20, 6, 5),
+        (55, 64...90, 77, 28, 24, 6, 5),
+        (74, 73...104, 88, 31, 28, 7, 6),
+        (99, 82...118, 99, 35, 32, 8, 6),
+        (.max, 90...140, 112, 38, 36, 9, 7)
+    ]
+
     let size: Int
-    let minimumMoves: Int
-    let maximumMoves: Int
-    let targetMoves: Int
-    let minimumSegments: Int
-    let minimumDecisions: Int
-    let minimumReturns: Int
+    let moves: ClosedRange<Int>
     let minimumOpenCells: Int
-    let minimumDeadEnds: Int
+    private let target: Int
+    private let segments: Int
+    private let decisions: Int
+    private let returns: Int
+    private let deadEnds: Int
 
     init(number: Int, mode: GameMode) {
-        let number = max(1, number)
-        let classicSize: Int
-        switch number {
-        case 1: classicSize = 5
-        case 2...3: classicSize = 6
-        case 4...6: classicSize = 7
-        case 7...9: classicSize = 8
-        case 10...14: classicSize = 9
-        case 15...21: classicSize = 10
-        case 22...29: classicSize = 11
-        case 30...41: classicSize = 12
-        case 42...55: classicSize = 13
-        case 56...74: classicSize = 14
-        case 75...99: classicSize = 15
-        default: classicSize = 16
-        }
-        size = min(16, classicSize + (mode == .endless ? 0 : 1))
-        // Columns are route minimum/maximum/target, segment lower bound,
-        // decisions, unavoidable repeated corridor steps, and dead ends.
-        let values: (Int, Int, Int, Int, Int, Int, Int)
-        switch size {
-        case 5: values = (7, 8, 8, 5, 2, 0, 2)
-        case 6: values = (12, 22, 18, 8, 4, 1, 3)
-        case 7: values = (18, 30, 24, 10, 6, 2, 3)
-        case 8: values = (24, 38, 31, 13, 8, 2, 3)
-        case 9: values = (30, 46, 39, 16, 11, 3, 4)
-        case 10: values = (38, 56, 47, 19, 14, 4, 4)
-        case 11: values = (46, 66, 56, 22, 17, 5, 4)
-        case 12: values = (55, 78, 66, 25, 20, 6, 5)
-        case 13: values = (64, 90, 77, 28, 24, 6, 5)
-        case 14: values = (73, 104, 88, 31, 28, 7, 6)
-        case 15: values = (82, 118, 99, 35, 32, 8, 6)
-        default: values = (90, 140, 112, 38, 36, 9, 7)
-        }
-        let maturity = size == 16
-            ? min(2, (number >= 200 ? 2 : number >= 150 ? 1 : 0)
-                  + (mode != .endless && number >= 100 ? 1 : 0)) : 0
-        minimumMoves = values.0 + maturity * 6
-        maximumMoves = values.1
-        targetMoves = values.2 + maturity * 6
-        minimumSegments = values.3 + maturity * 2
-        minimumDecisions = values.4 + maturity * 3
-        minimumReturns = values.5 + maturity * 2
-        minimumDeadEnds = values.6 + maturity
+        let classic = Self.curve.prefix { number > $0.through }.count
+        let index = min(Self.curve.count - 1, classic + (mode == .endless ? 0 : 1))
+        let row = Self.curve[index]
+        let milestones = mode == .endless ? [150, 200] : [100, 150]
+        let maturity = milestones.prefix { number >= $0 }.count
+        size = index + 5
+        moves = (row.moves.lowerBound + maturity * 6)...row.moves.upperBound
+        target = row.target + maturity * 6
+        segments = row.segments + maturity * 2
+        decisions = row.decisions + maturity * 3
+        returns = row.returns + maturity * 2
+        deadEnds = row.deadEnds + maturity
         minimumOpenCells = (size * size * (50 + maturity * 3) + 99) / 100
     }
 
     func accepts(_ layout: MazeLayout) -> Bool {
-        (minimumMoves...maximumMoves).contains(layout.route.count)
-            && layout.cells.count >= minimumOpenCells
-            && layout.cells.count < size * size
-            && layout.cells.contains { $0.row == 0 }
-            && layout.cells.contains { $0.column == 0 }
-            && layout.cells.contains { $0.row == size - 1 }
-            && layout.cells.contains { $0.column == size - 1 }
-            && accepts(layout.topology)
+        guard let open = MazeRouteState.mask(for: layout.cells, width: size, height: size) else { return false }
+        return moves.contains(layout.route.count) && accepts(open) && accepts(layout.topology)
+    }
+
+    // Check area and all four borders before building a cell set.
+    func accepts(_ open: SIMD4<UInt64>) -> Bool {
+        let last = size - 1
+        let columns = open[0] | open[1] | open[2] | open[3]
+        let left: UInt64 = 0x0001_0001_0001_0001
+        return (minimumOpenCells..<(size * size)).contains(MazeRouteState.cellCount(in: open))
+            && open[0] & 0xffff != 0 && (open[last / 4] >> (16 * (last % 4))) & 0xffff != 0
+            && columns & left != 0 && columns & (left << last) != 0
     }
 
     func accepts(_ topology: MazeTopology) -> Bool {
-        topology.minimumSegments >= minimumSegments
-            && topology.decisionStops >= minimumDecisions
-            && topology.deadEnds >= minimumDeadEnds
-            && topology.minimumRevisitedSteps >= minimumReturns
+        topology.minimumSegments >= segments && topology.decisionStops >= decisions
+            && topology.deadEnds >= deadEnds && topology.minimumRevisitedSteps >= returns
     }
 
     func score(_ layout: MazeLayout) -> Int {
         layout.topology.minimumSegments * 16 + layout.topology.decisionStops * 3
             + min(layout.topology.minimumRevisitedSteps, 10) * 4
-            - abs(layout.route.count - targetMoves) * 2
+            - abs(layout.route.count - target) * 2
     }
 }

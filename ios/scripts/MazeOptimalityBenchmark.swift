@@ -6,13 +6,74 @@ import Foundation
 /// use retained native proofs and replayed routes.
 /// See OPTIMAL_SOLVER.md and Validation/PerfectCounts for provenance.
 package enum MazeOptimalityBenchmark {
-    package static func main() async throws {
-        let openingHints = CommandLine.arguments.contains("--opening-hints")
-        if openingHints || CommandLine.arguments.contains("--catalog-only") {
-            try await benchmarkBundledCatalog(openingHints: openingHints)
-            return
+    private struct Minimum: Encodable {
+        let level, minimum, reference: Int
+        let milliseconds: Double
+    }
+
+    private struct Lookup: Encodable {
+        let measurement: String
+        let level, minimum: Int
+        let milliseconds, generationMilliseconds: Double
+    }
+
+    private struct Summary: Encodable {
+        let measurement: String
+        let levels: Int
+        let generationMedianMilliseconds, generationTotalMilliseconds: Double
+        let medianMilliseconds, p95Milliseconds, maximumMilliseconds: Double
+    }
+
+    private struct CurrentState: Encodable {
+        let measurement = "current-state"
+        let level, initialMoves, remainingMoves: Int
+        let initialColdMilliseconds, currentStateColdMilliseconds: Double
+        let suffixCacheLookups: Int
+        let suffixCacheMedianMilliseconds, suffixCacheMaximumMilliseconds: Double
+    }
+
+    private struct Detour: Encodable {
+        let measurement = "detour"
+        let level, remainingMoves: Int
+        let milliseconds: Double
+    }
+
+    private struct Report: Encodable {
+        var rows: [any Encodable] = []
+
+        mutating func record(_ row: some Encodable) throws {
+            rows.append(row)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            print(String(decoding: try encoder.encode(row), as: UTF8.self))
         }
-        let currentStateOnly = CommandLine.arguments.contains("--current-state-only")
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.unkeyedContainer()
+            for row in rows { try container.encode(row) }
+        }
+    }
+
+    package static func main() async throws {
+        let arguments = CommandLine.arguments
+        let openingHints = arguments.contains("--opening-hints")
+        var report = Report()
+        if openingHints || arguments.contains("--catalog-only") {
+            try await benchmarkBundledCatalog(openingHints: openingHints, report: &report)
+        } else {
+            let reprove = arguments.contains("--reprove-catalog")
+            if arguments.contains("--current-state-only") { precondition(!reprove) }
+            else { try benchmarkMinima(reprove: reprove, report: &report) }
+            try await benchmarkCurrentStates(report: &report)
+        }
+        if let output = arguments.dropFirst().first(where: { !$0.hasPrefix("--") }) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(report).write(to: URL(fileURLWithPath: output))
+        }
+    }
+
+    private static func benchmarkMinima(reprove: Bool, report: inout Report) throws {
         // Index zero is level one. These counts are independent of the bundled table.
         let firstHundred = [
             8, 19, 17, 20, 20, 19, 28, 26, 26, 31,
@@ -31,105 +92,75 @@ package enum MazeOptimalityBenchmark {
                (10_000, 86), (100_000, 89), (1_000_000, 89), (1_000_000_000, 89), (Int.max, 92)]
         // Catalog replay alone cannot detect a legal route that is too long.
         // Reprove the counts with normal gameplay hints, bypassing all caches.
-        let reproveCatalog = CommandLine.arguments.contains("--reprove-catalog")
-        var reference = sample
-        if reproveCatalog {
-            precondition(!currentStateOnly && MazePerfectMoveCatalog.entries.count == 1_000)
-            reference = MazePerfectMoveCatalog.entries.enumerated().map { index, entry in
-                (index + 1, entry.minimumMoves)
-            }
-        }
-        let clock = ContinuousClock()
-        var results: [[String: Any]] = []
-        for item in currentStateOnly ? [] : reference {
+        let entries = MazePerfectMoveCatalog.entries
+        precondition(!reprove || entries.count == MazeCatalogGrid.levelCount)
+        let reference = reprove ? entries.enumerated().map { (number: $0.offset + 1, minimum: $0.element.minimumMoves) } : sample
+        for item in reference {
             let level = MazeLevel.generate(number: item.number, mode: .endless)
-            if reproveCatalog {
+            if reprove {
                 precondition(MazePerfectMoveCatalog.minimumMoves(for: level) == item.minimum,
                              "Grid mismatch for level \(item.number)")
             }
-            let start = clock.now
+            let start = ContinuousClock.now
             guard let minimum = MazeOptimality.minimumMoves(for: level) else {
                 fatalError("No exact result for level \(item.number)")
             }
-            let elapsed = milliseconds(start.duration(to: clock.now))
+            let elapsed = start.duration(to: .now) / .milliseconds(1)
             precondition(minimum == item.minimum, "Incorrect minimum for level \(item.number): \(minimum) != \(item.minimum)")
-            let result: [String: Any] = [
-                "level": item.number, "minimum": minimum,
-                "reference": item.minimum, "milliseconds": elapsed
-            ]
-            results.append(result)
-            try report(result)
+            try report.record(Minimum(level: item.number, minimum: minimum, reference: item.minimum, milliseconds: elapsed))
         }
-        if !currentStateOnly {
-            print("Proved \(results.count)/\(reference.count); every reported minimum matches its verified reference count.")
-        }
-        results.append(contentsOf: try await benchmarkCurrentStates())
-        try write(results)
+        print("Proved \(report.rows.count)/\(reference.count); every reported minimum matches its verified reference count.")
     }
 
-    private static func benchmarkBundledCatalog(openingHints: Bool) async throws {
-        let clock = ContinuousClock()
+    private static func benchmarkBundledCatalog(openingHints: Bool, report: inout Report) async throws {
         let measurement = openingHints ? "opening-hint" : "bundled-count"
         let cache = MazeMinimumMoveCache(solver: { _, _, _ in
             fatalError("An opening hint unexpectedly started a native proof")
         })
-        var results: [[String: Any]] = []
-        var lookupTimes: [Double] = []
-        var generationTimes: [Double] = []
-        for number in 1...1_000 {
-            let generationStart = clock.now
+        var lookups: [Lookup] = []
+        for number in 1...MazeCatalogGrid.levelCount {
+            let generationStart = ContinuousClock.now
             let level = MazeLevel.generate(number: number, mode: .endless)
-            let start = clock.now
+            let start = ContinuousClock.now
             guard let minimum = MazePerfectMoveCatalog.minimumMoves(for: level) else {
                 fatalError("Missing bundled count for canonical Classic level \(number)")
             }
             let elapsed: Double
             if openingHints {
-                let hintStart = clock.now
+                let hintStart = ContinuousClock.now
                 let solution = await cache.solution(for: level, position: level.start, painted: [level.start])
-                elapsed = milliseconds(hintStart.duration(to: clock.now))
-                guard case let .optimal(moves, route) = solution, moves == minimum, route.count == minimum
+                elapsed = hintStart.duration(to: .now) / .milliseconds(1)
+                guard let route = solution, route.count == minimum
                 else { fatalError("Missing opening hint for level \(number)") }
                 verify(route: route, level: level, position: level.start, painted: [level.start])
             } else {
-                elapsed = milliseconds(start.duration(to: clock.now))
+                elapsed = start.duration(to: .now) / .milliseconds(1)
             }
-            lookupTimes.append(elapsed)
-            let generation = milliseconds(generationStart.duration(to: start))
-            generationTimes.append(generation)
-            results.append([
-                "measurement": measurement, "level": number,
-                "minimum": minimum, "milliseconds": elapsed,
-                "generationMilliseconds": generation
-            ])
+            lookups.append(Lookup(measurement: measurement, level: number, minimum: minimum, milliseconds: elapsed,
+                                  generationMilliseconds: generationStart.duration(to: start) / .milliseconds(1)))
         }
-        lookupTimes.sort()
-        generationTimes.sort()
-        let summary: [String: Any] = [
-            "measurement": "\(measurement)-summary", "levels": lookupTimes.count,
-            "generationMedianMilliseconds": generationTimes[generationTimes.count / 2],
-            "generationTotalMilliseconds": generationTimes.reduce(0, +),
-            "medianMilliseconds": lookupTimes[lookupTimes.count / 2],
-            "p95Milliseconds": lookupTimes[Int(Double(lookupTimes.count - 1) * 0.95)],
-            "maximumMilliseconds": lookupTimes.last!
-        ]
-        results.append(summary)
-        try report(summary)
-        try write(results)
+        report.rows += lookups
+        let times = lookups.map(\.milliseconds).sorted()
+        let generation = lookups.map(\.generationMilliseconds).sorted()
+        try report.record(Summary(measurement: "\(measurement)-summary", levels: times.count,
+                                  generationMedianMilliseconds: generation[generation.count / 2],
+                                  generationTotalMilliseconds: generation.reduce(0, +),
+                                  medianMilliseconds: times[times.count / 2],
+                                  p95Milliseconds: times[Int(Double(times.count - 1) * 0.95)],
+                                  maximumMilliseconds: times[times.count - 1]))
     }
 
-    private static func benchmarkCurrentStates() async throws -> [[String: Any]] {
-        let clock = ContinuousClock()
-        var results: [[String: Any]] = []
+    private static func benchmarkCurrentStates(report: inout Report) async throws {
         for (number, reference) in [(1, 8), (16, 38), (100, 90), (1_000, 88), (Int.max, 92)] {
             let level = MazeLevel.generate(number: number, mode: .endless)
             // The opening-hints benchmark measures offline lookup separately.
             let cache = MazeMinimumMoveCache(useBundledRoutes: false)
-            let initialStart = clock.now
-            guard case let .optimal(moves, route) = await cache.solution(
+            let initialStart = ContinuousClock.now
+            guard let route = await cache.solution(
                 for: level, position: level.start, painted: [level.start]
             ) else { fatalError("Missing initial proof for level \(number)") }
-            let initialMilliseconds = milliseconds(initialStart.duration(to: clock.now))
+            let initialMilliseconds = initialStart.duration(to: .now) / .milliseconds(1)
+            let moves = route.count
             precondition(moves == reference)
             var position = level.start
             var painted: Set<GridCell> = [position]
@@ -141,85 +172,50 @@ package enum MazeOptimalityBenchmark {
             // Every position on an exact route has a proved suffix. Measure
             // each hit separately; this loop must never trigger native search.
             for index in 0...route.count {
-                let start = clock.now
+                let start = ContinuousClock.now
                 let cached = await cache.cachedSolution(for: level, position: position, painted: painted)
-                lookupTimes.append(milliseconds(start.duration(to: clock.now)))
-                precondition(cached == .optimal(moves: moves - index, route: Array(route.dropFirst(index))))
+                lookupTimes.append(start.duration(to: .now) / .milliseconds(1))
+                precondition(cached == Array(route.dropFirst(index)))
                 if index == halfway {
                     middlePosition = position
                     middlePainted = painted
                 }
                 guard index < route.count else { break }
                 let path = MazeSolver.path(from: position, direction: route[index], in: level.openCells)
-                precondition(!path.isEmpty)
-                position = path.last!
+                guard let destination = path.last else { preconditionFailure("Blocked cached swipe") }
+                position = destination
                 painted.formUnion(path)
             }
             precondition(painted == level.openCells)
 
-            let stateStart = clock.now
-            let current = MazeNativeOptimizer.solve(level: level, position: middlePosition, painted: middlePainted)
-            let stateMilliseconds = milliseconds(stateStart.duration(to: clock.now))
-            guard case let .optimal(remaining, currentRoute) = current else {
-                fatalError("Missing current-state proof for level \(number)")
-            }
-            precondition(remaining == moves - halfway)
-            verify(route: currentRoute, level: level, position: middlePosition, painted: middlePainted)
-
+            let middle = measure(level, from: middlePosition, painted: middlePainted, name: "current-state")
+            precondition(middle.moves == moves - halfway)
             lookupTimes.sort()
-            let result: [String: Any] = [
-                "measurement": "current-state", "level": number,
-                "initialMoves": moves, "remainingMoves": remaining,
-                "initialColdMilliseconds": initialMilliseconds,
-                "currentStateColdMilliseconds": stateMilliseconds,
-                "suffixCacheLookups": lookupTimes.count,
-                "suffixCacheMedianMilliseconds": lookupTimes[lookupTimes.count / 2],
-                "suffixCacheMaximumMilliseconds": lookupTimes.last!
-            ]
-            results.append(result)
-            try report(result)
+            try report.record(CurrentState(
+                level: number, initialMoves: moves, remainingMoves: middle.moves,
+                initialColdMilliseconds: initialMilliseconds, currentStateColdMilliseconds: middle.milliseconds,
+                suffixCacheLookups: lookupTimes.count, suffixCacheMedianMilliseconds: lookupTimes[lookupTimes.count / 2],
+                suffixCacheMaximumMilliseconds: lookupTimes[lookupTimes.count - 1]
+            ))
 
-            // Also measure a real deviation from the optimum, where both the
-            // position and paint set differ and a suffix is no longer enough.
-            if let detour = MazeSolver.slides(from: middlePosition, in: level.openCells)
+            if let slide = MazeSolver.slides(from: middlePosition, in: level.openCells)
                 .first(where: { $0.direction != route[halfway] }) {
-                let detourPosition = detour.destination
-                let detourPainted = middlePainted.union(detour.cells)
-                let detourStart = clock.now
-                let detourResult = MazeNativeOptimizer.solve(
-                    level: level, position: detourPosition, painted: detourPainted
-                )
-                let detourMilliseconds = milliseconds(detourStart.duration(to: clock.now))
-                guard case let .optimal(detourMoves, detourRoute) = detourResult else {
-                    fatalError("Missing detour proof for level \(number)")
-                }
-                verify(route: detourRoute, level: level, position: detourPosition, painted: detourPainted)
-                let detourMeasurement: [String: Any] = [
-                    "measurement": "detour", "level": number,
-                    "remainingMoves": detourMoves, "milliseconds": detourMilliseconds
-                ]
-                results.append(detourMeasurement)
-                try report(detourMeasurement)
+                let detour = measure(level, from: slide.destination, painted: middlePainted.union(slide.cells), name: "detour")
+                try report.record(Detour(level: number, remainingMoves: detour.moves, milliseconds: detour.milliseconds))
             }
         }
-        return results
     }
 
-    private static func report(_ result: [String: Any]) throws {
-        let data = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
-        print(String(decoding: data, as: UTF8.self))
-    }
-
-    private static func write(_ results: [[String: Any]]) throws {
-        if let output = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("--") }) {
-            try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
-                .write(to: URL(fileURLWithPath: output))
+    private static func measure(_ level: MazeLevel, from position: GridCell, painted: Set<GridCell>, name: String)
+        -> (moves: Int, milliseconds: Double) {
+        let start = ContinuousClock.now
+        let result = MazeNativeOptimizer.solve(level: level, position: position, painted: painted)
+        let elapsed = start.duration(to: .now) / .milliseconds(1)
+        guard case let .optimal(route) = result else {
+            fatalError("Missing \(name) proof for level \(level.number)")
         }
-    }
-
-    private static func milliseconds(_ duration: Duration) -> Double {
-        let components = duration.components
-        return Double(components.seconds) * 1_000 + Double(components.attoseconds) / 1e15
+        verify(route: route, level: level, position: position, painted: painted)
+        return (route.count, elapsed)
     }
 
     private static func verify(route: [MoveDirection], level: MazeLevel, position: GridCell, painted: Set<GridCell>) {

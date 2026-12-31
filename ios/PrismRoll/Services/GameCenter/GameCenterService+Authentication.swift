@@ -5,59 +5,42 @@ extension GameCenterService {
     func installAuthenticationHandler() {
         status = "Connecting to Game Center…"
         GKLocalPlayer.local.authenticateHandler = { [weak self] controller, _ in
-            DispatchQueue.main.async { self?.handleAuthentication(controller: controller) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pendingAuthenticationController = controller
+                if controller == nil {
+                    if self.presentation?.kind == .authentication { self.presentation = nil }
+                    self.acceptAuthenticatedPlayer()
+                } else {
+                    self.clearAuthenticatedPlayer()
+                }
+                self.presentPendingController()
+            }
         }
     }
 
-    private func handleAuthentication(controller: UIViewController?) {
-        if let controller {
-            clearAuthenticatedPlayer()
-            pendingAuthenticationController = controller
-            presentPendingController()
-            return
-        }
-        pendingAuthenticationController = nil
-        if presentation?.kind == .authentication { presentation = nil }
-        acceptAuthenticatedPlayer()
-        presentPendingController()
+    var currentPlayerID: String? {
+        guard runtime == .live, GKLocalPlayer.local.isAuthenticated else { return nil }
+        let id = GKLocalPlayer.local.gamePlayerID
+        return id.isEmpty ? nil : id
     }
 
     func acceptAuthenticatedPlayer() {
-        let player = GKLocalPlayer.local
-        let playerID = player.gamePlayerID
-        guard player.isAuthenticated, !playerID.isEmpty else { clearAuthenticatedPlayer(); return }
-        let changedPlayer = activePlayerID != playerID
-        if changedPlayer {
-            // In-flight callbacks carry the previous UUID and can no longer
-            // acknowledge reports or drive work for a newly signed-in player.
-            sessionID = UUID()
-            isSyncing = false
-            baselineLoaded = false
-            activePlayerID = playerID
+        guard let id = currentPlayerID else { clearAuthenticatedPlayer(); return }
+        let alias = GKLocalPlayer.local.displayName
+        if player?.id != id {
+            player = Player(id: id, alias: alias)
+            if let latestSnapshot { ledger.activate(playerID: id, snapshot: latestSnapshot) }
+        } else {
+            player?.alias = alias
         }
-        if let latestSnapshot, changedPlayer || ledger.accounts[playerID] == nil {
-            ledger.activate(playerID: playerID, snapshot: latestSnapshot)
-            persistence.save(ledger)
-        }
-        authenticated = true
-        playerAlias = player.displayName
         status = "Connected to Game Center."
         beginSynchronization()
     }
 
     func clearAuthenticatedPlayer() {
-        sessionID = UUID()
-        activePlayerID = nil
-        authenticated = false
-        playerAlias = nil
-        baselineLoaded = false
-        isSyncing = false
+        player = nil
         status = signedOutMessage
         if presentation?.kind == .dashboard { presentation = nil }
-    }
-
-    func sessionIsCurrent(_ session: UUID, playerID: String) -> Bool {
-        sessionID == session && activePlayerID == playerID
-            && GKLocalPlayer.local.isAuthenticated && GKLocalPlayer.local.gamePlayerID == playerID
     }
 }

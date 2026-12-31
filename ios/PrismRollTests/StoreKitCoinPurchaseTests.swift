@@ -19,7 +19,8 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
         }
         await purchases.load()
         XCTAssertEqual(purchases.coinProducts.map(\.id), CoinPack.catalog.map(\.id))
-        XCTAssertEqual(purchases.coinProducts.map(\.price), [Decimal(string: "0.99")!, Decimal(string: "4.99")!, Decimal(string: "9.99")!])
+        XCTAssertNil(purchases.coinStatus)
+        XCTAssertEqual(purchases.coinProducts.map(\.price), [99, 499, 999].map { Decimal($0) / 100 })
         XCTAssertTrue(purchases.coinProducts.allSatisfy { $0.type == .consumable && !$0.displayPrice.isEmpty })
         await purchases.purchase()
         XCTAssertTrue(purchases.removesAds)
@@ -33,8 +34,27 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
         XCTAssertEqual(remaining, [])
         await purchases.load()
         await purchases.restore()
+        XCTAssertEqual(purchases.coinNotice, .credited(15_000))
         XCTAssertEqual(delivered.count, 3, "Reload and Restore must not replay finished consumables")
         XCTAssertTrue(purchases.removesAds)
+    }
+
+    func testDuplicateReceiptDoesNotEraseCreditOnShopRefresh() async throws {
+        try makeStoreKitSession()
+        var delivered: Set<String> = []
+        let purchases = PurchaseService { purchase in
+            delivered.insert(purchase.transactionID).inserted ? .credited(1_000) : .alreadyDelivered
+        }
+        await purchases.load()
+        let product = try XCTUnwrap(purchases.coinProducts.first { $0.id == smallPack })
+        guard case .success(let receipt) = try await product.purchase() else {
+            return XCTFail("Expected a local coin purchase")
+        }
+        await purchases.receive(receipt, expected: product)
+        await purchases.receive(receipt)
+        await purchases.load()
+        XCTAssertEqual(delivered.count, 1)
+        XCTAssertEqual(purchases.coinNotice, .credited(1_000))
     }
 
     func testPendingCoinsDeliverOnlyAfterApprovalAndRefundDoesNotDeliverAgain() async throws {
@@ -89,8 +109,11 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
         }
         // Supply an actual local transaction with failed verification, without
         // relying on Xcode's simulated verification error becoming a purchase result.
-        await purchases.receiveCoinPurchase(.unverified(transaction, .invalidSignature))
+        await purchases.receive(.unverified(transaction, .invalidSignature), expected: product)
         XCTAssertEqual(purchases.coinStatus, "The purchase could not be verified. No coins were added.")
+        let otherPack = try XCTUnwrap(purchases.coinProducts.first { $0.id != smallPack })
+        let mismatched = await purchases.receive(.verified(transaction), expected: otherPack)
+        XCTAssertEqual(mismatched, .unverified)
         XCTAssertEqual(deliveryCount, 0)
         let unfinished = await unfinishedCoinIDs()
         XCTAssertTrue(unfinished.contains(String(transaction.id)), "Failed verification must not finish the transaction")
@@ -106,7 +129,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
         await first?.purchaseCoins(productID: smallPack)
         let unfinished = await unfinishedCoinIDs()
         XCTAssertEqual(unfinished.count, 1, "Persistence failure must not acknowledge the purchase to StoreKit")
-        XCTAssertTrue(first?.coinStatus.hasPrefix("Your purchase is saved by the App Store.") == true)
+        XCTAssertTrue(first?.coinStatus?.hasPrefix("Your purchase is saved by the App Store.") == true)
         first = nil
         var deliveredIDs: Set<String> = []
         var balance = 0
@@ -118,6 +141,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
         }
         await second?.load()
         XCTAssertEqual(balance, 1_000)
+        XCTAssertEqual(second?.coinNotice, .credited(1_000))
         XCTAssertEqual(deliveredIDs, unfinished)
         let remaining = await unfinishedCoinIDs()
         XCTAssertEqual(remaining, [])
@@ -143,7 +167,7 @@ final class StoreKitCoinPurchaseTests: XCTestCase {
         XCTAssertTrue(unfinished.contains(String(transaction.id)))
         let local = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier == smallPack })
         let revoked = expectation(description: "StoreKit delivers the revocation before wallet attachment")
-        let subscription = purchases.$coinStatus.filter { $0 == "This purchase is no longer active. No coins were added." }
+        let subscription = purchases.$coinNotice.filter { $0 == .shop("This purchase is no longer active. No coins were added.") }
             .prefix(1).sink { _ in revoked.fulfill() }
         defer { subscription.cancel() }
         try session.refundTransaction(identifier: local.identifier)

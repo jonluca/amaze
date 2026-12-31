@@ -12,11 +12,11 @@ class MazeOptimizerTestCase: XCTestCase {
             XCTAssertEqual(result, .infeasible, context, file: file, line: line)
             return
         }
-        guard case let .optimal(moves, route) = result else {
+        guard case let .optimal(route) = result else {
             return XCTFail("Expected \(expected) moves for \(context), got \(result)", file: file, line: line)
         }
-        XCTAssertEqual(moves, expected, context, file: file, line: line)
-        XCTAssertEqual(route.count, moves, context, file: file, line: line)
+        XCTAssertEqual(result.minimum, expected, context, file: file, line: line)
+        XCTAssertEqual(route.count, expected, context, file: file, line: line)
         var cursor = position
         var covered = painted
         for direction in route {

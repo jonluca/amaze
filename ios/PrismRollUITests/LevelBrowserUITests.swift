@@ -1,54 +1,39 @@
 import XCTest
 
+@MainActor
 final class LevelBrowserUITests: XCTestCase {
-    @MainActor
-    func testPerfectSolveKeepsCrownAndBestMovesAfterRelaunch() {
+    func testPerfectSolveKeepsCrownAndBestMovesAfterRelaunch() throws {
         let app = launchGame(extra: englishLocale)
-        let moves = app.solveMaze()
+        let moves = try app.solveMaze()
         openLevels(app)
         let firstLevel = app.buttons["journeyLevel_1"]
         XCTAssertEqual(firstLevel.label, "Level 1, unlocked, solved optimally, best \(moves) moves")
         capture(app, "levels-optimal-crown")
 
-        app.terminate()
-        app.launchArguments = ["--no-ads"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        app.restoreGame()
         openLevels(app)
         XCTAssertEqual(firstLevel.label, "Level 1, unlocked, solved optimally, best \(moves) moves")
 
-        app.segmentedControls["modePicker"].buttons["Limited Moves"].tap()
+        app.modePicker.buttons["Limited Moves"].tap()
         XCTAssertEqual(firstLevel.label, "Level 1, unlocked, not solved",
                        "Completion and crowns belong to the selected mode")
-        app.segmentedControls["modePicker"].buttons["Classic"].tap()
+        app.modePicker.buttons["Classic"].tap()
         XCTAssertEqual(firstLevel.label, "Level 1, unlocked, solved optimally, best \(moves) moves")
     }
 
-    @MainActor
-    func testExtraBacktrackKeepsSolvedCheckmarkWithoutCrown() {
+    func testExtraBacktrackKeepsSolvedCheckmarkWithoutCrown() throws {
         let app = launchGame(extra: englishLocale)
-        app.buttons["reward_hint"].tap()
-        let first = app.staticTexts["playInstructions"].label
-        let reverse = reverseHint(first)
-        app.otherElements["mazeBoard"].followHint(first)
-        app.otherElements["mazeBoard"].followHint(reverse)
-        app.otherElements["mazeBoard"].followHint(first)
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "3 moves")
-
-        let moves = 3 + app.solveMaze()
+        try app.backtrack(app.requestHint())
+        let moves = try app.solveMaze() + 3
         openLevels(app)
         XCTAssertEqual(app.buttons["journeyLevel_1"].label, "Level 1, unlocked, solved, best \(moves) moves")
         capture(app, "levels-solved-checkmark")
 
-        app.terminate()
-        app.launchArguments = ["--no-ads"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        app.restoreGame()
         openLevels(app)
         XCTAssertEqual(app.buttons["journeyLevel_1"].label, "Level 1, unlocked, solved, best \(moves) moves")
     }
 
-    @MainActor
     func testBrowseAndJumpToFutureLevelsKeepsThemLocked() {
         let app = launchGame(extra: englishLocale)
         openLevels(app)
@@ -75,13 +60,12 @@ final class LevelBrowserUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["journeyRange"].label, "Levels 1–20")
         XCTAssertTrue(app.buttons["journeyLevel_1"].isEnabled)
         app.buttons["journeyLevel_1"].tap()
-        XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level 1")
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "0 moves")
+        XCTAssertEqual(app.levelTitle.label, "Level 1")
+        XCTAssertEqual(app.moveCount, "0 moves")
     }
 
-    @MainActor
     func testPaginationFitsAtLargestAccessibilityTextSize() {
-        let app = launchGame(extra: englishLocale + ["--ui-test-coins", "150000", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let app = launchGame(extra: englishLocale + ["--ui-test-coins", "150000"] + largestText)
         capture(app, "padding-accessibility-play")
         let wallet = app.buttons["pointsBalance"]
         XCTAssertTrue(wallet.isHittable)
@@ -89,8 +73,7 @@ final class LevelBrowserUITests: XCTestCase {
 
         app.tabBars.buttons["Levels"].tap()
         let later = app.buttons["journeyLater"]
-        for _ in 0..<10 where !later.isHittable { app.swipeUp() }
-        XCTAssertTrue(later.isHittable)
+        app.scrollTo(later, maxSwipes: 10)
         for id in ["journeyEarlier", "journeyJump", "journeyLater"] {
             let button = app.buttons[id]
             XCTAssertGreaterThanOrEqual(button.frame.minX, app.frame.minX + 16)
@@ -108,15 +91,9 @@ final class LevelBrowserUITests: XCTestCase {
         app.tabBars.buttons["Challenges"].tap()
         XCTAssertFalse(app.buttons["findDuel"].exists)
         capture(app, "padding-accessibility-challenges")
-        app.buttons["Settings"].tap()
-        capture(app, "padding-accessibility-settings")
-        for _ in 0..<15 { app.swipeUp() }
-        XCTAssertFalse(app.buttons["signInGameCenter"].exists)
-        // Sign-in lives on the dedicated Game Center page, not in this Form.
-        capture(app, "padding-accessibility-settings-footer")
+        checkSettings(app, layout: "accessibility", swipes: 15)
     }
 
-    @MainActor
     func testCompactTabsKeepWalletAndPaginationReadable() {
         let app = launchGame(extra: englishLocale + ["--ui-test-coins", "150000"])
         for tab in ["Play", "Challenges", "Collection", "Levels"] {
@@ -133,15 +110,17 @@ final class LevelBrowserUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(button.frame.height, 44)
             XCTAssertLessThanOrEqual(button.frame.maxX, app.frame.maxX - 16)
         }
-        app.buttons["Settings"].tap()
-        capture(app, "padding-compact-settings")
-        for _ in 0..<8 { app.swipeUp() }
-        XCTAssertFalse(app.buttons["signInGameCenter"].exists)
-        // The Game Center entry is now available earlier in this Form.
-        capture(app, "padding-compact-settings-footer")
+        checkSettings(app, layout: "compact", swipes: 8)
     }
 
-    @MainActor
+    private func checkSettings(_ app: XCUIApplication, layout: String, swipes: Int) {
+        app.buttons["Settings"].tap()
+        capture(app, "padding-\(layout)-settings")
+        for _ in 0..<swipes { app.swipeUp() }
+        XCTAssertFalse(app.buttons["signInGameCenter"].exists)
+        capture(app, "padding-\(layout)-settings-footer")
+    }
+
     private func openLevels(_ app: XCUIApplication) {
         app.tabBars.buttons["Levels"].tap()
         XCTAssertTrue(app.navigationBars["Levels"].waitForExistence(timeout: 3))

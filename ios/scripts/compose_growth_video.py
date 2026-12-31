@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Export authentic captured gameplay as Apple previews and social clips.
 
 Requires ffmpeg, ffprobe, and Pillow. No gameplay is synthesized or sped up.
@@ -8,26 +7,32 @@ AAC track. This is documented rather than presented as recorded game sound.
 """
 import argparse
 import json
-from pathlib import Path
 import subprocess
-from PIL import Image, ImageDraw, ImageFont
+from pathlib import Path
+from typing import TypedDict
 
+from PIL import Image, ImageDraw, ImageFont
 
 FONT = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 REGULAR = "/System/Library/Fonts/Supplemental/Arial.ttf"
 
 
-def ffmpeg(*args):
+VideoFormat = TypedDict("VideoFormat", {"duration": str})
+Probe = TypedDict("Probe", {"format": VideoFormat, "streams": list[dict[str, object]]})
+
+
+def ffmpeg(*args: str | Path | float) -> None:
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *map(str, args)], check=True)
 
 
-def probe(path):
-    return json.loads(subprocess.check_output([
+def probe(path: Path) -> Probe:
+    details: Probe = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)
     ]))
+    return Probe(format=details["format"], streams=details["streams"])
 
 
-def encode_apple(source, destination, width, height, start, duration):
+def encode_apple(source: Path, destination: Path, width: int, height: int, start: float, duration: float) -> None:
     ffmpeg(
         "-ss", start, "-i", source, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
         "-t", duration, "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
@@ -39,7 +44,7 @@ def encode_apple(source, destination, width, height, start, duration):
     )
 
 
-def social_background(path, title, subline):
+def social_background(path: Path, title: str, subline: str) -> None:
     image = Image.new("RGB", (1080, 1920), "#0F0D23")
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((56, 48, 67, 76), radius=4, fill="#90F0D2")
@@ -50,11 +55,10 @@ def social_background(path, title, subline):
     image.save(path)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
-    args = parser.parse_args()
-    root = args.root.resolve()
+    root: Path = parser.parse_args().root.resolve()
     (root / "validation").mkdir(parents=True, exist_ok=True)
     video = root / "video"
     for folder in ("app-store", "social", "segments"):
@@ -96,11 +100,8 @@ def main():
         poster_time = min(17 if name == "daily-challenge" else 5, max(0, duration - 0.1))
         ffmpeg("-ss", poster_time, "-i", output, "-frames:v", "1", "-update", "1", "-y", poster)
         outputs.append(output)
-    manifest = []
-    for path in outputs:
-        info = probe(path)
-        manifest.append({"file": str(path), "format": info["format"], "streams": info["streams"]})
-        print(path)
+    manifest = [{"file": str(path), **probe(path)} for path in outputs]
+    print(*outputs, sep="\n")
     (root / "validation" / "video-probe.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

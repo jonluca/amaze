@@ -7,45 +7,51 @@ actor ProceduralTextures {
     private typealias RGBA = (Double, Double, Double, Double)
 
     static let shared = ProceduralTextures()
-    private var cache: [String: UIImage] = [:]
+    private var balls: [BallSkin: UIImage] = [:]
 
-    func ball(for skin: BallSkin) -> UIImage {
-        let key = "ball:\(skin.id):\(skin.hex):\(skin.accentHex):\(skin.pattern)"
-        if let image = cache[key] { return image }
+    func board(for theme: BoardTheme) -> (shadow: UIImage, wood: UIImage?) {
+        (contactShadow, theme == .timber ? timber : nil)
+    }
+
+    func ball(for skin: BallSkin) -> (surface: UIImage, reflection: UIImage) {
+        if let image = balls[skin] { return (image, studioReflection) }
         let base = Palette.rgb(skin.hex)
         let accent = Palette.rgb(skin.accentHex)
         let shade: (Double, Double, Double, Double) -> RGB
         switch skin.pattern {
-        case "marble":
+        case .marble:
             shade = { x, y, z, _ in
                 let cloud = self.cloud(x, y, z)
                 let vein = abs(sin(x * 11 + y * 5 + 3 * sin(z * 5 + x * 2) + cloud))
                 return self.mix(base, accent, pow(vein, 28) * 0.82 + (cloud + 1) * 0.09)
             }
-        case "stripe":
+        case .stripe:
             shade = { _, y, _, phi in
                 let stripe = sin(phi * 5 + y * 6 + sin(y * 3))
                 return self.mix(base, accent, stripe > 0.32 ? 0.95 : (stripe > 0.19 ? 0.5 : 0.02))
             }
-        case "rings":
+        case .rings:
             shade = { x, y, _, _ in
                 let ring = abs(sin(y * 10 + x * 0.8))
                 return self.mix(base, accent, ring < 0.20 ? 1 : (ring < 0.27 ? 0.45 : 0.02))
             }
-        case "speckle":
+        case .speckle:
             shade = { x, y, z, _ in
                 let fine = sin(x * 197 + z * 131) * sin(y * 173 - z * 83)
                 return self.mix(base, accent, fine > 0.80 ? 0.98 : (self.cloud(x, y, z) + 1) * 0.12)
             }
-        case "solar": shade = { x, y, z, _ in self.solar(base, accent, x: x, y: y, z: z) }
-        case "plasma": shade = { x, y, z, _ in self.plasma(base, accent, x: x, y: y, z: z) }
-        case "supernova": shade = { x, y, z, _ in self.supernova(base, accent, x: x, y: y, z: z) }
-        case "singularity": shade = { x, y, z, _ in self.singularity(base, accent, x: x, y: y, z: z) }
-        case "tesseract": shade = { x, y, z, _ in self.tesseract(base, accent, x: x, y: y, z: z) }
-        case "genesis": shade = { x, y, z, _ in self.genesis(base, accent, x: x, y: y, z: z) }
-        default: shade = { x, y, z, _ in self.mix(base, accent, (self.cloud(x, y, z) + 1) * 0.035) }
+        case .solar: shade = { x, y, z, _ in self.solar(base, accent, x: x, y: y, z: z) }
+        case .plasma: shade = { x, y, z, _ in self.plasma(base, accent, x: x, y: y, z: z) }
+        case .supernova: shade = { x, y, z, _ in self.supernova(base, accent, x: x, y: y, z: z) }
+        case .singularity: shade = { x, y, z, _ in self.singularity(base, accent, x: x, y: y, z: z) }
+        case .tesseract: shade = { x, y, z, _ in self.tesseract(base, accent, x: x, y: y, z: z) }
+        case .genesis: shade = { x, y, z, _ in self.genesis(base, accent, x: x, y: y, z: z) }
+        case .plain: shade = { x, y, z, _ in self.mix(base, accent, (self.cloud(x, y, z) + 1) * 0.035) }
         }
-        let width = ["solar", "plasma", "supernova", "singularity", "tesseract", "genesis"].contains(skin.pattern) ? 1024 : 512
+        let width = switch skin.pattern {
+        case .plain, .stripe, .rings, .speckle, .marble: 512
+        case .solar, .plasma, .supernova, .singularity, .tesseract, .genesis: 1024
+        }
         // Reuse the same longitude for each column and latitude for each row.
         let height = width / 2
         let longitudes = (0..<width).map { column in
@@ -64,8 +70,8 @@ actor ProceduralTextures {
             let tint = shade(x, y, z, phi)
             return (tint.0, tint.1, tint.2, 1)
         }
-        cache[key] = image
-        return image
+        balls[skin] = image
+        return (image, studioReflection)
     }
 
     // Sample on the unit sphere so the extravagant finishes stay continuous
@@ -147,45 +153,36 @@ actor ProceduralTextures {
          base.2 + (accent.2 - base.2) * amount)
     }
 
-    func timber() -> UIImage {
-        texture("wood", width: 512, height: 512) { u, v in
-            let bend = sin(v * 11) * 0.009 + sin(v * 29 + u * 8) * 0.003
-            let growth = sin((u + bend) * 175 + sin(v * 8) * 0.7)
-            let grain = pow(abs(growth), 16)
-            let fine = sin(u * 950 + sin(v * 39) * 3) * 0.024
-            let bands = sin(u * 22) * 0.025
-            let knot = exp(-pow((u - 0.72) * 22, 2) - pow((v - 0.35) * 6, 2))
-            let tone = 1 - grain * 0.18 + fine + bands - knot * 0.12
-            return (0.83 * tone, 0.59 * tone, 0.34 * tone, 1)
-        }
+    private lazy var timber = texture(width: 512, height: 512) { u, v in
+        let bend = sin(v * 11) * 0.009 + sin(v * 29 + u * 8) * 0.003
+        let growth = sin((u + bend) * 175 + sin(v * 8) * 0.7)
+        let grain = pow(abs(growth), 16)
+        let fine = sin(u * 950 + sin(v * 39) * 3) * 0.024
+        let bands = sin(u * 22) * 0.025
+        let knot = exp(-pow((u - 0.72) * 22, 2) - pow((v - 0.35) * 6, 2))
+        let tone = 1 - grain * 0.18 + fine + bands - knot * 0.12
+        return (0.83 * tone, 0.59 * tone, 0.34 * tone, 1)
     }
 
-    func contactShadow() -> UIImage {
-        texture("contact-shadow", width: 128, height: 128) { u, v in
-            let radius = hypot((u - 0.5) * 2, (v - 0.5) * 2)
-            let alpha = pow(max(0, 1 - radius), 2.2) * 0.8
-            return (0, 0, 0, alpha)
-        }
+    private lazy var contactShadow = texture(width: 128, height: 128) { u, v in
+        let radius = hypot((u - 0.5) * 2, (v - 0.5) * 2)
+        let alpha = pow(max(0, 1 - radius), 2.2) * 0.8
+        return (0, 0, 0, alpha)
     }
 
-    func studioReflection() -> UIImage {
-        texture("studio", width: 512, height: 256) { u, v in
-            let key = exp(-pow(abs((u - 0.22) / 0.14), 6) - pow(abs((v - 0.30) / 0.11), 6))
-            let cool = exp(-pow(abs((u - 0.72) / 0.035), 4) - pow(abs((v - 0.5) / 0.22), 6))
-            let strip = exp(-pow(abs((u - 0.6) / 0.20), 6) - pow(abs((v - 0.09) / 0.019), 4))
-            return (0.12 + key * 0.84 + cool * 0.43 + strip * 0.65,
-                    0.15 + key * 0.81 + cool * 0.6 + strip * 0.47,
-                    0.22 + key * 0.74 + cool * 0.76 + strip * 0.72, 1)
-        }
+    private lazy var studioReflection = texture(width: 512, height: 256) { u, v in
+        let key = exp(-pow(abs((u - 0.22) / 0.14), 6) - pow(abs((v - 0.30) / 0.11), 6))
+        let cool = exp(-pow(abs((u - 0.72) / 0.035), 4) - pow(abs((v - 0.5) / 0.22), 6))
+        let strip = exp(-pow(abs((u - 0.6) / 0.20), 6) - pow(abs((v - 0.09) / 0.019), 4))
+        return (0.12 + key * 0.84 + cool * 0.43 + strip * 0.65,
+                0.15 + key * 0.81 + cool * 0.6 + strip * 0.47,
+                0.22 + key * 0.74 + cool * 0.76 + strip * 0.72, 1)
     }
 
-    private func texture(_ key: String, width: Int, height: Int, pixel: (Double, Double) -> RGBA) -> UIImage {
-        if let image = cache[key] { return image }
-        let image = raster(width: width, height: height) { column, row in
+    private func texture(width: Int, height: Int, pixel: (Double, Double) -> RGBA) -> UIImage {
+        raster(width: width, height: height) { column, row in
             pixel(Double(column) / Double(width), Double(row) / Double(height))
         }
-        cache[key] = image
-        return image
     }
 
     private func raster(width: Int, height: Int, pixel: (Int, Int) -> RGBA) -> UIImage {

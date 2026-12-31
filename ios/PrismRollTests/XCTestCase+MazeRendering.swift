@@ -8,14 +8,12 @@ extension XCTestCase {
     func animatedRenderer() -> MazeSceneRenderer {
         let renderer = MazeSceneRenderer()
         renderer.setReduceMotion(false)
-        renderer.consumesMoveEvents = true
         return renderer
     }
 
     func prepareRenderer(_ renderer: MazeSceneRenderer, run: MazeRun, runID: UUID,
                          skin: BallSkin = BallSkin.catalog[0]) async {
-        renderer.update(level: run.level, position: run.position, painted: run.painted, skin: skin,
-                        isComplete: run.isComplete, moveCount: run.moves, resetID: runID)
+        renderer.update(run, skin: skin, resetID: runID)
         // Replaying the same board reuses ready resources without another callback.
         guard !renderer.resourcesReady else { return }
         let ready = expectation(description: "\(skin.name) materials ready")

@@ -4,12 +4,18 @@ import Combine
 
 @MainActor
 final class GameStore: ObservableObject {
+    enum Session: String { case solo, daily, duel }
+    private enum Reward: Equatable { case presenting, coins(UUID) }
+    private enum Presentation { case headless, loading, ready }
+    private enum Verification: Equatable { case pending(UUID), finished(MazeOptimality.Result) }
+
     @Published private(set) var progress: ProgressData
     /// Game Center only observes progress after it has been saved successfully.
     @Published private(set) var gameCenterProgress = GameCenterProgressSnapshot.empty
-    private var gameCenterSavedProgress = ProgressData()
     @Published private(set) var run: MazeRun
-    @Published private(set) var mode: GameMode
+    @Published private(set) var session: Session
+    var mode: GameMode { saved.mode }
+    var timeRushSession: TimeRushSession? { saved.timeRushSession }
     @Published private(set) var runID = UUID()
     @Published private(set) var inputID = UUID()
     /// Direct delivery preserves every accepted turn between SwiftUI display updates.
@@ -25,44 +31,38 @@ final class GameStore: ObservableObject {
             }
         }
     }
-    @Published private(set) var timeRushSession: TimeRushSession?
     @Published private(set) var dailyChallenge: DailyChallenge
-    @Published private(set) var isDaily = false
-    @Published private(set) var duelID: String?
     @Published var theme: BoardTheme { didSet { if theme != oldValue { save() } } }
-    @Published var hint: MoveDirection?
-    @Published private(set) var isPreparingOptimalHint = false
-    @Published private(set) var isHintPending = false
+    @Published private(set) var hint: MoveDirection?
+    @Published private var pendingHintSource: GameplayReward.Source?
+    private var optimalHintTask: Task<Void, Never>? {
+        willSet { if (optimalHintTask == nil) != (newValue == nil) { objectWillChange.send() } }
+    }
+    var isPreparingOptimalHint: Bool { optimalHintTask != nil }
+    var isHintPending: Bool { pendingHintSource != nil }
     @Published private(set) var blockedDirection: MoveDirection?
     @Published var notice: String?
     @Published private(set) var earnedPoints = 0
-    @Published private(set) var isRewardPending = false
+    @Published private var reward: Reward?
+    var isRewardPending: Bool { reward != nil }
     let analytics: any AnalyticsRecording
     var analyticsBoardHasMoved = false
-    private var pendingHintAnalyticsSource = "free"
     private let defaults: UserDefaults
     private let progressPersistence: ProgressPersistence
     private let dateProvider: () -> Date
     private let uptimeProvider: () -> TimeInterval
-    private var savedRuns: [String: MazeRun]
-    private var savedClocks: [String: TimedRunState]
-    private var savedDailyRun: MazeRun?
-    private var lastTick: TimeInterval?
+    private var saved: GameSnapshot
+    private var lastTick: TimeInterval
     private var appActive = true
     private var playVisible = true
     private var modalOpen = false
-    private var presentationReady = true
-    private var tracksPresentationReadiness = false
-    private var rewardedRequestIDs: Set<UUID> = []
-    private var coinRewardRequestID: UUID?
-    private var verificationID: UUID?
+    private var presentation = Presentation.headless
+    var presentationReady: Bool { presentation == .ready }
+    private var verification: Verification?
     private var completionTasks: [UUID: Task<MazeOptimality.Result, Never>] = [:]
     private var pendingCompletions: [PendingCompletion] = []
-    private var completedOptimality: MazeOptimality.Result?
     private let completionVerifier: @Sendable (MazeRun) async -> MazeOptimality.Result
-    private let optimalHintSolver: @Sendable (MazeLevel, GridCell, Set<GridCell>) async -> MazeNativeOptimizer.Result?
-    private var optimalHintTask: Task<Void, Never>?
-    private var optimalHintRequestID = UUID()
+    private let optimalHintSolver: @Sendable (MazeLevel, GridCell, Set<GridCell>) async -> [MoveDirection]?
     private let feedback = UIImpactFeedbackGenerator(style: .soft)
 
     init(defaults: UserDefaults = .standard, progressFileURL: URL? = nil, now: @escaping () -> Date = Date.init,
@@ -73,7 +73,7 @@ final class GameStore: ObservableObject {
              }
              return run.moves == minimum ? .optimal : .notOptimal
          },
-         optimalHintSolver: @escaping @Sendable (MazeLevel, GridCell, Set<GridCell>) async -> MazeNativeOptimizer.Result? = { level, position, painted in
+         optimalHintSolver: @escaping @Sendable (MazeLevel, GridCell, Set<GridCell>) async -> [MoveDirection]? = { level, position, painted in
              await MazeMinimumMoveCache.shared.solution(for: level, position: position, painted: painted)
          }, analytics: (any AnalyticsRecording)? = nil) {
         self.defaults = defaults
@@ -83,96 +83,28 @@ final class GameStore: ObservableObject {
         dateProvider = now
         uptimeProvider = uptime
         self.completionVerifier = completionVerifier
-#if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        let isUITesting = arguments.contains("--uitesting")
-        if isUITesting {
-            for key in ["prism.snapshot.v2", "prism.progress", "prism.runs", "prism.mode"] { defaults.removeObject(forKey: key) }
-            progressPersistence.resetForUITesting()
-        }
-#endif
-        let decoder = JSONDecoder()
-        let snapshotData = defaults.data(forKey: "prism.snapshot.v2")
-        let snapshot = snapshotData.flatMap { try? decoder.decode(GameSnapshot.self, from: $0) }
-        pendingCompletions = snapshot?.pendingCompletions ?? []
-        let persistedProgress = try? progressPersistence.load()
-        let savedProgress = persistedProgress ?? snapshot?.progress ?? defaults.data(forKey: "prism.progress").flatMap {
-            try? decoder.decode(ProgressData.self, from: $0)
-        }
-        var loadedProgress = savedProgress ?? ProgressData()
-#if DEBUG
-        // Exercise expensive collection purchases without thousands of UI swipes.
-        // A wallet fixture is accepted only alongside the destructive test reset.
-        func fixture(_ flag: String, in range: ClosedRange<Int>) -> Int? {
-            guard isUITesting, let index = arguments.firstIndex(of: flag),
-                  arguments.indices.contains(index + 1), let value = Int(arguments[index + 1]),
-                  range.contains(value) else { return nil }
-            return value
-        }
-        if let coins = fixture("--ui-test-coins", in: 0...150_000) { loadedProgress.points = coins }
-        if let level = fixture("--ui-test-level", in: 1...1_000) { loadedProgress.endlessLevel = level }
-#endif
-        var loadedRuns = snapshot?.runs ?? defaults.data(forKey: "prism.runs").flatMap {
-            try? decoder.decode([String: MazeRun].self, from: $0)
-        } ?? [:]
-        var loadedClocks = snapshot?.clocks ?? [:]
-        var loadedSession = snapshot?.timeRushSession
-        // Persist a successful legacy migration even if the player changes no preferences.
-        var needsSave = snapshotData == nil && (savedProgress != nil || !loadedRuns.isEmpty)
-        // Older releases saved their generated geometry. Bring only differing
-        // grids onto the shared catalog; matching runs retain their exact state.
-        for soloMode in [GameMode.endless, .challenge] {
-            guard let saved = loadedRuns[soloMode.rawValue] else { continue }
-            let canonical = MazeLevel.generate(number: saved.level.number, mode: soloMode)
-            if saved.level.mode != soloMode || !saved.level.hasSameGrid(as: canonical) {
-                var refreshed = MazeRun(level: canonical)
-                refreshed.grantExtraMoves(count: saved.extraMovesGranted)
-                loadedRuns[soloMode.rawValue] = refreshed
-                loadedClocks.removeValue(forKey: soloMode.rawValue)
-                needsSave = true
-            }
-        }
-        if let session = loadedSession, session.isValid {
-            let canonical = TimeRushCourse.generate(number: session.course.number)
-            if !zip(session.course.levels, canonical.levels).allSatisfy({ $0.hasSameGrid(as: $1) }) {
-                loadedSession = TimeRushSession(course: canonical)
-                loadedRuns[GameMode.timed.rawValue] = MazeRun(level: canonical.levels[0])
-                let extensions = max(0, loadedClocks[GameMode.timed.rawValue]?.rewardedExtensions ?? 0)
-                loadedClocks[GameMode.timed.rawValue] = TimedRunState(
-                    remainingSeconds: canonical.timeLimit + Double(extensions) * 30,
-                    rewardedExtensions: extensions
-                )
-                needsSave = true
-            }
-        }
-        let loadedMode = snapshot?.mode ?? GameMode(rawValue: defaults.string(forKey: "prism.mode") ?? "endless") ?? .endless
         let daily = DailyChallenge.generate(for: now())
-        let resumeDaily = snapshot?.dailyActive == true && snapshot?.dailyID == daily.id
-        progress = loadedProgress
-        gameCenterProgress = GameCenterProgressSnapshot(progress: loadedProgress)
-        gameCenterSavedProgress = loadedProgress
-        savedRuns = loadedRuns
-        savedClocks = loadedClocks
-        timeRushSession = loadedSession
-        savedDailyRun = snapshot?.dailyID == daily.id ? snapshot?.dailyRun : nil
+        let (original, needsMigration) = progressPersistence.restore(from: defaults)
+        var state = original
+        state.refreshBoards(for: daily)
+        progress = state.progress
+        gameCenterProgress = GameCenterProgressSnapshot(progress: state.progress)
         dailyChallenge = daily
-        mode = loadedMode
-        isDaily = resumeDaily
-        theme = BoardTheme(rawValue: snapshot?.themeID ?? "aurora") ?? .aurora
-        let frontier = loadedProgress.unlockedLevel(in: loadedMode)
-        let loadedRun = resumeDaily ? (snapshot?.dailyRun ?? MazeRun(level: daily.level)) :
-            (loadedRuns[loadedMode.rawValue] ?? MazeRun(level: .generate(number: frontier, mode: loadedMode)))
-        run = loadedRun
-        clock = resumeDaily ? nil : loadedClocks[loadedMode.rawValue] ?? loadedRun.level.timeLimit.map { TimedRunState(remainingSeconds: $0) }
+        session = state.dailyActive ? .daily : .solo
+        theme = BoardTheme(rawValue: state.themeID) ?? .aurora
+        pendingCompletions = state.pendingCompletions ?? []
         lastTick = uptime()
-        if !resumeDaily && loadedMode == .timed {
-            restoreSoloRun()
-            if timeRushSession != loadedSession { needsSave = true }
+        if state.dailyActive {
+            run = state.dailyRun ?? MazeRun(level: daily.level)
+        } else {
+            (run, clock) = state.resume(unlocked: state.progress.unlockedLevel(in: state.mode))
         }
-        let pendingCount = pendingCompletions.count
+        saved = state
         resumeCompletionVerifications()
         startCompletionVerification()
-        if needsSave || run.isComplete || pendingCount != pendingCompletions.count { save() }
+        if needsMigration || saved != original || run.isComplete || pendingCompletions.count != (state.pendingCompletions?.count ?? 0) {
+            save()
+        }
         startOptimalHintPreparation()
     }
 
@@ -182,11 +114,11 @@ final class GameStore: ObservableObject {
     }
 
     var skin: BallSkin { BallSkin.catalog.first { $0.id == progress.selectedSkinID } ?? BallSkin.catalog[0] }
-    var fraction: Double { Double(run.painted.count) / Double(max(run.level.openCells.count, 1)) }
-    var isDuel: Bool { duelID != nil }
-    var isClassic: Bool { mode == .endless && !isDaily && !isDuel }
+    var isDaily: Bool { session == .daily }
+    var isDuel: Bool { session == .duel }
+    var isClassic: Bool { session == .solo && mode == .endless }
     var canUndo: Bool { isClassic && acceptsGameplayInput && run.canUndo }
-    var isTimeRush: Bool { mode == .timed && !isDaily && !isDuel }
+    var isTimeRush: Bool { session == .solo && mode == .timed }
     var timeRushMazeNumber: Int { (timeRushSession?.stageIndex ?? 0) + 1 }
     var timeRushMazeCount: Int { timeRushSession?.course.mazeCount ?? TimeRushCourse.stageCount }
     var timeRushMazesCompleted: Int { timeRushMazeNumber - 1 + (run.isComplete ? 1 : 0) }
@@ -200,7 +132,7 @@ final class GameStore: ObservableObject {
     }
     var showsTutorial: Bool { offersIntroductoryHints && run.level.number == 1 && !progress.tutorialDismissed }
     var bonusClaimed: Bool { progress.hasClaimedAdBonus(level: run.level) }
-    var canClaimAdBonus: Bool { !isDaily && !isDuel && run.isComplete && hasEnded && progress.hasCompleted(run.level) && !bonusClaimed }
+    var canClaimAdBonus: Bool { session == .solo && run.isComplete && hasEnded && progress.hasCompleted(run.level) && !bonusClaimed }
     var currentUnlockedLevel: Int { progress.unlockedLevel(in: mode) }
     var timerText: String {
         let seconds = clock?.displaySeconds ?? 0
@@ -209,12 +141,12 @@ final class GameStore: ObservableObject {
     var currentStreak: Int { progress.dailyCurrentStreak(at: dateProvider()) }
     var dailyReward: Int { progress.dailyRewardAmount(at: dateProvider()) }
     var dailyChallengeShareMoves: Int? {
-        let candidate = isDaily ? run : savedDailyRun
+        let candidate = isDaily ? run : saved.dailyRun
         guard let candidate, candidate.level == dailyChallenge.level, candidate.isComplete else { return nil }
         return candidate.moves
     }
     private var gameplayActive: Bool {
-        appActive && playVisible && presentationReady && !modalOpen && !isRewardPending && !run.isComplete && !isFailed
+        appActive && playVisible && presentation != .loading && !modalOpen && !isRewardPending && !run.isComplete && !isFailed
     }
     var clockRunning: Bool { clock?.hasStarted == true && gameplayActive }
     var acceptsGameplayInput: Bool { gameplayActive && notice == nil }
@@ -223,12 +155,12 @@ final class GameStore: ObservableObject {
         if appActive { refreshDaily() }
         let now = uptimeProvider()
         defer { lastTick = now }
-        guard let previous = lastTick, clockRunning, var current = clock else { return }
+        guard clockRunning, var current = clock else { return }
         let previousDisplay = current.displaySeconds
-        current.consume(now - previous)
+        current.consume(now - lastTick)
         guard current != clock else { return }
         clock = current
-        if isFailed { recordGameplayEvent("level_failed", parameters: ["reason": "time_expired"]) }
+        if isFailed { recordGameplayEvent("level_failed", parameters: ["reason": .text("time_expired")]) }
         if previousDisplay != current.displaySeconds { save() }
     }
 
@@ -251,9 +183,9 @@ final class GameStore: ObservableObject {
         guard runID == self.runID else { return }
         tick()
         guard runID == self.runID else { return }
-        tracksPresentationReadiness = true
-        guard presentationReady != ready else { return }
-        presentationReady = ready
+        let next: Presentation = ready ? .ready : .loading
+        guard presentation != next else { return }
+        presentation = next
         inputID = UUID()
         lastTick = uptimeProvider()
         save()
@@ -267,7 +199,7 @@ final class GameStore: ObservableObject {
         let wasDaily = isDaily
         if wasDaily { endSpecialSession() }
         dailyChallenge = DailyChallenge.generate(for: date)
-        savedDailyRun = nil
+        saved.dailyRun = nil
         if wasDaily { notice = "A new day has started. Today's fresh daily maze is ready in Challenges." }
         save()
     }
@@ -278,9 +210,8 @@ final class GameStore: ObservableObject {
 
     func move(_ direction: MoveDirection, for inputID: UUID) {
         guard inputID == self.inputID else { return }
-        let originalRun = runID
         tick()
-        guard inputID == self.inputID, originalRun == runID, acceptsGameplayInput else { return }
+        guard inputID == self.inputID, acceptsGameplayInput else { return }
         let start = run.position
         let previousMoves = run.moves
         let path = run.move(direction, recomputeFallbackHint: false, recordUndo: isClassic)
@@ -297,25 +228,32 @@ final class GameStore: ObservableObject {
         lastTick = uptimeProvider()
         hint = nil
         refreshOptimalHintPreparation()
-        let pickupAward = !isDaily && !isDuel ? progress.awardCollectedCoins(for: run) : 0
+        let pickupAward = session == .solo ? progress.awardCollectedCoins(for: run) : 0
         if progress.soundEnabled { AudioServicesPlaySystemSound(1104) }
-        if run.isComplete {
-            if !isAwaitingTimeRushMaze {
-                earnedPoints = isDuel ? 0 : isDaily ? progress.completeDailyChallenge(dailyChallenge, at: dateProvider()) : progress.completeLevel(run.level)
-            }
-            startCompletionVerification()
-            if isTimeRush { recordGameplayEvent("time_rush_maze_completed") }
-            if !isAwaitingTimeRushMaze { recordGameplayEvent("level_end", parameters: ["success": 1]) }
-        } else if isFailed {
-            recordGameplayEvent("level_failed", parameters: ["reason": "move_limit"])
+        recordMoveOutcome()
+        guard save() else { return }
+        recordCurrencyEarned(pickupAward, source: "maze_pickup", parameters: gameplayAnalyticsParameters)
+        if run.isComplete, hasEnded {
+            recordCurrencyEarned(earnedPoints, source: isDaily ? "daily_maze" : "level_completion",
+                                 parameters: gameplayAnalyticsParameters)
         }
-        if save() {
-            recordCurrencyEarned(pickupAward, source: "maze_pickup", parameters: gameplayAnalyticsParameters)
-            if run.isComplete, !isAwaitingTimeRushMaze {
-                recordCurrencyEarned(earnedPoints, source: isDaily ? "daily_maze" : "level_completion",
-                                     parameters: gameplayAnalyticsParameters)
-            }
+    }
+
+    private func recordMoveOutcome() {
+        guard run.isComplete else {
+            if isFailed { recordGameplayEvent("level_failed", parameters: ["reason": .text("move_limit")]) }
+            return
         }
+        if isTimeRush { recordGameplayEvent("time_rush_maze_completed") }
+        if hasEnded {
+            switch session {
+            case .solo: earnedPoints = progress.completeLevel(run.level)
+            case .daily: earnedPoints = progress.completeDailyChallenge(dailyChallenge, at: dateProvider())
+            case .duel: break
+            }
+            recordGameplayEvent("level_end", parameters: ["success": .count(1)])
+        }
+        startCompletionVerification()
     }
 
     func undoMove() {
@@ -326,37 +264,26 @@ final class GameStore: ObservableObject {
     }
 
     func switchMode(_ next: GameMode) {
-        guard next != mode || isDaily || isDuel else { return }
-        tick(); cacheCurrentRun()
-        isDaily = false; duelID = nil; mode = next
-        restoreSoloRun()
-        clearTransientState()
+        guard next != mode || session != .solo else { return }
+        resumeSolo(next)
         recordGameplayEvent("mode_selected")
     }
 
     func replay() {
         recordGameplayEvent("level_restarted")
-        if isTimeRush, let previous = timeRushSession {
-            let session = TimeRushSession(course: previous.course.retimed())
-            timeRushSession = session
-            run = MazeRun(level: session.currentLevel)
-            clock = freshClock(limit: session.course.timeLimit)
+        if isTimeRush, let course = timeRushSession?.course {
+            (run, clock) = saved.start(course.retimed())
         } else {
             run.reset()
-            clock = freshClock(limit: run.level.timeLimit)
+            clock = nil
         }
         clearTransientState()
     }
 
     func nextLevel() {
-        if isDaily || isDuel { endSpecialSession(); return }
+        guard session == .solo else { endSpecialSession(); return }
         let following = run.level.number == Int.max ? Int.max : run.level.number + 1
-        let number = max(following, currentUnlockedLevel)
-        if isTimeRush { startTimeRush(number: number) }
-        else {
-            run = MazeRun(level: .generate(number: number, mode: mode))
-            clock = freshClock(limit: run.level.timeLimit)
-        }
+        (run, clock) = saved.start(number: max(following, currentUnlockedLevel))
         clearTransientState()
     }
 
@@ -371,39 +298,33 @@ final class GameStore: ObservableObject {
 
     func openLevel(_ number: Int) {
         guard number >= 1, number <= currentUnlockedLevel else { return }
-        tick(); cacheCurrentRun()
-        isDaily = false; duelID = nil
-        if isTimeRush {
-            if let session = timeRushSession, session.isValid, session.course.number == number,
-               let saved = savedRuns[mode.rawValue], saved.level == session.currentLevel,
-               !saved.isComplete || session.stageIndex < session.course.mazeCount - 1 {
-                restoreSoloRun()
-            } else {
-                startTimeRush(number: number)
-            }
-        } else if let saved = savedRuns[mode.rawValue], saved.level.number == number, !saved.isComplete {
-            run = saved
-            clock = savedClocks[mode.rawValue] ?? saved.level.timeLimit.map { TimedRunState(remainingSeconds: $0) }
-        } else {
-            run = MazeRun(level: .generate(number: number, mode: mode))
-            clock = run.level.timeLimit.map { TimedRunState(remainingSeconds: $0) }
-        }
+        resumeSolo(mode, number: number)
+    }
+
+    private func resumeSolo(_ target: GameMode, number: Int? = nil) {
+        tick()
+        cacheCurrentRun()
+        session = .solo
+        saved.mode = target
+        (run, clock) = saved.resume(unlocked: currentUnlockedLevel, number: number)
         clearTransientState()
     }
 
     func openDaily(replayCompleted: Bool = false) {
-        tick(); cacheCurrentRun()
-        isDaily = true; duelID = nil
-        run = savedDailyRun ?? MazeRun(level: dailyChallenge.level)
+        tick()
+        cacheCurrentRun()
+        session = .daily
+        run = saved.dailyRun ?? MazeRun(level: dailyChallenge.level)
         if replayCompleted && run.isComplete { run.reset() }
         clock = nil
         clearTransientState()
-        recordGameplayEvent("daily_opened", parameters: ["resumed": run.moves > 0 ? 1 : 0])
+        recordGameplayEvent("daily_opened", parameters: ["resumed": .count(run.moves > 0 ? 1 : 0)])
     }
 
-    func openDuel(seed: Int, id: String) {
-        tick(); cacheCurrentRun()
-        isDaily = false; duelID = id
+    func openDuel(seed: Int) {
+        tick()
+        cacheCurrentRun()
+        session = .duel
         run = MazeRun(level: .generate(number: seed, mode: .endless))
         clock = nil
         clearTransientState()
@@ -411,20 +332,19 @@ final class GameStore: ObservableObject {
 
     func endSpecialSession() {
         cacheCurrentRun()
-        isDaily = false; duelID = nil
-        restoreSoloRun()
+        session = .solo
+        (run, clock) = saved.resume(unlocked: currentUnlockedLevel)
         clearTransientState()
     }
 
-    func showHint(source: String = "free") {
+    func showHint(source: GameplayReward.Source = .free) {
         guard !hasEnded, !run.isComplete, !isDuel else { return }
         blockedDirection = nil
         if hasOptimalHint {
-            if hint != run.hintDirection { recordGameplayEvent("hint_used", parameters: ["source": source]) }
+            if hint != run.hintDirection { recordGameplayEvent("hint_used", parameters: ["source": .text(source.rawValue)]) }
             hint = run.hintDirection
         } else {
-            isHintPending = true
-            pendingHintAnalyticsSource = source
+            pendingHintSource = source
             startOptimalHintPreparation()
         }
     }
@@ -437,46 +357,33 @@ final class GameStore: ObservableObject {
     @discardableResult
     func prepareOptimalHint() async -> Bool {
         startOptimalHintPreparation()
-        let requestID = optimalHintRequestID
+        let board = (runID, run.moves)
         await optimalHintTask?.value
-        return requestID == optimalHintRequestID && hasOptimalHint
+        return board == (runID, run.moves) && hasOptimalHint
     }
 
     private func refreshOptimalHintPreparation() {
         optimalHintTask?.cancel()
         optimalHintTask = nil
-        optimalHintRequestID = UUID()
-        isPreparingOptimalHint = false
-        isHintPending = false
+        pendingHintSource = nil
         startOptimalHintPreparation()
     }
 
     private func startOptimalHintPreparation() {
-        guard optimalHintTask == nil, !hasEnded, !run.isComplete, !isDuel, !hasOptimalHint else { return }
-        let requestID = optimalHintRequestID
-        let solvingRunID = runID
-        let snapshot = run
-        let solver = optimalHintSolver
-        isPreparingOptimalHint = true
-        optimalHintTask = Task { [weak self] in
-            let result = await solver(snapshot.level, snapshot.position, snapshot.painted)
-            guard !Task.isCancelled, let self,
-                  self.optimalHintRequestID == requestID, self.runID == solvingRunID,
-                  self.run.position == snapshot.position, self.run.painted == snapshot.painted else { return }
+        guard !isPreparingOptimalHint, !isFailed, !run.isComplete, !isDuel, !hasOptimalHint else { return }
+        // Every accepted move and board replacement cancels the previous task.
+        optimalHintTask = Task { [weak self, run, optimalHintSolver] in
+            let result = await optimalHintSolver(run.level, run.position, run.painted)
+            guard !Task.isCancelled, let self else { return }
             self.optimalHintTask = nil
-            self.isPreparingOptimalHint = false
-            if case let .optimal(moves, route) = result, moves == route.count {
-                _ = self.run.installOptimalRoute(route)
-            }
-            if self.isHintPending, self.hasOptimalHint {
-                self.hint = self.run.hintDirection
-                self.recordGameplayEvent("hint_used", parameters: ["source": self.pendingHintAnalyticsSource])
-            }
-            self.isHintPending = false
+            let source = self.pendingHintSource
+            self.pendingHintSource = nil
+            guard let route = result, self.run.installOptimalRoute(route), let source else { return }
+            self.showHint(source: source)
         }
     }
 
-    func rewardRequest(_ kind: GameplayReward) -> GameplayRewardRequest? {
+    func rewardHandler(for kind: GameplayReward) -> GameplayReward.Grant? {
         let originalRun = runID
         tick()
         guard originalRun == runID, !isDuel else { return nil }
@@ -486,11 +393,27 @@ final class GameStore: ObservableObject {
         case .extraMoves: guard run.remainingMoves != nil, !run.isComplete else { return nil }
         case .skip: guard !isDaily, !run.isComplete else { return nil }
         }
-        return GameplayRewardRequest(id: UUID(), runID: runID, kind: kind, position: run.position, moves: run.moves)
+        // Each callback owns its one grant. Replays, undo and board changes rotate runID.
+        var pending: GameplayReward? = kind
+        return { [weak self, moves = run.moves] source in
+            guard let self, self.runID == originalRun, let kind = pending else { return }
+            pending = nil
+            guard kind != .hint || self.run.moves == moves else { return }
+            self.applyReward(kind, source: source)
+        }
     }
 
-    func beginReward() { tick(); isRewardPending = true; inputID = UUID(); save() }
-    func finishReward() { isRewardPending = false; coinRewardRequestID = nil; inputID = UUID(); lastTick = uptimeProvider() }
+    func beginReward() {
+        tick()
+        reward = .presenting
+        inputID = UUID()
+        save()
+    }
+    func finishReward() {
+        reward = nil
+        inputID = UUID()
+        lastTick = uptimeProvider()
+    }
 
     static let videoCoinReward = 50
 
@@ -498,21 +421,21 @@ final class GameStore: ObservableObject {
         guard !isRewardPending, !isDuel else { return nil }
         let id = UUID()
         beginReward()
-        coinRewardRequestID = id
+        reward = .coins(id)
         return id
     }
 
     /// Each reward request can credit the wallet once.
     @discardableResult
-    func claimCoinReward(_ id: UUID, source: String = "rewarded_video") -> Int {
-        guard isRewardPending, coinRewardRequestID == id else { return 0 }
-        coinRewardRequestID = nil
+    func claimCoinReward(_ id: UUID, source: GameplayReward.Source = .video) -> Int {
+        guard reward == .coins(id) else { return 0 }
+        reward = .presenting
         let (balance, overflow) = progress.points.addingReportingOverflow(Self.videoCoinReward)
         guard !overflow else { return 0 }
         let previous = progress
         progress.points = balance
         guard save() else { progress = previous; return 0 }
-        recordCurrencyEarned(Self.videoCoinReward, source: source)
+        recordCurrencyEarned(Self.videoCoinReward, source: source.rawValue)
         return Self.videoCoinReward
     }
 
@@ -533,16 +456,14 @@ final class GameStore: ObservableObject {
         try progressPersistence.persist(credited)
         progress = credited
         save()
-        recordCurrencyEarned(amount, source: "purchase", parameters: ["item_id": purchase.productID])
+        recordCurrencyEarned(amount, source: "purchase", parameters: ["item_id": .text(purchase.productID)])
         return .credited(amount)
     }
 
-    func applyReward(_ request: GameplayRewardRequest, source: String = "rewarded_video") {
-        guard request.runID == runID, rewardedRequestIDs.insert(request.id).inserted else { return }
+    private func applyReward(_ kind: GameplayReward, source: GameplayReward.Source) {
         let wasFailed = isFailed
-        switch request.kind {
+        switch kind {
         case .hint:
-            guard request.position == run.position, request.moves == run.moves else { return }
             showHint(source: source)
         case .extraTime:
             guard clock != nil, !run.isComplete else { return }
@@ -550,39 +471,40 @@ final class GameStore: ObservableObject {
         case .extraMoves:
             guard run.grantExtraMoves(count: 3) else { return }
         case .skip:
-            recordGameplayEvent("level_skipped", parameters: ["reason": source])
+            recordGameplayEvent("level_skipped", parameters: ["reason": .text(source.rawValue)])
             progress.unlockNextLevel(after: run.level)
             nextLevel()
             return
         }
-        let parameters = ["reward_type": request.kind.rawValue]
+        let parameters = ["reward_type": AnalyticsValue.text(kind.rawValue)]
         recordGameplayEvent("gameplay_reward_earned", parameters: parameters)
         if wasFailed, !isFailed { recordGameplayEvent("level_revived", parameters: parameters) }
         startOptimalHintPreparation()
-        lastTick = uptimeProvider(); save()
+        lastTick = uptimeProvider()
+        save()
     }
 
     func claimDaily() {
         refreshDaily()
         let date = dateProvider()
         let amount = claimReward { $0.claimDailyReward(at: date) }
-        recordCurrencyEarned(amount, source: "daily_login", parameters: ["streak": currentStreak])
+        recordCurrencyEarned(amount, source: "daily_login", parameters: ["streak": .count(currentStreak)])
         if amount > 0 { notice = "+\(amount) coins! Day \(currentStreak) of your streak." }
     }
     func claimMilestone(_ id: String) {
         let amount = claimReward { $0.claimMilestone(id: id) }
-        recordCurrencyEarned(amount, source: "milestone", parameters: ["item_id": id])
+        recordCurrencyEarned(amount, source: "milestone", parameters: ["item_id": .text(id)])
         if amount > 0, progress.hapticsEnabled { feedback.impactOccurred() }
     }
     func selectSkin(_ skin: BallSkin) {
         let previous = progress
         if progress.purchaseSkin(skin) {
             guard save() else { progress = previous; notice = "Your ball could not be saved. Please try again."; return }
-            let properties: [String: Any] = ["item_id": skin.id, "rarity": skin.rarity.rawValue]
+            let properties: [String: AnalyticsValue] = ["item_id": .text(skin.id), "rarity": .text(skin.rarity.rawValue)]
             if !previous.ownedSkinIDs.contains(skin.id) {
                 analytics.record("skin_unlocked", parameters: properties)
                 analytics.record("spend_virtual_currency", parameters: properties.merging([
-                    "virtual_currency_name": "coins", "value": previous.points - progress.points
+                    "virtual_currency_name": .text("coins"), "value": .count(previous.points - progress.points)
                 ]) { _, new in new })
             }
             if previous.selectedSkinID != skin.id { analytics.record("skin_equipped", parameters: properties) }
@@ -591,7 +513,7 @@ final class GameStore: ObservableObject {
     }
     func claimAdBonus(for level: MazeLevel) {
         let amount = claimReward { $0.claimAdBonus(level: level) }
-        recordCurrencyEarned(amount, source: "completion_bonus", parameters: ["game_mode": level.mode.rawValue, "level": level.number])
+        recordCurrencyEarned(amount, source: "completion_bonus", parameters: ["game_mode": .text(level.mode.rawValue), "level": .count(level.number)])
     }
     private func claimReward(_ claim: (inout ProgressData) -> Int) -> Int {
         let previous = progress
@@ -620,16 +542,20 @@ final class GameStore: ObservableObject {
     private func clearTransientState(continuingRun: Bool = false) {
         // Special-session results have no saved crown once their board is gone.
         // Cancel the actual native owner, not just its awaiting presentation task.
-        if let verificationID, !pendingCompletions.contains(where: { $0.id == verificationID }) {
+        if case let .pending(verificationID) = verification, !pendingCompletions.contains(where: { $0.id == verificationID }) {
             completionTasks[verificationID]?.cancel()
         }
-        verificationID = nil
-        runID = UUID(); inputID = UUID(); earnedPoints = 0; hint = nil; notice = nil
+        verification = nil
+        runID = UUID()
+        inputID = UUID()
+        earnedPoints = 0
+        hint = nil
+        notice = nil
         if !continuingRun { analyticsBoardHasMoved = false }
-        completedOptimality = nil
         blockedDirection = nil
-        isRewardPending = false; coinRewardRequestID = nil; rewardedRequestIDs.removeAll(); lastTick = uptimeProvider()
-        if tracksPresentationReadiness { presentationReady = false }
+        reward = nil
+        lastTick = uptimeProvider()
+        if presentation != .headless { presentation = .loading }
         startCompletionVerification()
         refreshOptimalHintPreparation()
         save()
@@ -637,28 +563,31 @@ final class GameStore: ObservableObject {
 
     /// A celebration may use an available proof, but progression must never wait.
     func completedRunOptimalityIfReady(for completedRunID: UUID) -> MazeOptimality.Result? {
-        completedRunID == runID ? completedOptimality : nil
+        guard completedRunID == runID, case let .finished(result) = verification else { return nil }
+        return result
     }
 
     func completedRunOptimality(for completedRunID: UUID) async -> MazeOptimality.Result {
         guard completedRunID == runID, run.isComplete else { return .incomplete }
-        if let completedOptimality { return completedOptimality }
-        guard let verificationID, let task = completionTasks[verificationID] else { return .undetermined }
-        return await task.value
+        switch verification {
+        case .finished(let result): return result
+        case .pending(let id): return await completionTasks[id]?.value ?? .undetermined
+        case nil: return .undetermined
+        }
     }
 
     private func startCompletionVerification() {
-        guard run.isComplete, verificationID == nil else { return }
-        let persists = !isDaily && !isDuel
+        guard run.isComplete, verification == nil else { return }
+        let persists = session == .solo
         let stage = isTimeRush ? timeRushSession?.stageIndex : nil
         let pending = persists ? pendingCompletions.first { $0.run == run && $0.stageIndex == stage } : nil
         let completion = pending ?? PendingCompletion(id: runID, run: run, stageIndex: stage)
-        verificationID = completion.id
+        verification = .pending(completion.id)
         if persists {
             // A known minimum needs neither a background task nor a pending save.
             if let minimum = savedMinimum(for: run) {
                 let result: MazeOptimality.Result = run.moves == minimum ? .optimal : .notOptimal
-                completedOptimality = result
+                verification = .finished(result)
                 progress.recordCompletedRun(run, optimality: result, stageIndex: stage)
                 return
             }
@@ -707,7 +636,7 @@ final class GameStore: ObservableObject {
 
     private func finishVerification(_ completion: PendingCompletion, result: MazeOptimality.Result, persists: Bool) {
         completionTasks[completion.id] = nil
-        if verificationID == completion.id { completedOptimality = result }
+        if verification == .pending(completion.id) { verification = .finished(result) }
         guard persists else { return }
         // The player may already be on a different board when the proof arrives.
         progress.recordCompletedRun(completion.run, optimality: result, stageIndex: completion.stageIndex)
@@ -725,83 +654,40 @@ final class GameStore: ObservableObject {
               (clock?.remainingSeconds ?? 0) > 0 else { return false }
         levelTransitionEvents.send(completedRunID)
         session.stageIndex += 1
-        timeRushSession = session
+        saved.timeRushSession = session
         run = MazeRun(level: session.currentLevel)
         clearTransientState()
         return true
     }
 
-    private func startTimeRush(number: Int) {
-        let session = TimeRushSession(course: .generate(number: number))
-        timeRushSession = session
-        run = MazeRun(level: session.currentLevel)
-        clock = freshClock(limit: session.course.timeLimit)
-    }
-
-    private func restoreSoloRun() {
-        let saved = savedRuns[mode.rawValue]
-        if mode == .timed {
-            if let session = timeRushSession, session.isValid,
-               let saved, saved.level == session.currentLevel {
-                run = saved
-                clock = savedClocks[mode.rawValue] ?? freshClock(limit: session.course.timeLimit)
-                if session.stageIndex == 0, clock?.hasStarted == false,
-                   saved.moves == 0, saved.position == session.currentLevel.start,
-                   saved.painted == [session.currentLevel.start], saved.extraMovesGranted == 0 {
-                    // A round that has never started adopts the current pace. Keep
-                    // time already earned from ads, even before the first swipe.
-                    let course = session.course.retimed()
-                    guard course != session.course else { return }
-                    let previousBudget = freshClock(limit: session.course.timeLimit)?.remainingSeconds ?? session.course.timeLimit
-                    let earnedTime = max(0, (clock?.remainingSeconds ?? 0) - previousBudget)
-                    let extensions = clock?.rewardedExtensions ?? 0
-                    timeRushSession = TimeRushSession(course: course)
-                    run = MazeRun(level: course.levels[0])
-                    clock = freshClock(limit: course.timeLimit)
-                    clock?.remainingSeconds += earnedTime
-                    clock?.rewardedExtensions = extensions
-                }
-            } else {
-                // Legacy single-maze saves start the new course at the same round.
-                // The wallet, unlocks, and completion ledger remain unchanged.
-                startTimeRush(number: saved?.level.number ?? currentUnlockedLevel)
-            }
-        } else {
-            run = saved ?? MazeRun(level: .generate(number: currentUnlockedLevel, mode: mode))
-            clock = savedClocks[mode.rawValue] ?? freshClock(limit: run.level.timeLimit)
+    private func cacheCurrentRun() {
+        switch session {
+        case .daily: saved.dailyRun = run
+        case .duel: break
+        case .solo:
+            saved.runs[mode.rawValue] = run
+            saved.clocks[mode.rawValue] = clock
         }
     }
 
-    private func freshClock(limit: TimeInterval?) -> TimedRunState? {
-        guard let limit else { return nil }
-#if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--short-timer") { return TimedRunState(remainingSeconds: 2) }
-#endif
-        return TimedRunState(remainingSeconds: limit)
-    }
-    private func cacheCurrentRun() {
-        if isDuel { return }
-        if isDaily { savedDailyRun = run; return }
-        savedRuns[mode.rawValue] = run
-        savedClocks[mode.rawValue] = clock
-    }
     @discardableResult
     private func save() -> Bool {
         cacheCurrentRun()
-        let snapshot = GameSnapshot(progress: progress, runs: savedRuns, clocks: savedClocks, mode: mode,
-                                    dailyRun: savedDailyRun, dailyID: dailyChallenge.id, dailyActive: isDaily, themeID: theme.rawValue,
-                                    timeRushSession: timeRushSession,
-                                    pendingCompletions: pendingCompletions.isEmpty ? nil : pendingCompletions)
+        saved.dailyID = dailyChallenge.id
+        saved.dailyActive = isDaily
+        saved.themeID = theme.rawValue
+        saved.pendingCompletions = pendingCompletions.isEmpty ? nil : pendingCompletions
+        let previous = saved.progress
+        saved.progress = progress
         do {
-            let data = try progressPersistence.persist(snapshot)
-            defaults.set(data, forKey: "prism.snapshot.v2")
-            if gameCenterSavedProgress != progress {
-                let reportedProgress = GameCenterProgressSnapshot(progress: progress)
-                if gameCenterProgress != reportedProgress { gameCenterProgress = reportedProgress }
-                gameCenterSavedProgress = progress
+            defaults.set(try progressPersistence.persist(saved), forKey: "prism.snapshot.v2")
+            if previous != progress {
+                let report = GameCenterProgressSnapshot(progress: progress)
+                if gameCenterProgress != report { gameCenterProgress = report }
             }
             return true
         } catch {
+            saved.progress = previous
             return false
         }
     }

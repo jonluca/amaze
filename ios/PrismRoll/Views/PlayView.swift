@@ -8,8 +8,8 @@ struct PlayView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var settledRunID: UUID?
     @State private var tutorialRunID: UUID?
-    @State private var awardRunID: UUID?
-    @State private var presentedCompletionRunID: UUID?
+    private enum Completion: Equatable { case award(UUID), presented(UUID) }
+    @State private var completion: Completion?
     let isActive: Bool
     let onRestart: () -> Void
     let onCompletionReady: (UUID) -> Void
@@ -77,25 +77,21 @@ struct PlayView: View {
         }
         .background { MazeBackdrop(theme: store.theme).ignoresSafeArea() }
         .tint(Palette.ink)
-        .onAppear { tutorialRunID = store.showsTutorial ? store.runID : nil }
-        .onChange(of: store.runID) { _, runID in
+        .onChange(of: store.runID, initial: true) { _, runID in
             tutorialRunID = store.showsTutorial ? runID : nil
-            awardRunID = nil
-            presentedCompletionRunID = nil
+            completion = nil
         }
         .onChange(of: store.hasEnded) { _, ended in
             if !ended { settledRunID = nil }
         }
         .task(id: completionToPresent) {
-            guard let runID = completionToPresent, presentedCompletionRunID != runID else { return }
+            guard let runID = completionToPresent, completion != .presented(runID) else { return }
             await presentCompletion(for: runID)
         }
     }
 
     private func board(runID: UUID, inputID: UUID) -> some View {
-        MazeSceneView(level: store.run.level, position: store.run.position, painted: store.run.painted,
-                      skin: store.skin, isComplete: store.run.isComplete, isFailed: store.isFailed,
-                      moveCount: store.run.moves, theme: store.theme,
+        MazeSceneView(run: store.run, skin: store.skin, timeExpired: store.timeExpired, theme: store.theme,
                       resetID: runID, isActive: isActive, hapticsEnabled: store.progress.hapticsEnabled,
                       moveEvents: store.moveEvents.eraseToAnyPublisher(),
                       levelTransitions: store.levelTransitionEvents.eraseToAnyPublisher(),
@@ -111,10 +107,7 @@ struct PlayView: View {
     @ViewBuilder
     private var modeControls: some View {
         if store.isDaily {
-            let layout = dynamicTypeSize >= .xxLarge
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                : AnyLayout(HStackLayout(spacing: 12))
-            layout {
+            AdaptiveRow(vertical: 8) {
                 Label("Daily challenge", systemImage: "calendar")
                 if dynamicTypeSize < .xxLarge { Spacer() }
                 Button("Back to play", action: store.endSpecialSession)
@@ -139,24 +132,18 @@ struct PlayView: View {
 
     @ViewBuilder
     private var rewardButtons: some View {
-        RewardButton(kind: .hint, title: "Hint", icon: "lightbulb")
-        if store.clock != nil {
-            RewardButton(kind: .extraTime, title: "+30 seconds", icon: "timer")
-        } else if store.run.remainingMoves != nil {
-            RewardButton(kind: .extraMoves, title: "+3 moves", icon: "scope")
-        } else {
-            RewardButton(kind: .skip, title: "Skip level", icon: "forward.end")
-        }
+        RewardButton(kind: .hint)
+        RewardButton(kind: store.clock != nil ? .extraTime : store.run.remainingMoves != nil ? .extraMoves : .skip)
     }
 
     @ViewBuilder
     private var instructions: some View {
         if tutorialRunID == store.runID && !store.progress.tutorialDismissed {
             TutorialTipView(hasMoved: store.run.moves > 0,
-                            instruction: store.hint != nil || store.isHintPending || store.blockedDirection != nil ? hintText : nil,
+                            instruction: feedback?.text,
                             onDismiss: store.dismissTutorial)
         } else {
-            Label(hintText, systemImage: instructionIcon)
+            Label(feedback?.text ?? instructionsText, systemImage: feedback?.icon ?? "hand.draw")
                 .font(.system(.subheadline, design: .rounded, weight: store.hint == nil ? .medium : .bold))
                 .foregroundStyle(store.hint == nil ? Palette.ink.opacity(0.88) : Palette.gold)
                 .multilineTextAlignment(.center)
@@ -174,11 +161,11 @@ struct PlayView: View {
     }
 
     private var hasResult: Bool {
-        ((store.isFailed || (store.isDuel && store.run.isComplete && presentedCompletionRunID == store.runID)) && settledRunID == store.runID)
+        ((store.isFailed || (store.isDuel && store.run.isComplete && completion == .presented(store.runID))) && settledRunID == store.runID)
             || (store.isDuel && duel.didWin != nil && !store.run.isComplete)
     }
 
-    private var showsAward: Bool { isActive && awardRunID == store.runID }
+    private var showsAward: Bool { isActive && completion == .award(store.runID) }
 
     private var completionToPresent: UUID? {
         isActive && store.run.isComplete && settledRunID == store.runID ? store.runID : nil
@@ -191,7 +178,7 @@ struct PlayView: View {
         let result = store.completedRunOptimalityIfReady(for: runID)
         guard !Task.isCancelled, store.runID == runID else { return }
         if result == .optimal {
-            awardRunID = runID
+            completion = .award(runID)
             if voiceOverEnabled {
                 UIAccessibility.post(notification: .announcement,
                                      argument: "Perfect solve. \(store.run.moves) moves. Best possible.")
@@ -202,21 +189,18 @@ struct PlayView: View {
             catch { return }
         }
         guard !Task.isCancelled, store.runID == runID else { return }
-        awardRunID = nil
-        presentedCompletionRunID = runID
+        completion = .presented(runID)
         if !store.isDuel { onCompletionReady(runID) }
     }
 
-    private var instructionIcon: String {
-        if let hint = store.hint { return "arrow.\(hint.rawValue).circle.fill" }
-        if store.isHintPending { return "hourglass" }
-        return store.blockedDirection == nil ? "hand.draw" : "arrow.triangle.turn.up.right.diamond"
+    private var feedback: (text: String, icon: String)? {
+        if let hint = store.hint { return ("Swipe \(hint.rawValue)", "arrow.\(hint.rawValue).circle.fill") }
+        if store.isHintPending { return ("Finding the shortest route…", "hourglass") }
+        if store.blockedDirection != nil { return ("Wall ahead. Try another direction.", "arrow.triangle.turn.up.right.diamond") }
+        return nil
     }
 
-    private var hintText: String {
-        if let hint = store.hint { return "Swipe \(hint.rawValue)" }
-        if store.isHintPending { return "Finding the shortest route…" }
-        if store.blockedDirection != nil { return "Wall ahead. Try another direction." }
+    private var instructionsText: String {
         if store.isTimeRush {
             if store.clock?.hasStarted == false {
                 return "Paint all \(store.timeRushMazeCount) mazes on one timer. Your first swipe starts the clock."
@@ -239,9 +223,7 @@ struct PlayView: View {
     }
 
     private func headlineRow(compact: Bool, stacked: Bool) -> some View {
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: store.isClassic ? 6 : 12))
-        return layout {
+        AdaptiveRow(horizontal: store.isClassic ? 6 : 12, vertical: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 if store.isDuel {
                     Label("Live Duel", systemImage: "person.2")
@@ -321,10 +303,7 @@ struct PlayView: View {
     }
 
     private var runSummary: some View {
-        let layout = dynamicTypeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
+        AdaptiveRow(vertical: 5) {
             Text(store.run.moves == 1 ? "1 move" : "\(store.run.moves) moves")
                 .monospacedDigit()
                 .accessibilityIdentifier("moveCount")

@@ -12,7 +12,7 @@ enum MazePaintPalette {
         let patterned = contrasting.filter { distance(hue($0), accentHue) >= 0.15 }
         // Pattern accents also inform the pairing, but never reduce variation to
         // one color. The ball's primary color always remains distinct.
-        let palette = skin.pattern != "plain" && patterned.count >= 2 ? patterned : contrasting
+        let palette = skin.pattern != .plain && patterned.count >= 2 ? patterned : contrasting
         return palette[(max(1, levelNumber) - 1) % palette.count]
     }
 

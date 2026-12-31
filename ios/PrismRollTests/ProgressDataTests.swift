@@ -47,7 +47,7 @@ final class ProgressDataTests: XCTestCase {
 
     func testPurchasesRequirePointsAndOnlyChargeOnceAcrossRelaunch() throws {
         var progress = ProgressData()
-        let mint = BallSkin.catalog.first { $0.id == "mint" }!
+        let mint = try XCTUnwrap(BallSkin.catalog.first { $0.id == "mint" })
         XCTAssertFalse(progress.purchaseSkin(mint))
         XCTAssertEqual(progress.selectedSkinID, "coral")
         XCTAssertFalse(progress.selectSkin(id: "mint"))
@@ -75,7 +75,7 @@ final class ProgressDataTests: XCTestCase {
             var progress = ProgressData()
             let forged = BallSkin(
                 id: skin.id, name: "Discounted", price: 0, rarity: .common,
-                hex: "000000", accentHex: "000000", pattern: "plain"
+                hex: "000000", accentHex: "000000", pattern: .plain
             )
             progress.points = skin.price - 1
             let before = progress
@@ -89,7 +89,7 @@ final class ProgressDataTests: XCTestCase {
         var progress = ProgressData()
         let unknown = BallSkin(
             id: "unknown", name: "Unknown", price: 0, rarity: .mythic,
-            hex: "000000", accentHex: "000000", pattern: "plain"
+            hex: "000000", accentHex: "000000", pattern: .plain
         )
         XCTAssertFalse(progress.purchaseSkin(unknown))
         XCTAssertEqual(progress, ProgressData())

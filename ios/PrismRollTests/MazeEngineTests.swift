@@ -9,7 +9,7 @@ final class MazeEngineTests: XCTestCase {
         XCTAssertEqual(MazeSolver.path(from: start, direction: .down, in: [start, end, wrapped]), [end])
     }
 
-    func testHundredsOfLevelsHaveDeterministicExecutableSolutions() {
+    func testHundredsOfLevelsHaveDeterministicExecutableSolutions() throws {
         for number in 1...350 {
             for mode in GameMode.allCases {
                 let level = MazeLevel.generate(number: number, mode: mode)
@@ -31,7 +31,7 @@ final class MazeEngineTests: XCTestCase {
                 XCTAssertEqual(run.painted, level.openCells)
                 XCTAssertFalse(run.isFailed)
                 if mode == .challenge {
-                    XCTAssertLessThanOrEqual(run.moves, level.moveLimit!)
+                    XCTAssertLessThanOrEqual(run.moves, try XCTUnwrap(level.moveLimit))
                 } else {
                     XCTAssertNil(level.moveLimit)
                 }
@@ -172,7 +172,7 @@ final class MazeEngineTests: XCTestCase {
 
     func testSavedRunResumesWithSameHintAndPaintState() throws {
         var run = MazeRun(level: MazeLevel.generate(number: 75, mode: .challenge))
-        run.move(run.hintDirection!)
+        run.move(try XCTUnwrap(run.hintDirection))
         let data = try JSONEncoder().encode(run)
         var restored = try JSONDecoder().decode(MazeRun.self, from: data)
         XCTAssertEqual(run, restored)

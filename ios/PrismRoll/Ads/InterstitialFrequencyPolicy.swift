@@ -1,30 +1,22 @@
 import Foundation
 
 struct InterstitialFrequencyPolicy {
-    private var completionsSinceAd = 0
-    private var sessionCompletions = 0
-    private var firstCompletionAt: Date?
-    private var lastAdDismissal: Date?
+    private var remaining = 8
+    private var firstCompletion: Date?
+    private var quietUntil = Date.distantPast
 
-    /// Every launch starts with eight completed levels and at least three minutes
-    /// after the first completion before a forced ad is eligible. Optional videos
-    /// never shorten that grace period. Later ads need four more completions and
-    /// ninety seconds since the most recent video was dismissed.
     mutating func completedLevel(at date: Date) -> Bool {
-        if firstCompletionAt == nil { firstCompletionAt = date }
-        sessionCompletions = min(sessionCompletions + 1, 8)
-        completionsSinceAd = min(completionsSinceAd + 1, 4)
-        guard sessionCompletions >= 8, let firstCompletionAt,
-              date.timeIntervalSince(firstCompletionAt) >= 180,
-              completionsSinceAd >= 4 else { return false }
-        guard let lastAdDismissal else { return true }
-        return date.timeIntervalSince(lastAdDismissal) >= 90
+        let start = firstCompletion ?? date
+        firstCompletion = start
+        remaining = max(0, remaining - 1)
+        return remaining == 0 && date.timeIntervalSince(start) >= 180 && date >= quietUntil
     }
 
-    mutating func presentedAd() { completionsSinceAd = 0 }
+    /// A voluntary ad must never shorten the eight-level launch grace period.
+    mutating func presentedAd() { remaining = max(remaining, 4) }
 
     mutating func dismissedAd(at date: Date) {
-        lastAdDismissal = date
-        completionsSinceAd = 0
+        presentedAd()
+        quietUntil = date.addingTimeInterval(90)
     }
 }

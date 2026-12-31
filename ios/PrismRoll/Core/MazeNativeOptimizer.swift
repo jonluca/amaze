@@ -4,10 +4,15 @@ import CPrismOptimizer
 /// task: difficult boards keep solving until proved, cancelled, or failed.
 enum MazeNativeOptimizer {
     enum Result: Equatable, Sendable {
-        case optimal(moves: Int, route: [MoveDirection])
+        case optimal([MoveDirection])
         case infeasible
         case cancelled
         case failure
+
+        var minimum: Int? {
+            guard case let .optimal(route) = self else { return nil }
+            return route.count
+        }
     }
 
     private final class CallbackContext {
@@ -30,19 +35,17 @@ enum MazeNativeOptimizer {
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) -> Result {
         guard !isCancelled() else { return .cancelled }
-        guard (1...16).contains(level.width), (1...16).contains(level.height),
-              !level.openCells.isEmpty, level.openCells.contains(position),
-              painted.contains(position), painted.isSubset(of: level.openCells),
-              level.openCells.allSatisfy({
-                  (0..<level.height).contains($0.row) && (0..<level.width).contains($0.column)
-              }) else { return .failure }
+        guard painted.contains(position), painted.isSubset(of: level.openCells),
+              MazeRouteState.mask(for: level.openCells, width: level.width, height: level.height) != nil
+        else { return .failure }
 
-        var cells = [UInt8](repeating: 0, count: level.width * level.height)
-        for cell in level.openCells { cells[cell.row * level.width + cell.column] = 1 }
-        var initialPaint = [UInt8](repeating: 0, count: cells.count)
-        for cell in painted { initialPaint[cell.row * level.width + cell.column] = 1 }
+        func bitmap(_ cells: Set<GridCell>) -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: level.width * level.height)
+            for cell in cells { bytes[cell.row * level.width + cell.column] = 1 }
+            return bytes
+        }
         let directions = MazeSolver.directionOrder
-        let hint = position == level.start ? level.solution.map { UInt8(directions.firstIndex(of: $0)!) } : []
+        let hint = position == level.start ? level.solution.map { UInt8($0.slot) } : []
         guard hint.count <= Int(Int32.max) else { return .failure }
         var nativeRoute = [UInt8](repeating: 0, count: Int(PrismOptimizerMaximumRouteCount))
         let context = CallbackContext(isCancelled: isCancelled)
@@ -50,8 +53,8 @@ enum MazeNativeOptimizer {
         // Task cancellation attached to its original task throughout the call.
         let result = withExtendedLifetime(context) {
             PrismOptimizerSolveState(
-                Int32(level.width), Int32(level.height), cells,
-                Int32(position.row * level.width + position.column), initialPaint,
+                Int32(level.width), Int32(level.height), bitmap(level.openCells),
+                Int32(position.row * level.width + position.column), bitmap(painted),
                 hint, Int32(hint.count),
                 { pointer in
                     guard let pointer else { return 1 }
@@ -73,15 +76,12 @@ enum MazeNativeOptimizer {
 
         // Independently replay the C++ result through the actual game rules.
         // No native incumbent or numerical rounding alone can supply a target.
-        var route: [MoveDirection] = []
-        route.reserveCapacity(Int(result.route_count))
-        for code in nativeRoute.prefix(Int(result.route_count)) {
-            guard Int(code) < directions.count else { return .failure }
-            route.append(directions[Int(code)])
-        }
+        let codes = nativeRoute.prefix(Int(result.route_count))
+        guard codes.allSatisfy({ Int($0) < directions.count }) else { return .failure }
+        let route = codes.map { directions[Int($0)] }
         let valid = MazeSolver.covers(route, from: position, painted: painted, in: level.openCells,
                                       isCancelled: isCancelled)
         guard !isCancelled() else { return .cancelled }
-        return valid ? .optimal(moves: route.count, route: route) : .failure
+        return valid ? .optimal(route) : .failure
     }
 }

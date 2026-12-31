@@ -9,20 +9,14 @@ final class MazeCurrentStateCacheTests: XCTestCase {
         async let mediumSolution = cache.solution(for: medium, position: medium.start, painted: [medium.start])
         async let largeSolution = cache.solution(for: large, position: large.start, painted: [large.start])
         let results = await (mediumSolution, largeSolution)
-        guard case let .optimal(mediumMoves, mediumRoute) = results.0,
-              case let .optimal(largeMoves, largeRoute) = results.1 else {
-            return XCTFail("Both concurrent native routes must be proved")
-        }
-        XCTAssertEqual(mediumMoves, 38)
-        XCTAssertEqual(largeMoves, 90)
-        XCTAssertEqual(mediumRoute.count, 38)
-        XCTAssertEqual(largeRoute.count, 90)
+        XCTAssertEqual(results.0?.count, 38)
+        XCTAssertEqual(results.1?.count, 90)
     }
 
-    func testEveryProvenSuffixIsImmediatelyAvailableWithoutAnotherSolve() async {
+    func testEveryProvenSuffixIsImmediatelyAvailableWithoutAnotherSolve() async throws {
         let cache = MazeMinimumMoveCache()
         let level = MazeLevel.generate(number: 100, mode: .endless)
-        guard case let .optimal(moves, route) = await cache.solution(
+        guard let route = await cache.solution(
             for: level, position: level.start, painted: [level.start]
         ) else { return XCTFail("Missing initial proof") }
 
@@ -30,14 +24,14 @@ final class MazeCurrentStateCacheTests: XCTestCase {
         var painted: Set<GridCell> = [position]
         for index in 0...route.count {
             let cached = await cache.cachedSolution(for: level, position: position, painted: painted)
-            XCTAssertEqual(cached, .optimal(moves: moves - index, route: Array(route.dropFirst(index))))
+            XCTAssertEqual(cached, Array(route.dropFirst(index)))
             guard index < route.count else { break }
             let path = MazeSolver.path(from: position, direction: route[index], in: level.openCells)
-            position = path.last!
+            position = try XCTUnwrap(path.last)
             painted.formUnion(path)
         }
         let initialMinimum = await cache.cachedMinimumMoves(for: level)
-        XCTAssertEqual(initialMinimum, moves, "Suffix insertion must not evict the same grid's starting proof")
+        XCTAssertEqual(initialMinimum, route.count, "Suffix insertion must not evict the same grid's starting proof")
     }
 
     func testCurrentStateCacheSeparatesPaintHistoryAndPosition() async {
@@ -48,23 +42,23 @@ final class MazeCurrentStateCacheTests: XCTestCase {
         let painted: Set<GridCell> = [origin, topRight, GridCell(row: 1, column: 0)]
 
         let original = await cache.solution(for: level, position: origin, painted: [origin])
-        XCTAssertEqual(minimum(original), 3)
+        XCTAssertEqual(original?.count, 3)
         let missingHistory = await cache.cachedSolution(for: level, position: origin, painted: painted)
         XCTAssertNil(missingHistory)
 
         let remaining = await cache.solution(for: level, position: origin, painted: painted)
-        XCTAssertEqual(minimum(remaining), 2)
+        XCTAssertEqual(remaining?.count, 2)
         let differentPosition = await cache.solution(for: level, position: topRight, painted: painted)
-        XCTAssertEqual(minimum(differentPosition), 1)
+        XCTAssertEqual(differentPosition?.count, 1)
         let originalAgain = await cache.cachedSolution(for: level, position: origin, painted: [origin])
-        XCTAssertEqual(minimum(originalAgain), 3)
+        XCTAssertEqual(originalAgain?.count, 3)
     }
 
     func testCachedPaintMaskDistinguishesAllWordsAndRejectsOutOfRangeCoordinates() async {
         let cache = MazeMinimumMoveCache()
         let level = MazeLevel.generate(number: 100, mode: .endless)
         let complete = await cache.solution(for: level, position: level.start, painted: level.openCells)
-        XCTAssertEqual(complete, .optimal(moves: 0, route: []))
+        XCTAssertEqual(complete, [])
         for word in 0..<4 {
             guard let cell = level.openCells.first(where: { $0.row / 4 == word && $0 != level.start }) else {
                 return XCTFail("Expected a painted cell in word \(word)")
@@ -87,7 +81,7 @@ final class MazeCurrentStateCacheTests: XCTestCase {
         let cache = MazeMinimumMoveCache()
         let level = square()
         let completed = await cache.solution(for: level, position: level.start, painted: level.openCells)
-        XCTAssertEqual(completed, .optimal(moves: 0, route: []))
+        XCTAssertEqual(completed, [])
         let uncachedInitial = await cache.cachedMinimumMoves(for: level)
         XCTAssertNil(uncachedInitial)
         let initial = await cache.minimumMoves(for: level)
@@ -106,12 +100,7 @@ final class MazeCurrentStateCacheTests: XCTestCase {
         let missing = await cache.cachedSolution(for: level, position: level.start, painted: [level.start])
         XCTAssertNil(missing)
         let retried = await cache.solution(for: level, position: level.start, painted: [level.start])
-        XCTAssertEqual(minimum(retried), 3)
-    }
-
-    private func minimum(_ result: MazeNativeOptimizer.Result?) -> Int? {
-        guard case let .optimal(moves, _) = result else { return nil }
-        return moves
+        XCTAssertEqual(retried?.count, 3)
     }
 
     private func square() -> MazeLevel {

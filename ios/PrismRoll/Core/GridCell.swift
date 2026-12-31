@@ -6,7 +6,7 @@ struct GridCell: Hashable, Codable, Comparable, Sendable {
     var maskIndex: Int { row * 16 + column }
 
     static func < (lhs: GridCell, rhs: GridCell) -> Bool {
-        lhs.row == rhs.row ? lhs.column < rhs.column : lhs.row < rhs.row
+        (lhs.row, lhs.column) < (rhs.row, rhs.column)
     }
 
     func neighbor(in direction: MoveDirection) -> GridCell {

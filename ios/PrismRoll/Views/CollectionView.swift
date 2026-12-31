@@ -4,7 +4,6 @@ struct CollectionView: View {
     var onGetCoins: () -> Void = {}
     @EnvironmentObject private var store: GameStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var skinToUnlock: BallSkin?
     @State private var selectedRarity: BallRarity?
 
     var body: some View {
@@ -20,11 +19,11 @@ struct CollectionView: View {
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                     .listRowBackground(Palette.paper)
             } header: {
-                headerLayout {
+                AdaptiveRow(threshold: .accessibility1, horizontal: nil, vertical: 4) {
                     Text("Balls").font(.system(.title2, design: .rounded, weight: .bold))
                         .foregroundStyle(Palette.ink)
                     if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-                    Text("\(ownedCount) of \(BallSkin.catalog.count) owned")
+                    ownedCount(BallSkin.catalog)
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.cyan)
                 }
                 .textCase(nil)
@@ -32,27 +31,11 @@ struct CollectionView: View {
                 Text("Earn 50 coins for each new level.")
             }
 
-            ForEach(visibleRarities) { rarity in
-                raritySection(rarity)
-            }
+            ForEach(visibleRarities, content: raritySection)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
         .contentMargins(.top, 12, for: .scrollContent)
-        .alert("Unlock ball?", isPresented: Binding(
-            get: { skinToUnlock != nil },
-            set: { if !$0 { skinToUnlock = nil } }
-        ), presenting: skinToUnlock) { skin in
-            Button("Unlock \(skin.name) for \(skin.price.formatted()) coins") {
-                store.selectSkin(skin)
-            }
-            .disabled(store.progress.points < skin.price)
-            .accessibilityIdentifier("confirmSkinUnlock")
-            Button("Cancel", role: .cancel) { }
-                .accessibilityIdentifier("cancelSkinUnlock")
-        } message: { skin in
-            Text("Spend \(skin.price.formatted()) coins to unlock and equip \(skin.name), a \(skin.rarity.name.lowercased()) ball.")
-        }
     }
 
     private static let skinsByRarity = Dictionary(grouping: BallSkin.catalog, by: \.rarity)
@@ -60,9 +43,7 @@ struct CollectionView: View {
     private var worldPicker: some View {
         Picker(selection: $store.theme) {
             ForEach(BoardTheme.allCases) { theme in
-                Text(theme.name)
-                    .tag(theme)
-                    .accessibilityIdentifier("theme_\(theme.id)")
+                Text(theme.name).tag(theme).accessibilityIdentifier("theme_\(theme.id)")
             }
         } label: {
             HStack(spacing: 12) {
@@ -86,7 +67,7 @@ struct CollectionView: View {
     }
 
     private var collectionControls: some View {
-        headerLayout {
+        AdaptiveRow(threshold: .accessibility1, horizontal: nil, vertical: 4) {
             Picker("Rarity", selection: $selectedRarity) {
                 Text("All rarities").tag(nil as BallRarity?)
                 ForEach(BallRarity.allCases) { rarity in
@@ -110,27 +91,22 @@ struct CollectionView: View {
 
     private func raritySection(_ rarity: BallRarity) -> some View {
         let skins = Self.skinsByRarity[rarity, default: []]
-        let count = skins.lazy.filter { store.progress.ownedSkinIDs.contains($0.id) }.count
+        let cards = ForEach(skins) { SkinCard(skin: $0) }
         return Section {
             if dynamicTypeSize > .large {
-                ForEach(skins) { skin in
-                    skinCard(skin)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                }
+                cards.listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             } else {
-                HStack(spacing: 8) {
-                    ForEach(skins) { skin in skinCard(skin) }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .listRowInsets(EdgeInsets())
+                HStack(spacing: 8) { cards }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .listRowInsets(EdgeInsets())
             }
         } header: {
-            headerLayout {
+            AdaptiveRow(threshold: .accessibility1, horizontal: nil, vertical: 4) {
                 Label(rarity.name, systemImage: rarity.symbol)
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .foregroundStyle(Color(hex: rarity.hex))
                 if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-                Text("\(count) of \(skins.count) owned").font(.subheadline)
+                ownedCount(skins).font(.subheadline)
             }
             .textCase(nil)
             .accessibilityElement(children: .combine)
@@ -144,29 +120,12 @@ struct CollectionView: View {
         .listRowSeparator(.hidden)
     }
 
-    private func skinCard(_ skin: BallSkin) -> some View {
-        let owned = store.progress.ownedSkinIDs.contains(skin.id)
-        return SkinCard(skin: skin, owned: owned, selected: store.progress.selectedSkinID == skin.id,
-                        coinBalance: store.progress.points) {
-            if owned {
-                store.selectSkin(skin)
-            } else if store.progress.points >= skin.price {
-                skinToUnlock = skin
-            }
-        }
-    }
-
     private var visibleRarities: [BallRarity] {
         selectedRarity.map { [$0] } ?? BallRarity.allCases
     }
 
-    private var headerLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout())
-    }
-
-    private var ownedCount: Int {
-        BallSkin.catalog.lazy.filter { store.progress.ownedSkinIDs.contains($0.id) }.count
+    private func ownedCount(_ skins: [BallSkin]) -> Text {
+        let count = skins.lazy.filter { store.progress.ownedSkinIDs.contains($0.id) }.count
+        return Text("\(count) of \(skins.count) owned")
     }
 }

@@ -116,9 +116,10 @@ final class SwipeSequenceTests: XCTestCase {
     }
 
     func testCoalescedHistoryPreservesEarlyClearDirectionBeforeLatestSampleTurnsDiagonal() {
-        let points = [CGPoint(x: 3, y: 0), CGPoint(x: 9, y: 1), CGPoint(x: 20, y: 20)]
+        let end = CGPoint(x: 20, y: 20)
+        let points = [CGPoint(x: 3, y: 0), CGPoint(x: 9, y: 1), end]
         var latestOnly = SwipeStroke(origin: .zero)
-        XCTAssertNil(latestOnly.direction(at: points.last!))
+        XCTAssertNil(latestOnly.direction(at: end))
 
         var sequence = SwipeSequence<Int>()
         sequence.begin(1, at: .zero)
@@ -126,7 +127,7 @@ final class SwipeSequenceTests: XCTestCase {
             SwipeSample(contact: 1, point: $0.element, timestamp: Double($0.offset))
         })
         XCTAssertEqual(directions, [.right])
-        XCTAssertNil(sequence.end(1, at: points.last!))
+        XCTAssertNil(sequence.end(1, at: end))
     }
 
     func testCancellationDoesNotDiscardAnotherActiveStroke() {

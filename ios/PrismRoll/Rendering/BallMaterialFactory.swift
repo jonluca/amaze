@@ -9,8 +9,7 @@ enum BallMaterialFactory {
     }
 
     static func make(for skin: BallSkin) async -> SCNMaterial {
-        let texture = await ProceduralTextures.shared.ball(for: skin)
-        let reflection = await ProceduralTextures.shared.studioReflection()
+        let (texture, reflection) = await ProceduralTextures.shared.ball(for: skin)
         let material = SCNMaterial()
         material.lightingModel = .blinn
         material.diffuse.contents = texture
@@ -20,13 +19,14 @@ enum BallMaterialFactory {
         material.reflective.contents = reflection
         material.emission.contents = texture
         let finish: (emission: CGFloat, shininess: CGFloat, reflection: CGFloat) = switch skin.pattern {
-        case "solar": (0.20, 0.68, 0.12)
-        case "plasma": (0.24, 0.94, 0.24)
-        case "supernova": (0.22, 0.78, 0.16)
-        case "singularity": (0.26, 0.98, 0.11)
-        case "tesseract": (0.24, 0.96, 0.29)
-        case "genesis": (0.19, 0.92, 0.32)
-        default: (0.075, 0.86, skin.pattern == "rings" ? 0.4 : 0.18)
+        case .solar: (0.20, 0.68, 0.12)
+        case .plasma: (0.24, 0.94, 0.24)
+        case .supernova: (0.22, 0.78, 0.16)
+        case .singularity: (0.26, 0.98, 0.11)
+        case .tesseract: (0.24, 0.96, 0.29)
+        case .genesis: (0.19, 0.92, 0.32)
+        case .rings: (0.075, 0.86, 0.4)
+        case .plain, .marble, .speckle, .stripe: (0.075, 0.86, 0.18)
         }
         material.emission.intensity = finish.emission
         material.shininess = finish.shininess

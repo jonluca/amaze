@@ -58,12 +58,10 @@ struct PerfectCrown: View {
     nonisolated private static func crackMask(side: Double, size: CGSize) -> Path {
         let edge = side < 0 ? 0 : size.width
         return Path { path in
-            path.move(to: CGPoint(x: edge, y: 0))
-            path.addLine(to: CGPoint(x: size.width * 0.55, y: 0))
-            path.addLine(to: CGPoint(x: size.width * 0.42, y: size.height * 0.5))
-            path.addLine(to: CGPoint(x: size.width * 0.57, y: size.height * 0.5))
-            path.addLine(to: CGPoint(x: size.width * 0.46, y: size.height))
-            path.addLine(to: CGPoint(x: edge, y: size.height))
+            path.addLines([CGPoint(x: edge, y: 0), CGPoint(x: size.width * 0.55, y: 0),
+                           CGPoint(x: size.width * 0.42, y: size.height * 0.5),
+                           CGPoint(x: size.width * 0.57, y: size.height * 0.5),
+                           CGPoint(x: size.width * 0.46, y: size.height), CGPoint(x: edge, y: size.height)])
             path.closeSubpath()
         }
     }

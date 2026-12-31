@@ -1,12 +1,11 @@
-#!/usr/bin/env python3
 """Independently replay saved Classic routes and compare the bundled Swift table."""
 
 import argparse
 import base64
 import json
-from pathlib import Path
 import re
-
+from pathlib import Path
+from typing import TypedDict
 
 IOS = Path(__file__).resolve().parent.parent
 DIRECTIONS = {"up": (-1, 0), "down": (1, 0), "left": (0, -1), "right": (0, 1)}
@@ -17,8 +16,9 @@ SWIFT_ENTRY = re.compile(
     r"mask2: (0x[0-9a-f]+), mask3: (0x[0-9a-f]+), "
     r"minimumMoves: (\d+)\), // Level (\d+)"
 )
-SWIFT_ROUTES = re.compile(r'static let routeStride = (\d+)\s+static let encodedRoutes = """(.*?)"""', re.S)
-SWIFT_SOLUTIONS = re.compile(r'static let solutionStride = (\d+)\s+static let encodedSolutions = """(.*?)"""', re.S)
+Cell = tuple[int, int]
+Grid = TypedDict("Grid", {"width": int, "height": int, "startIndex": int, "openCells": list[int]})
+Proof = TypedDict("Proof", {"number": int, "minimumMoves": int, "grid": Grid, "route": list[str]})
 
 
 def require(condition: bool, message: str) -> None:
@@ -26,10 +26,10 @@ def require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def verify_route(entry: dict) -> tuple[int, ...]:
+def verify_route(entry: Proof) -> tuple[int, ...]:
     number = entry["number"]
     grid = entry["grid"]
-    width, height, start = (grid[key] for key in ("width", "height", "startIndex"))
+    width, height, start = grid["width"], grid["height"], grid["startIndex"]
     require(all(type(value) is int for value in (number, width, height, start)), "Noninteger grid identity")
     require(1 <= number <= 1_000 and 1 <= width <= 16 and 1 <= height <= 16, f"Invalid dimensions: {number}")
     indices = grid["openCells"]
@@ -46,7 +46,7 @@ def verify_route(entry: dict) -> tuple[int, ...]:
     return tuple(indices)
 
 
-def replay(number: int, cells: set, position: tuple, route: list[str]) -> None:
+def replay(number: int, cells: set[Cell], position: Cell, route: list[str]) -> None:
     painted = {position}
     for direction in route:
         require(len(painted) < len(cells), f"Route continued after completion: {number}")
@@ -66,22 +66,25 @@ def unpack(data: bytes, count: int, number: int) -> list[str]:
     return [DIRECTION_ORDER[(bits >> (2 * i)) & 3] for i in range(count)]
 
 
-def verify_swift(entries: list[dict], path: Path) -> None:
+def verify_swift(entries: list[Proof], path: Path) -> None:
     source = path.read_text()
     matches = SWIFT_ENTRY.findall(source)
     require(len(matches) == len(entries), "Swift table does not contain the exact number of proof entries")
-    routes = SWIFT_ROUTES.search(source)
-    require(routes is not None, "Missing bundled routes")
-    stride = int(routes.group(1))
-    require(stride == (max(entry["minimumMoves"] for entry in entries) + 3) // 4, "Invalid route stride")
-    packed = base64.b64decode("".join(routes.group(2).split()), validate=True)
-    require(len(packed) == stride * len(entries), "Incorrect bundled route length")
-    solutions = SWIFT_SOLUTIONS.search(source)
-    require(solutions is not None, "Missing seeded gameplay solutions")
-    size = int(solutions.group(1))
-    gameplay = base64.b64decode("".join(solutions.group(2).split()), validate=True)
-    require(size > 1 and len(gameplay) == size * len(entries), "Incorrect gameplay table length")
-    for proof, fields in zip(entries, matches, strict=True):
+
+    def table(name: str) -> list[bytes]:
+        pattern = rf'static let {name}Stride = (\d+)\s+static let encoded{name.title()}s = """(.*?)"""'
+        match = re.search(pattern, source, re.DOTALL)
+        if not match:
+            raise ValueError(f"Missing bundled {name}s")
+        size = int(match[1])
+        packed = base64.b64decode("".join(match[2].split()), validate=True)
+        require(size > 0 and len(packed) == size * len(entries), f"Invalid {name} table length")
+        return [packed[i:i + size] for i in range(0, len(packed), size)]
+
+    routes, solutions = table("route"), table("solution")
+    require(len(solutions[0]) > 1, "Invalid gameplay stride")
+    require(len(routes[0]) == (max(entry["minimumMoves"] for entry in entries) + 3) // 4, "Invalid route stride")
+    for proof, fields, route, gameplay in zip(entries, matches, routes, solutions, strict=True):
         grid = proof["grid"]
         expected_masks = [0] * 4
         for index in grid["openCells"]:
@@ -91,16 +94,13 @@ def verify_swift(entries: list[dict], path: Path) -> None:
                     proof["minimumMoves"], proof["number"])
         require(actual == expected, f"Swift geometry/count differs from proof: {proof['number']}")
         number = proof["number"]
-        offset = (number - 1) * stride
-        exact = unpack(packed[offset:offset + stride], proof["minimumMoves"], number)
-        require(exact == proof["route"], f"Swift direction differs from proof: {number}")
+        require(unpack(route, proof["minimumMoves"], number) == proof["route"], f"Swift direction differs from proof: {number}")
 
         # Gameplay solutions can take longer than the exact hint routes.
-        offset = (number - 1) * size
-        count = gameplay[offset]
-        require(proof["minimumMoves"] <= count <= 4 * (size - 1), f"Invalid gameplay length: {number}")
-        route = unpack(gameplay[offset + 1:offset + size], count, number)
-        replay(number, {divmod(i, 16) for i in grid["openCells"]}, divmod(grid["startIndex"], 16), route)
+        count = gameplay[0]
+        require(proof["minimumMoves"] <= count <= 4 * (len(gameplay) - 1), f"Invalid gameplay length: {number}")
+        directions = unpack(gameplay[1:], count, number)
+        replay(number, {divmod(i, 16) for i in grid["openCells"]}, divmod(grid["startIndex"], 16), directions)
 
 
 def main() -> None:
@@ -113,12 +113,12 @@ def main() -> None:
     require(type(artifact["schemaVersion"]) is int and artifact["schemaVersion"] == 1, "Unsupported proof schema")
     require(artifact["catalog"] == "Classic / endless / levels 1...1000", "Unexpected catalog")
     require(artifact["coordinateEncoding"] == "row * 16 + column", "Unsupported coordinates")
-    entries = artifact["entries"]
+    entries: list[Proof] = artifact["entries"]
     numbers = [entry["number"] for entry in entries]
     require(numbers == sorted(set(numbers)), "Duplicate or unordered level numbers")
     if not args.allow_partial:
         require(numbers == list(range(1, 1_001)), "Expected every Classic level from 1 through 1000")
-    by_shape = {}
+    by_shape: dict[tuple[int, ...], int] = {}
     for entry in entries:
         shape = verify_route(entry)
         require(shape not in by_shape, f"Repeated wall layout: levels {by_shape.get(shape)} and {entry['number']}")

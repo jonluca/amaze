@@ -14,7 +14,9 @@ struct MazePathGeometry {
         var shade = Surface(height: 0.023, capacity: count * 2)
         let inset: Float = 0.028
         let line: Float = 0.02
-        let sides = [(0, -1), (0, 1), (-1, 0), (1, 0)]
+        let sides: [(direction: MoveDirection, dx: Float, dz: Float)] = [
+            (.left, 0.06, 0.5), (.right, 0.06, 0.5), (.up, 0.5, 0.06), (.down, 0.5, 0.06)
+        ]
         for cell in level.openCells.sorted() {
             let center = MazeBoardBuilder.position(of: cell, in: level)
             let x = center.x - 0.5
@@ -29,11 +31,9 @@ struct MazePathGeometry {
             grid.quad(left, left + line, back + line, front - line)
             grid.quad(right - line, right, back + line, front - line)
 
-            for (row, column) in sides where !level.openCells.contains(GridCell(row: cell.row + row, column: cell.column + column)) {
-                let edgeX = center.x + Float(column) * 0.44
-                let edgeZ = center.z + Float(row) * 0.44
-                let dx: Float = column == 0 ? 0.5 : 0.06
-                let dz: Float = row == 0 ? 0.5 : 0.06
+            for (direction, dx, dz) in sides where !level.openCells.contains(cell.neighbor(in: direction)) {
+                let edgeX = center.x + Float(direction.columnDelta) * 0.44
+                let edgeZ = center.z + Float(direction.rowDelta) * 0.44
                 shade.quad(edgeX - dx, edgeX + dx, edgeZ - dz, edgeZ + dz)
             }
         }

@@ -16,102 +16,86 @@ struct RootView: View {
     @State private var reviewPrompts = ReviewPromptStore()
     @State private var sharedChallenge: SharedChallenge?
     @State private var pendingSharedChallenge: SharedChallenge?
-    @State private var tab = "play"
-    @State private var settingsOpen = false
-    @State private var gameCenterOpen = false
-    @State private var gameCenterPresented = false
-    @State private var coinShopOpen = false
-    @State private var settingsPresented = false
-    @State private var coinShopPresented = false
-    @State private var challengeShareOpen = false
-    @State private var restartPromptOpen = false
-    @State private var restartRunID: UUID?
-    @State private var readyRunID: UUID?
-    @State private var completedRunID: UUID?
-    @State private var advancingRunID: UUID?
-    @State private var adCheckedRunID: UUID?
-
-    var body: some View {
-        contentWithRunChanges
+    private enum Tab: String { case play, challenges, collection, levels }
+    private enum Sheet: String, Identifiable {
+        case settings, coinShop = "coin_shop"
+        var id: Self { self }
     }
+    private enum Advance: Equatable { case settled(UUID), advertising(UUID), ready(UUID) }
+
+    @State private var tab = Tab.play
+    @State private var sheet: Sheet?
+    @State private var sheetPresented = false
+    @State private var gameCenterOpen = false
+    @State private var challengeShareOpen = false
+    @State private var restartRunID: UUID?
+    @State private var advance: Advance?
 
     private var tabsWithGameplayInput: some View {
         TabView(selection: $tab) {
             navigationPage("Prism Roll", isPlay: true) {
                 PlayView(isActive: playSceneActive, onRestart: requestRestart,
-                         onCompletionReady: completedLevel) { ready, runID in
-                    guard runID == store.runID else { return }
-                    store.setPresentationReady(ready, for: runID)
-                    if ready { readyRunID = runID }
-                    else if readyRunID == runID { readyRunID = nil }
-                }
-                .alert(store.isTimeRush ? "Restart this round?" : "Restart this level?", isPresented: $restartPromptOpen) {
+                         onCompletionReady: completedLevel, onReady: store.setPresentationReady)
+                .alert(store.isTimeRush ? "Restart this round?" : "Restart this level?", isPresented: isPresent($restartRunID), presenting: restartRunID) { runID in
                     Button(store.isTimeRush ? "Restart round" : "Restart level", role: .destructive) {
-                        guard restartRunID == store.runID else { return }
+                        guard runID == store.runID else { return }
                         store.replay()
                     }
                     .accessibilityIdentifier("confirmRestart")
                     Button("Keep playing", role: .cancel) {}
                         .accessibilityIdentifier("cancelRestart")
-                } message: {
+                } message: { _ in
                     Text(store.isTimeRush
                          ? "Restarting returns to maze 1 of \(store.timeRushMazeCount) and resets the round timer, including extra time. Earned coins are kept."
                          : "Restarting clears this run's paint and extra time or moves. Earned coins are kept.")
                 }
             }
                 .tabItem { Label("Play", systemImage: "square.grid.3x3.fill").accessibilityIdentifier("tab_play") }
-                .tag("play")
+                .tag(Tab.play)
             navigationPage("Challenges") {
-                ChallengesView(onSharePresentationChanged: setChallengeSharing, onShowGameCenter: openGameCenter) { tab = "play" }
+                ChallengesView(onSharePresentationChanged: setChallengeSharing, onShowGameCenter: openGameCenter) { tab = .play }
                     .navigationDestination(isPresented: $gameCenterOpen) { GameCenterView() }
             }
                 .tabItem { Label("Challenges", systemImage: "trophy.fill").accessibilityIdentifier("tab_challenges") }
-                .tag("challenges")
-            navigationPage("Collection") { CollectionView { coinShopOpen = true } }
+                .tag(Tab.challenges)
+            navigationPage("Collection") { CollectionView { sheet = .coinShop } }
                 .tabItem { Label("Collection", systemImage: "circle.hexagongrid.fill").accessibilityIdentifier("tab_collection") }
-                .tag("collection")
-            navigationPage("Levels") { JourneyView(onSharePresentationChanged: setChallengeSharing) { tab = "play" } }
+                .tag(Tab.collection)
+            navigationPage("Levels") { JourneyView(onSharePresentationChanged: setChallengeSharing) { tab = .play } }
                 .tabItem { Label("Levels", systemImage: "square.grid.2x2.fill").accessibilityIdentifier("tab_journey") }
-                .tag("journey")
+                .tag(Tab.levels)
         }
         .tint(Palette.violet)
         .gameplaySwipes(
-            enabled: playSceneActive && readyRunID == store.runID && store.acceptsGameplayInput
+            enabled: playSceneActive && store.presentationReady && store.acceptsGameplayInput
                 && !(store.isDuel && duel.didWin != nil),
             sessionID: store.inputID,
-            onSwipe: { direction, inputID in store.move(direction, for: inputID) }
+            onSwipe: store.move
         )
     }
 
     private var contentWithPresentations: some View {
         tabsWithGameplayInput
-        .sheet(isPresented: $settingsOpen, onDismiss: { settingsPresented = false; syncModalState() }) {
-            SettingsView(onShowGameCenter: openGameCenter).onAppear { settingsPresented = true }
+        .sheet(item: $sheet, onDismiss: { sheetPresented = false }) { page in
+            Group {
+                switch page {
+                case .settings: SettingsView(onShowGameCenter: openGameCenter)
+                case .coinShop: CoinShopView()
+                }
+            }
+            .onAppear { sheetPresented = true }
         }
-        .sheet(isPresented: $coinShopOpen, onDismiss: { coinShopPresented = false; syncModalState() }) {
-            CoinShopView().onAppear { coinShopPresented = true }
-        }
-        .fullScreenCover(item: $gameCenter.presentation, onDismiss: {
-            gameCenterPresented = false
-            gameCenter.presentationDidDismiss()
-            syncModalState()
-        }) { presentation in
-            GameCenterControllerView(presentation: presentation)
-                .ignoresSafeArea()
-                .onAppear { gameCenterPresented = true; syncModalState() }
+        .fullScreenCover(item: $gameCenter.presentation, onDismiss: gameCenter.presentationDidDismiss) {
+            GameCenterControllerView(presentation: $0).ignoresSafeArea()
         }
         .fullScreenCover(item: $sharedChallenge, onDismiss: { syncModalState(); prepareAds() }) { challenge in
-            SharedChallengeView(challenge: challenge, skin: store.skin, theme: store.theme,
-                                hapticsEnabled: store.progress.hapticsEnabled,
-                                soundEnabled: store.progress.soundEnabled,
-                                directionButtonsEnabled: store.progress.directionButtonsEnabled)
-                .id(challenge.id)
+            SharedChallengeView(challenge: challenge).id(challenge.id)
         }
         .onOpenURL(perform: receiveChallenge)
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             if let url = activity.webpageURL { receiveChallenge(url) }
         }
-        .alert("Prism Roll", isPresented: noticeBinding) {
+        .alert("Prism Roll", isPresented: isPresent($store.notice)) {
             Button("Got it", role: .cancel) { store.notice = nil }
         } message: { Text(store.notice ?? "") }
     }
@@ -130,25 +114,24 @@ struct RootView: View {
         }
         .onAppear {
             reviewPrompts.recordEngagement()
-            analytics.screen(tabScreen)
-            store.setPresentationReady(readyRunID == store.runID, for: store.runID)
-            store.setActivity(active: scenePhase == .active, visible: tab == "play")
+            analytics.screen(tab.rawValue)
+            store.setPresentationReady(store.presentationReady, for: store.runID)
+            store.setActivity(active: scenePhase == .active, visible: tab == .play)
             gameCenter.observe(store.gameCenterProgress)
             gameActivities.setAuthenticated(gameCenter.authenticated)
             gameActivities.start()
             syncModalState()
             gameCenter.start()
             prepareAds()
-            duel.onStart = { seed, id in
-                guard scenePhase == .active, !ads.isPresenting, !ads.isPrivacyFormPresenting else {
+            duel.onStart = { seed in
+                guard scenePhase == .active, !ads.isBusy else {
                     duel.cancel()
                     return
                 }
-                settingsOpen = false
-                coinShopOpen = false
+                sheet = nil
                 store.notice = nil
-                store.openDuel(seed: seed, id: id)
-                tab = "play"
+                store.openDuel(seed: seed)
+                tab = .play
                 duel.sendProgress(painted: store.run.painted.count, total: store.run.level.openCells.count, moves: 0)
             }
         }
@@ -173,11 +156,11 @@ struct RootView: View {
             updateGameCenterPresentationGate()
         }
         .onChange(of: tab) { _, newTab in
-            analytics.screen(tabScreen)
-            store.setActivity(visible: newTab == "play")
-            if newTab == "challenges" { store.refreshDaily() }
-            if newTab != "play", store.isDuel { duel.cancel(); store.endSpecialSession() }
-            if newTab != "play" { requestReviewAtRest() }
+            analytics.screen(tab.rawValue)
+            store.setActivity(visible: newTab == .play)
+            if newTab == .challenges { store.refreshDaily() }
+            if newTab != .play, store.isDuel { duel.cancel(); store.endSpecialSession() }
+            if newTab != .play { requestReviewAtRest() }
             syncModalState()
         }
         .onChange(of: duel.matchID) { _, id in
@@ -191,52 +174,38 @@ struct RootView: View {
 
     private var contentWithModalChanges: some View {
         contentWithLifecycle
-        .onChange(of: duel.isMatching) { _, _ in syncModalState() }
-        .onChange(of: gameCenter.presentation?.id) { _, _ in syncModalState() }
+        .onChange(of: modalPresented) { _, _ in syncModalState() }
         .onChange(of: gameCenter.authenticated) { _, authenticated in
             gameActivities.setAuthenticated(authenticated)
         }
         .onChange(of: store.gameCenterProgress) { _, progress in gameCenter.observe(progress) }
         .onChange(of: gameActivities.pendingDestination) { _, _ in syncModalState() }
         .onChange(of: store.mode) { _, _ in syncModalState() }
-        .onChange(of: store.isDaily) { _, _ in syncModalState() }
+        .onChange(of: store.session) { _, _ in syncModalState() }
         .onChange(of: store.isFailed) { _, failed in
             if failed { gameActivities.finish() }
         }
-        .onChange(of: settingsOpen) { _, open in
-            syncModalState()
-            analytics.screen(open ? "settings" : tabScreen)
-        }
-        .onChange(of: coinShopOpen) { _, open in
-            syncModalState()
-            analytics.screen(open ? "coin_shop" : tabScreen)
-        }
-        .onChange(of: restartPromptOpen) { _, _ in syncModalState() }
-        .onChange(of: sharedChallenge) { _, _ in
-            syncModalState()
-            analytics.screen(sharedChallenge == nil ? tabScreen : "shared_challenge")
+        .onChange(of: sheet) { _, page in analytics.screen(page?.rawValue ?? tab.rawValue) }
+        .onChange(of: sharedChallenge) { _, challenge in
+            analytics.screen(challenge == nil ? tab.rawValue : "shared_challenge")
         }
         .onChange(of: store.isRewardPending) { _, _ in syncModalState() }
     }
 
-    private var contentWithRunChanges: some View {
+    var body: some View {
         contentWithModalChanges
         .onChange(of: playSceneActive) { _, active in
             gameActivities.setPlaying(active)
             if active { advanceCompletedLevelIfReady() }
         }
-        .onChange(of: readyRunID) { _, _ in advanceCompletedLevelIfReady() }
-        .onChange(of: store.runID) { _, _ in
-            restartPromptOpen = false
+        .onChange(of: store.presentationReady) { _, ready in
+            if ready { advanceCompletedLevelIfReady() }
+        }
+        .onChange(of: store.runID) { _, id in
             restartRunID = nil
-            completedRunID = nil
-            advancingRunID = nil
-            adCheckedRunID = nil
+            if advance != .settled(id) { advance = nil }
             updateGameCenterPresentationGate()
         }
-        .onChange(of: ads.isPresenting) { _, _ in syncModalState() }
-        .onChange(of: ads.isPrivacyFormPresenting) { _, _ in syncModalState() }
-        .onChange(of: store.notice) { _, _ in syncModalState() }
         .onChange(of: store.progress.soundEnabled) { _, enabled in ads.setSoundEnabled(enabled) }
         .onChange(of: purchases.removesAds) { _, removed in ads.interstitialsDisabled = removed }
         .onChange(of: store.run.moves) { _, _ in
@@ -248,27 +217,20 @@ struct RootView: View {
         }
     }
 
-    private var noticeBinding: Binding<Bool> {
-        Binding<Bool>(
-            get: { store.notice != nil },
-            set: { isPresented in
-                if !isPresented { store.notice = nil }
-            }
-        )
+    private func isPresent<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
     }
 
-    private var tabScreen: String { tab == "journey" ? "levels" : tab }
-
-    private var playSceneActive: Bool { tab == "play" && scenePhase == .active && !modalPresented }
+    private var playSceneActive: Bool { tab == .play && scenePhase == .active && !modalPresented }
 
     private var modalPresented: Bool {
-        settingsOpen || settingsPresented || coinShopOpen || coinShopPresented || restartPromptOpen
+        sheet != nil || sheetPresented || restartRunID != nil
             || challengeShareOpen || sharedChallenge != nil || gameCenterIsPresenting || duel.isMatching
-            || ads.isPresenting || ads.isPrivacyFormPresenting || store.notice != nil
+            || ads.isBusy || store.notice != nil
     }
 
     private var gameCenterIsPresenting: Bool {
-        gameCenter.presentation != nil || gameCenterPresented
+        gameCenter.presentation != nil || gameCenter.presentationAwaitingDismissal
     }
 
     private var isUITesting: Bool {
@@ -284,7 +246,6 @@ struct RootView: View {
             || (store.isTimeRush && store.timeRushMazeNumber > 1)
             || (store.clock?.remainingSeconds ?? 0) > (store.run.level.timeLimit ?? 0) {
             restartRunID = store.runID
-            restartPromptOpen = true
         } else {
             store.replay()
         }
@@ -293,27 +254,24 @@ struct RootView: View {
     private func completedLevel(_ runID: UUID) {
         guard store.runID == runID, store.run.isComplete, !store.isDuel else { return }
         if store.hasEnded { gameActivities.finish() }
-        completedRunID = runID
+        advance = .settled(runID)
         advanceCompletedLevelIfReady()
     }
 
     private func advanceCompletedLevelIfReady() {
-        guard let runID = completedRunID, runID == store.runID,
-              store.run.isComplete, !store.isDuel, playSceneActive,
-              readyRunID == runID, !store.isRewardPending, advancingRunID == nil else { return }
-        // Keep a settled result pending through menus/backgrounding. Intermediate
-        // mazes share the clock and never trigger a between-round advertisement.
-        if store.advanceTimeRushMaze(after: runID) { return }
+        let id = store.runID
+        guard store.run.isComplete, !store.isDuel, playSceneActive, store.presentationReady,
+              !store.isRewardPending, advance == .settled(id) || advance == .ready(id) else { return }
+        if store.advanceTimeRushMaze(after: id) { return }
         guard store.hasEnded else { return }
-        if store.isDaily || adCheckedRunID == runID {
-            store.advanceCompletedLevel(for: runID)
+        if store.isDaily || advance == .ready(id) {
+            store.advanceCompletedLevel(for: id)
             return
         }
-        advancingRunID = runID
-        adCheckedRunID = runID
+        advance = .advertising(id)
         ads.presentInterstitial {
-            guard advancingRunID == runID else { return }
-            advancingRunID = nil
+            guard advance == .advertising(id) else { return }
+            advance = .ready(id)
             syncModalState()
             advanceCompletedLevelIfReady()
         }
@@ -325,12 +283,12 @@ struct RootView: View {
         updateGameCenterPresentationGate()
         store.setActivity(modal: modalPresented)
         gameActivities.setPlaying(playSceneActive)
-        gameActivities.setContext(mode: store.mode, isDaily: store.isDaily, isDuel: store.isDuel)
+        gameActivities.setContext(store.session, mode: store.mode)
     }
 
     private func openGameCenter() {
-        settingsOpen = false
-        tab = "challenges"
+        sheet = nil
+        tab = .challenges
         gameCenterOpen = true
     }
 
@@ -341,14 +299,14 @@ struct RootView: View {
     private func updateGameCenterPresentationGate() {
         // A delayed sign-in response waits until the player leaves an active maze.
         gameCenter.setPresentationAllowed(canPresentOutsideGameplay
-            && (tab != "play" || store.run.moves == 0 || store.hasEnded))
+            && (tab != .play || store.run.moves == 0 || store.hasEnded))
     }
 
     private func launchPendingGameActivityIfReady() {
         guard let destination = gameActivities.pendingDestination, canPresentOutsideGameplay else { return }
         store.openGameCenterActivity(destination)
         gameCenterOpen = false
-        tab = "play"
+        tab = .play
         gameActivities.didLaunchPendingActivity()
     }
 
@@ -420,7 +378,7 @@ struct RootView: View {
                     if !dynamicTypeSize.isAccessibilitySize {
                         ToolbarItem(placement: .topBarLeading) {
                             let streak = store.currentStreak
-                            Button { tab = "challenges" } label: {
+                            Button { tab = .challenges } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "flame.fill")
                                         .foregroundStyle(Palette.accent.gradient)
@@ -434,7 +392,7 @@ struct RootView: View {
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { coinShopOpen = true } label: {
+                        Button { sheet = .coinShop } label: {
                             CoinBadge(amount: store.progress.points, compactDisplay: true)
                                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         }
@@ -443,7 +401,7 @@ struct RootView: View {
                         .accessibilityIdentifier("pointsBalance")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { settingsOpen = true } label: {
+                        Button { sheet = .settings } label: {
                             Label("Settings", systemImage: "gearshape")
                                 .foregroundStyle(Palette.ink)
                         }

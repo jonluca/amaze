@@ -2,7 +2,7 @@ import XCTest
 @testable import PrismRoll
 
 final class BallCatalogTests: XCTestCase {
-    func testCatalogHasUniqueSkinsAndOrderedRarityTiers() {
+    func testCatalogHasUniqueSkinsAndOrderedRarityTiers() throws {
         let catalog = BallSkin.catalog
         let rarities = BallRarity.allCases
         XCTAssertEqual(catalog.count, 18)
@@ -11,7 +11,7 @@ final class BallCatalogTests: XCTestCase {
         XCTAssertEqual(rarities, [.common, .uncommon, .rare, .epic, .legendary, .mythic])
         XCTAssertEqual(Set(catalog.map(\.rarity)), Set(rarities))
 
-        let rarityIndices = catalog.map { rarities.firstIndex(of: $0.rarity)! }
+        let rarityIndices = try catalog.map { try XCTUnwrap(rarities.firstIndex(of: $0.rarity)) }
         XCTAssertEqual(rarityIndices, rarityIndices.sorted())
         XCTAssertEqual(catalog.filter { $0.price == 0 }.map(\.id), ["coral"])
         for (previous, next) in zip(catalog, catalog.dropFirst()) {

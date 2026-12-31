@@ -11,12 +11,13 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     func testConsentChangesNeverBackfillSuppressedPurchases() async throws {
         try makeStoreKitSession()
         let defaults = try makeGameDefaults()
-        let transport = RecordingPurchaseAnalyticsTransport()
-        let analytics = makeAnalytics(defaults, transport)
+        let transport = RecordingAnalyticsTransport()
+        let analytics = transport.makeService(defaults)
         analytics.setEnabled(false)
         let first = try await buyTransaction()
         analytics.recordVerifiedPurchase(first)
         XCTAssertTrue(transport.actions.isEmpty)
+        XCTAssertTrue(transport.events.isEmpty)
         XCTAssertTrue(transport.transactions.isEmpty)
 
         analytics.setEnabled(true)
@@ -38,16 +39,16 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
     func testRevenueIsDeduplicatedAcrossRecoveryAndServiceRecreation() async throws {
         try makeStoreKitSession()
         let defaults = try makeGameDefaults()
-        let firstTransport = RecordingPurchaseAnalyticsTransport()
-        let first = makeAnalytics(defaults, firstTransport)
+        let firstTransport = RecordingAnalyticsTransport()
+        let first = firstTransport.makeService(defaults)
         first.setEnabled(true)
         let transaction = try await buyTransaction()
         first.recordVerifiedPurchase(transaction)
         first.recordVerifiedPurchase(transaction)
         XCTAssertEqual(firstTransport.transactions.map(\.id), [transaction.id])
 
-        let secondTransport = RecordingPurchaseAnalyticsTransport()
-        let second = makeAnalytics(defaults, secondTransport)
+        let secondTransport = RecordingAnalyticsTransport()
+        let second = secondTransport.makeService(defaults)
         second.configure()
         second.recordVerifiedPurchase(transaction)
         XCTAssertTrue(secondTransport.transactions.isEmpty)
@@ -67,11 +68,12 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         for runtime in runtimes {
             let defaults = try makeGameDefaults()
             defaults.set(true, forKey: AnalyticsService.consentDefaultsKey)
-            let transport = RecordingPurchaseAnalyticsTransport()
+            let transport = RecordingAnalyticsTransport()
             let analytics = AnalyticsService(defaults: defaults, transport: transport, runtime: runtime)
             analytics.configure()
             analytics.recordVerifiedPurchase(transaction)
             XCTAssertTrue(transport.actions.isEmpty)
+            XCTAssertTrue(transport.events.isEmpty)
             XCTAssertTrue(transport.transactions.isEmpty)
         }
     }
@@ -82,7 +84,7 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         for alreadyEnabled in [false, true] {
             let defaults = try makeGameDefaults()
             if alreadyEnabled { defaults.set(true, forKey: AnalyticsService.consentDefaultsKey) }
-            let transport = RecordingPurchaseAnalyticsTransport()
+            let transport = RecordingAnalyticsTransport()
             let analytics = AnalyticsService(
                 defaults: defaults, transport: transport,
                 runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false),
@@ -96,8 +98,8 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
 
     func testVerifiedNoAdsAndCoinsReachSDKOnceWithoutRestoreRevenue() async throws {
         try makeStoreKitSession()
-        let transport = RecordingPurchaseAnalyticsTransport()
-        let analytics = makeAnalytics(try makeGameDefaults(), transport)
+        let transport = RecordingAnalyticsTransport()
+        let analytics = transport.makeService(try makeGameDefaults())
         analytics.setEnabled(true)
         var delivered: Set<String> = []
         let purchases = PurchaseService(analytics: analytics, purchaseAnalytics: analytics) { purchase in
@@ -115,23 +117,21 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         XCTAssertEqual(transport.transactions.count, 2)
         XCTAssertEqual(Set(transport.transactions.map(\.id)).count, 2)
         XCTAssertEqual(Set(transport.transactions.map(\.productID)), [smallPack, "com.jonluca.prismroll.removeads"])
-        XCTAssertFalse(transport.actions.contains("event:in_app_purchase"), "Only the StoreKit-specific Firebase API owns revenue")
+        XCTAssertFalse(transport.events.contains { $0.name == "in_app_purchase" }, "Only the StoreKit-specific Firebase API owns revenue")
     }
 
     func testCoinsReportOnlyAfterDurableDeliveryAndNotAgainOnRecovery() async throws {
         try makeStoreKitSession()
-        let transport = RecordingPurchaseAnalyticsTransport()
-        let analytics = makeAnalytics(try makeGameDefaults(), transport)
+        let transport = RecordingAnalyticsTransport()
+        let analytics = transport.makeService(try makeGameDefaults())
         analytics.setEnabled(true)
-        var deliveryAllowed = false
         let purchases = PurchaseService(purchaseAnalytics: analytics) { _ in
-            guard deliveryAllowed else { throw CocoaError(.fileWriteOutOfSpace) }
-            return .credited(1_000)
+            throw CocoaError(.fileWriteOutOfSpace)
         }
         await purchases.load()
         await purchases.purchaseCoins(productID: smallPack)
         XCTAssertTrue(transport.transactions.isEmpty)
-        deliveryAllowed = true
+        purchases.configureCoinDelivery { _ in .credited(1_000) }
         await purchases.recoverUnfinishedPurchases()
         await purchases.recoverUnfinishedPurchases()
         await purchases.restore()
@@ -140,8 +140,8 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
 
     func testCancelledPendingAndUnverifiedPurchasesProduceNoRevenue() async throws {
         let session = try makeStoreKitSession()
-        let transport = RecordingPurchaseAnalyticsTransport()
-        let analytics = makeAnalytics(try makeGameDefaults(), transport)
+        let transport = RecordingAnalyticsTransport()
+        let analytics = transport.makeService(try makeGameDefaults())
         analytics.configure()
         // Create the fixture before simulating cancellation and a pending Ask to Buy request.
         let transaction = try await buyTransaction()
@@ -152,14 +152,10 @@ final class PurchaseRevenueAnalyticsTests: XCTestCase {
         try await session.setSimulatedError(nil, forAPI: .purchase)
         session.askToBuyEnabled = true
         await purchases.purchase()
-        let outcome = await purchases.receiveCoinPurchase(.unverified(transaction, .invalidSignature))
+        let product = try XCTUnwrap(purchases.coinProducts.first { $0.id == smallPack })
+        let outcome = await purchases.receive(.unverified(transaction, .invalidSignature), expected: product)
         XCTAssertEqual(outcome, .unverified)
         XCTAssertTrue(transport.transactions.isEmpty)
-    }
-
-    private func makeAnalytics(_ defaults: UserDefaults, _ transport: RecordingPurchaseAnalyticsTransport) -> AnalyticsService {
-        AnalyticsService(defaults: defaults, transport: transport,
-                         runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false))
     }
 
     private func buyTransaction() async throws -> Transaction {

@@ -62,9 +62,10 @@ final class ChallengeLinkTests: XCTestCase {
             let invalid = valid.merging(change) { _, new in new }
             XCTAssertThrowsError(try ChallengeLink.decode(payloadURL(invalid)), "\(change.keys)")
         }
-        let oversized = URL(string: ChallengeLink.website + "?v=1&p=" + String(repeating: "A", count: 8_192))!
-        XCTAssertThrowsError(try ChallengeLink.decode(oversized))
-        XCTAssertThrowsError(try ChallengeLink.decode(URL(string: ChallengeLink.website + "?v=1&p=not-json")!))
+        for payload in [String(repeating: "A", count: 8_192), "not-json"] {
+            let url = try XCTUnwrap(URL(string: ChallengeLink.website + "?v=1&p=" + payload))
+            XCTAssertThrowsError(try ChallengeLink.decode(url))
+        }
     }
 
     func testGeometryAndSolutionAreIndependentOfCurrentNumberedGenerator() throws {

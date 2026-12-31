@@ -16,9 +16,7 @@ struct ChallengesView: View {
                 dailyMaze
                 if !dynamicTypeSize.isAccessibilitySize { gameCenter }
                 heading("Milestones").padding(.top, 4)
-                ForEach(store.progress.currentMilestones) { milestone in
-                    milestoneRow(milestone)
-                }
+                ForEach(store.progress.currentMilestones, content: milestoneRow)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
@@ -29,50 +27,48 @@ struct ChallengesView: View {
 
     private var dailyRewards: some View {
         let streak = store.currentStreak
+        let streakLabel = streak == 1 ? "1 day" : "\(streak) days"
         let reward = store.dailyReward
         let available = reward > 0
         return VStack(spacing: 14) {
-            rowLayout {
+            AdaptiveRow(vertical: 10) {
                 heading("Daily rewards")
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Label(streak == 1 ? "1 day" : "\(streak) days", systemImage: "flame.fill")
+                Label(streakLabel, systemImage: "flame.fill")
                     .font(.subheadline.bold())
                     .foregroundStyle(Palette.accent)
-                    .accessibilityLabel("Current streak, \(streak) \(streak == 1 ? "day" : "days")")
+                    .accessibilityLabel("Current streak, \(streakLabel)")
             }
+            let days = rewardDays(streak: streak, available: available)
             if dynamicTypeSize >= .xxLarge {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: dayWidth))]) {
-                    rewardDays(streak: streak, available: available)
-                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: dayWidth))]) { days }
             } else {
-                HStack(spacing: 5) {
-                    rewardDays(streak: streak, available: available)
-                }
+                HStack(spacing: 5) { days }
             }
-            Button(action: store.claimDaily) {
+            action(available ? Palette.violet : Palette.cyan, enabled: available, perform: store.claimDaily) {
                 Label(available ? "Claim \(reward) coins" : "Claimed · Come back tomorrow",
                       systemImage: available ? "gift.fill" : "checkmark.circle.fill")
                     .font(.headline)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .foregroundStyle(available ? Palette.background : Palette.cyan)
-                    .background(available ? Palette.violet : Palette.cyan.opacity(0.1), in: actionShape)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 2)
             }
-            .buttonStyle(CardButtonStyle())
-            .disabled(!available)
             .accessibilityIdentifier("claimDaily")
         }
         .padding(16)
         .background(panel)
     }
 
+    private enum RewardDay: String {
+        case ready = "Ready to claim", claimed = "Claimed", upcoming = ""
+    }
+
     private func rewardDays(streak: Int, available: Bool) -> some View {
         let rewards = ProgressData.dailyRewards
+        let next = available ? min(streak, rewards.count - 1) : nil
         return ForEach(rewards.indices, id: \.self) { index in
             let day = index + 1
-            let ready = available && index == min(streak, rewards.count - 1)
-            let claimed = !ready && day <= streak
+            let status: RewardDay = index == next ? .ready : day <= streak ? .claimed : .upcoming
+            let ready = status == .ready
             let coins = rewards[index]
             let tile = RoundedRectangle(cornerRadius: 11, style: .continuous)
             VStack(spacing: 5) {
@@ -81,11 +77,10 @@ struct ChallengesView: View {
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(ready ? Palette.ink : Palette.secondary)
                 Group {
-                    if ready || claimed {
-                        Image(systemName: claimed ? "checkmark.circle.fill" : "gift.fill")
-                            .foregroundStyle(claimed ? Palette.cyan : Palette.gold)
-                    } else {
-                        CoinBadge.coin(diameter: 17)
+                    switch status {
+                    case .ready: Image(systemName: "gift.fill").foregroundStyle(Palette.gold)
+                    case .claimed: Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.cyan)
+                    case .upcoming: CoinBadge.coin(diameter: 17)
                     }
                 }
                 .frame(minHeight: 21)
@@ -97,7 +92,7 @@ struct ChallengesView: View {
             .overlay { if ready { tile.strokeBorder(Palette.violet) } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(day == rewards.count ? "Day \(day) onward" : "Day \(day)"), \(coins) coins")
-            .accessibilityValue(ready ? "Ready to claim" : claimed ? "Claimed" : "")
+            .accessibilityValue(status.rawValue)
         }
     }
 
@@ -106,7 +101,7 @@ struct ChallengesView: View {
         let solved = store.progress.hasCompletedDailyChallenge(challenge)
         let playTitle = solved ? "Replay maze" : "Play maze"
         return VStack(alignment: .leading, spacing: 14) {
-            rowLayout {
+            AdaptiveRow(vertical: 10) {
                 VStack(alignment: .leading, spacing: 6) {
                     heading("Daily maze")
                     Text(challenge.date.formatted(date: .abbreviated, time: .omitted))
@@ -126,16 +121,15 @@ struct ChallengesView: View {
                 ChallengeBoardPreview(level: challenge.level)
                     .frame(width: 84, height: 84)
             }
-            rowLayout {
-                Button { store.openDaily(replayCompleted: true); onPlay() } label: {
+            AdaptiveRow(vertical: 10) {
+                action(Palette.cyan) {
+                    store.openDaily(replayCompleted: true)
+                    onPlay()
+                } label: {
                     Label(playTitle, systemImage: solved ? "arrow.clockwise" : "play.fill")
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .foregroundStyle(Palette.background)
-                        .background(Palette.cyan, in: actionShape)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 2)
                 }
-                .buttonStyle(CardButtonStyle())
                 .accessibilityLabel(solved ? "Replay daily maze" : "Play today's challenge")
                 .accessibilityInputLabels([Text(playTitle)])
                 .accessibilityIdentifier("playDaily")
@@ -174,32 +168,23 @@ struct ChallengesView: View {
 
     private func milestoneRow(_ milestone: MilestoneChallenge) -> some View {
         let value = milestone.progress(in: store.progress)
-        let ready = milestone.isComplete(in: store.progress)
+        let ready = value == milestone.target
         return VStack(alignment: .leading, spacing: 10) {
-            rowLayout {
+            AdaptiveRow(vertical: 10) {
                 HStack {
                     Image(systemName: milestone.icon).foregroundStyle(Palette.violet)
                     Text(milestone.title).font(.headline)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button { store.claimMilestone(milestone.id) } label: {
+                action(Palette.gold, enabled: ready) {
+                    store.claimMilestone(milestone.id)
+                } label: {
                     HStack(spacing: 5) {
-                        if ready {
-                            Text("Claim \(milestone.reward.formatted()) coins")
-                        } else {
-                            CoinBadge.coin(diameter: 17)
-                            Text(milestone.reward.formatted())
-                        }
+                        if !ready { CoinBadge.coin(diameter: 17) }
+                        Text(ready ? "Claim \(milestone.reward.formatted()) coins" : milestone.reward.formatted())
                     }
                     .font(.subheadline.bold())
-                    .foregroundStyle(ready ? Palette.background : Palette.gold)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 44)
-                    .background(ready ? Palette.gold : Palette.gold.opacity(0.1), in: actionShape)
                 }
-                .buttonStyle(CardButtonStyle())
-                .disabled(!ready)
                 .accessibilityIdentifier("claimMilestone-\(milestone.id)")
                 .accessibilityLabel("Claim \(milestone.reward) coins for \(milestone.subtitle)")
             }
@@ -224,13 +209,19 @@ struct ChallengesView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private var rowLayout: AnyLayout {
-        dynamicTypeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 12))
+    private func action(_ tint: Color, enabled: Bool = true, perform: @escaping () -> Void,
+                        @ViewBuilder label: () -> some View) -> some View {
+        Button(action: perform) {
+            label()
+                .foregroundStyle(enabled ? Palette.background : tint)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .background(enabled ? tint : tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 22))
+        }
+        .buttonStyle(CardButtonStyle())
+        .disabled(!enabled)
     }
-
-    private var actionShape: RoundedRectangle { RoundedRectangle(cornerRadius: 22) }
 
     private var panel: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)

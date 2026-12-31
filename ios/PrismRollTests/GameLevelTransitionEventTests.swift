@@ -9,87 +9,70 @@ final class GameLevelTransitionEventTests: XCTestCase {
         let store = try makeGameStore()
         for mode in [GameMode.endless, .challenge] {
             store.switchMode(mode)
-            for move in store.run.level.solution { store.move(move) }
-            let completedRun = store.run
-            let completedID = store.runID
-            var events: [UUID] = []
-            let subscription = store.levelTransitionEvents.sink { runID in
-                events.append(runID)
-                XCTAssertEqual(runID, completedID)
-                XCTAssertEqual(store.runID, completedID)
-                XCTAssertEqual(store.run, completedRun)
-                XCTAssertTrue(store.run.isComplete)
+            assertTransition(store, advance: store.advanceCompletedLevel) {
+                XCTAssertFalse(store.run.isComplete)
             }
-
-            XCTAssertTrue(store.advanceCompletedLevel(for: completedID))
-            XCTAssertEqual(events, [completedID])
-            XCTAssertNotEqual(store.runID, completedID)
-            XCTAssertFalse(store.run.isComplete)
-            XCTAssertFalse(store.advanceCompletedLevel(for: completedID))
-            XCTAssertEqual(events, [completedID])
-            subscription.cancel()
         }
     }
 
     func testTimeRushEntryPublishesPreviousStageAndClockBeforeMutation() throws {
         let store = try makeGameStore()
         store.switchMode(.timed)
-        for move in store.run.level.solution { store.move(move) }
-        let completedID = store.runID
-        let completedRun = store.run
-        let previousSession = store.timeRushSession
-        let previousClock = store.clock
-        var events: [UUID] = []
-        let subscription = store.levelTransitionEvents.sink { runID in
-            events.append(runID)
-            XCTAssertEqual(store.runID, completedID)
-            XCTAssertEqual(store.run, completedRun)
-            XCTAssertEqual(store.timeRushSession, previousSession)
-            XCTAssertEqual(store.clock, previousClock)
-            XCTAssertTrue(store.run.isComplete)
-            XCTAssertEqual(store.timeRushMazeNumber, 1)
+        XCTAssertEqual(store.timeRushMazeNumber, 1)
+        assertTransition(store, advance: store.advanceTimeRushMaze) {
+            XCTAssertEqual(store.timeRushMazeNumber, 2)
+            XCTAssertFalse(store.advanceTimeRushMaze(after: store.runID))
         }
-        defer { subscription.cancel() }
-
-        XCTAssertTrue(store.advanceTimeRushMaze(after: completedID))
-        XCTAssertEqual(events, [completedID])
-        XCTAssertEqual(store.timeRushMazeNumber, 2)
-        XCTAssertNotEqual(store.runID, completedID)
-        XCTAssertFalse(store.advanceTimeRushMaze(after: completedID))
-        XCTAssertFalse(store.advanceTimeRushMaze(after: store.runID))
-        XCTAssertEqual(events, [completedID])
     }
 
     func testDailyAdvancePublishesDailyBoardBeforeRestoringSoloRun() throws {
         let store = try makeGameStore()
         let soloRun = store.run
         store.openDaily()
-        for move in store.run.level.solution { store.move(move) }
-        let completedID = store.runID
+        XCTAssertTrue(store.isDaily)
+        assertTransition(store, advance: store.advanceCompletedLevel) {
+            XCTAssertFalse(store.isDaily)
+            XCTAssertEqual(store.run, soloRun)
+        }
+    }
+
+    private func assertTransition(_ store: GameStore, advance: (UUID) -> Bool,
+                                  file: StaticString = #filePath, line: UInt = #line, after: () -> Void) {
+        let daily = store.isDaily
+        let stage = store.timeRushMazeNumber
+        playSolution(store, file: file, line: line)
+        let id = store.runID
         var events: [UUID] = []
-        let subscription = store.levelTransitionEvents.sink { runID in
-            events.append(runID)
-            XCTAssertTrue(store.isDaily)
-            XCTAssertTrue(store.run.isComplete)
-            XCTAssertEqual(store.runID, runID)
+        let subscription = store.levelTransitionEvents.sink {
+            [run = store.run, session = store.timeRushSession, clock = store.clock] event in
+            events.append(event)
+            XCTAssertEqual(event, id, file: file, line: line)
+            XCTAssertEqual(store.runID, id, file: file, line: line)
+            XCTAssertEqual(store.run, run, file: file, line: line)
+            XCTAssertTrue(store.run.isComplete, file: file, line: line)
+            XCTAssertEqual(store.isDaily, daily, file: file, line: line)
+            XCTAssertEqual(store.timeRushSession, session, file: file, line: line)
+            XCTAssertEqual(store.timeRushMazeNumber, stage, file: file, line: line)
+            XCTAssertEqual(store.clock, clock, file: file, line: line)
         }
         defer { subscription.cancel() }
 
-        XCTAssertTrue(store.advanceCompletedLevel(for: completedID))
-        XCTAssertEqual(events, [completedID])
-        XCTAssertFalse(store.isDaily)
-        XCTAssertEqual(store.run, soloRun)
+        XCTAssertTrue(advance(id), file: file, line: line)
+        XCTAssertEqual(events, [id], file: file, line: line)
+        XCTAssertNotEqual(store.runID, id, file: file, line: line)
+        after()
+        XCTAssertFalse(advance(id), file: file, line: line)
+        XCTAssertEqual(events, [id], file: file, line: line)
     }
 
     func testManualNavigationAndInvalidCallbacksDoNotRequestEntryAnimation() throws {
         let store = try makeGameStore()
-        var events: [UUID] = []
-        let subscription = store.levelTransitionEvents.sink { events.append($0) }
+        let subscription = store.levelTransitionEvents.sink { XCTFail("Unexpected level transition for \($0)") }
         defer { subscription.cancel() }
 
         XCTAssertFalse(store.advanceCompletedLevel(for: store.runID))
         XCTAssertFalse(store.advanceTimeRushMaze(after: store.runID))
-        for move in store.run.level.solution { store.move(move) }
+        playSolution(store)
         let staleID = store.runID
         store.replay()
         XCTAssertFalse(store.advanceCompletedLevel(for: staleID))
@@ -98,21 +81,17 @@ final class GameLevelTransitionEventTests: XCTestCase {
         store.nextLevel()
         store.openDaily()
         store.endSpecialSession()
-        XCTAssertTrue(events.isEmpty)
     }
 
     func testCompletedDuelDoesNotPublishSoloTransition() throws {
         let store = try makeGameStore()
-        store.openDuel(seed: 1, id: "entry-event-test")
-        for move in store.run.level.solution { store.move(move) }
-        var events: [UUID] = []
-        let subscription = store.levelTransitionEvents.sink { events.append($0) }
+        store.openDuel(seed: 1)
+        playSolution(store)
+        let subscription = store.levelTransitionEvents.sink { XCTFail("Unexpected level transition for \($0)") }
         defer { subscription.cancel() }
 
-        XCTAssertTrue(store.run.isComplete)
         XCTAssertFalse(store.advanceCompletedLevel(for: store.runID))
         XCTAssertFalse(store.advanceTimeRushMaze(after: store.runID))
-        XCTAssertTrue(events.isEmpty)
     }
 }
 #endif

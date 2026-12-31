@@ -7,18 +7,14 @@ import SwiftUI
 struct MazeSceneView: UIViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
-    let level: MazeLevel
-    let position: GridCell
-    let painted: Set<GridCell>
+    let run: MazeRun
     let skin: BallSkin
-    let isComplete: Bool
-    var isFailed = false
-    var moveCount: Int? = nil
-    var theme: BoardTheme = .aurora
-    var resetID: UUID? = nil
-    var isActive = true
-    var hapticsEnabled = true
-    var moveEvents: AnyPublisher<GameMoveEvent, Never>? = nil
+    var timeExpired = false
+    let theme: BoardTheme
+    let resetID: UUID
+    let isActive: Bool
+    let hapticsEnabled: Bool
+    let moveEvents: AnyPublisher<GameMoveEvent, Never>
     var levelTransitions: AnyPublisher<UUID, Never>? = nil
     var onReady: (Bool) -> Void = { _ in }
     var onResultReady: () -> Void = {}
@@ -44,22 +40,12 @@ struct MazeSceneView: UIViewRepresentable {
         coordinator.setActive(isActive)
         coordinator.renderer.setReduceMotion(reduceMotion)
         coordinator.renderer.setDifferentiateWithoutColor(differentiateWithoutColor)
-        coordinator.renderer.update(
-            level: level,
-            position: position,
-            painted: painted,
-            skin: skin,
-            isComplete: isComplete,
-            isFailed: isFailed,
-            moveCount: moveCount,
-            theme: theme,
-            resetID: resetID
-        )
+        coordinator.renderer.update(run, skin: skin, timeExpired: timeExpired, theme: theme, resetID: resetID)
         coordinator.publishReadiness()
         coordinator.publishResultIfReady()
-        view.accessibilityValue = "Row \(position.row + 1), column \(position.column + 1). \(painted.count) of \(level.openCells.count) squares painted."
-        if isComplete { view.accessibilityHint = "Level complete." }
-        else if isFailed { view.accessibilityHint = "Run ended." }
+        view.accessibilityValue = "Row \(run.position.row + 1), column \(run.position.column + 1). \(run.painted.count) of \(run.level.openCells.count) squares painted."
+        if run.isComplete { view.accessibilityHint = "Level complete." }
+        else if run.isFailed || timeExpired { view.accessibilityHint = "Run ended." }
         else { view.accessibilityHint = "Swipe to roll the ball. Use the move actions with VoiceOver." }
     }
 

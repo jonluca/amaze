@@ -3,7 +3,6 @@ import UIKit
 @MainActor
 final class GameplaySwipeHostView: UIView {
     let swipeRecognizer = GameplaySwipeGestureRecognizer()
-    private weak var attachedWindow: UIWindow?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -17,15 +16,13 @@ final class GameplaySwipeHostView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard attachedWindow !== window else { return }
-        attachedWindow?.removeGestureRecognizer(swipeRecognizer)
-        attachedWindow = window
+        guard swipeRecognizer.view !== window else { return }
+        swipeRecognizer.view?.removeGestureRecognizer(swipeRecognizer)
         window?.addGestureRecognizer(swipeRecognizer)
     }
 
     func detach() {
-        attachedWindow?.removeGestureRecognizer(swipeRecognizer)
-        attachedWindow = nil
+        swipeRecognizer.view?.removeGestureRecognizer(swipeRecognizer)
         swipeRecognizer.isEnabled = false
         swipeRecognizer.onSwipe = { _, _ in }
     }

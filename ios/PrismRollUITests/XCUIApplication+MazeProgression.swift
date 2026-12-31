@@ -1,23 +1,63 @@
 import XCTest
 
+@MainActor
 extension XCUIApplication {
-    @MainActor
-    var mazeIsFullyPainted: Bool {
-        let board = otherElements["mazeBoard"]
-        guard board.exists, let value = board.value as? String else { return false }
+    var mazeBoard: XCUIElement { otherElements["mazeBoard"] }
+    var modePicker: XCUIElement { segmentedControls["modePicker"] }
+    var levelTitle: XCUIElement { staticTexts["levelTitle"] }
+    var moveCount: String { staticTexts["moveCount"].label }
+    var wallet: XCUIElement { buttons.matching(identifier: "pointsBalance").firstMatch }
+    var perfectCount: XCUIElement { descendants(matching: .any).matching(identifier: "perfectMoveCount").firstMatch }
+    var settingsDone: XCUIElement { navigationBars["Settings"].buttons["Done"] }
+
+    func relaunch(arguments: [String] = ["--no-ads"]) {
+        terminate()
+        launchArguments = arguments
+        launch()
+    }
+
+    func restoreGame() {
+        relaunch()
+        XCTAssertTrue(mazeBoard.waitForExistence(timeout: 15))
+    }
+
+    func scrollTo(_ element: XCUIElement, maxSwipes: Int, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<maxSwipes where !element.isHittable { swipeUp() }
+        XCTAssertTrue(element.isHittable, file: file, line: line)
+    }
+
+    func requestHint() throws -> Swipe {
+        buttons["reward_hint"].tap()
+        return try Swipe(hint: staticTexts["playInstructions"].label)
+    }
+
+    func moveWithHint() throws {
+        try requestHint().perform(on: mazeBoard)
+    }
+
+    func backtrack(_ opening: Swipe) throws {
+        opening.perform(on: mazeBoard)
+        let firstStop = try XCTUnwrap(mazeBoard.value as? String)
+        opening.reverse.perform(on: mazeBoard)
+        opening.perform(on: mazeBoard)
+        XCTAssertEqual(mazeBoard.value as? String, firstStop, "The extra two moves return to identical position and paint")
+        XCTAssertEqual(moveCount, "3 moves")
+    }
+
+    private var completedMaze: Bool {
+        if otherElements["perfectSolveAward"].exists { return true }
+        guard mazeBoard.exists, let value = mazeBoard.value as? String else { return false }
         let counts = value.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap(Int.init)
         return counts.count == 4 && counts[2] == counts[3]
     }
 
     /// Recheck after the hint tap so an automatic advance can't send a swipe to the next board.
-    @MainActor
     @discardableResult
-    func solveMaze(waitForAdvance: Bool = true, velocity: XCUIGestureVelocity = .fast) -> Int {
-        let heading = staticTexts["levelTitle"]
-        let title = heading.label
+    func solveMaze(waitForAdvance: Bool = true, velocity: XCUIGestureVelocity = .fast) throws -> Int {
+        let title = levelTitle.label
         func completed() -> Bool {
-            if waitForAdvance { return waitForMazeAdvanceAfterCompletion(from: title) || heading.label != title }
-            return otherElements["perfectSolveAward"].exists || mazeIsFullyPainted || heading.label != title
+            let finished = waitForAdvance ? waitForMazeAdvanceAfterCompletion(from: title) : completedMaze
+            return finished || levelTitle.label != title
         }
 
         for moves in 0..<80 {
@@ -25,37 +65,19 @@ extension XCUIApplication {
             XCTAssertFalse(buttons["Keep rolling"].exists)
             buttons["reward_hint"].tap()
             if completed() { return moves }
-            guard otherElements["mazeBoard"].followHint(staticTexts["playInstructions"].label, velocity: velocity) else { return moves }
+            try Swipe(hint: staticTexts["playInstructions"].label).perform(on: mazeBoard, velocity: velocity)
         }
         XCTAssertTrue(completed(), "Maze did not finish in 80 hinted moves")
         return 80
     }
 
     /// A solved board can briefly hide its controls while the award is visible.
-    @MainActor
-    @discardableResult
     func waitForMazeAdvanceAfterCompletion(from title: String) -> Bool {
-        guard otherElements["perfectSolveAward"].exists || mazeIsFullyPainted else { return false }
+        guard completedMaze else { return false }
         let nextLevel = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let heading = self.staticTexts["levelTitle"]
-            return heading.exists && heading.label != title
+            self.levelTitle.exists && self.levelTitle.label != title
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [nextLevel], timeout: 8), .completed)
-        return true
-    }
-}
-
-extension XCUIElement {
-    @MainActor
-    @discardableResult
-    func followHint(_ instruction: String, velocity: XCUIGestureVelocity = .fast) -> Bool {
-        switch instruction {
-        case "Swipe up": swipeUp(velocity: velocity)
-        case "Swipe down": swipeDown(velocity: velocity)
-        case "Swipe left": swipeLeft(velocity: velocity)
-        case "Swipe right": swipeRight(velocity: velocity)
-        default: XCTFail("Missing hint: \(instruction)"); return false
-        }
         return true
     }
 }

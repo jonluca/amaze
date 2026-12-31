@@ -4,6 +4,7 @@ import MarketplaceKit
 import StoreKit
 
 struct AdConfiguration {
+    static let retryDelay: TimeInterval = 30
     let rewardedUnitID: String
     let interstitialUnitID: String
 

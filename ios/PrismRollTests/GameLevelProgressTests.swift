@@ -29,9 +29,8 @@ final class GameLevelProgressTests: XCTestCase {
     func testNonoptimalSolveGetsCheckmarkAndReplayCanEarnCrown() async throws {
         let store = try makeGameStore()
         let first = try XCTUnwrap(store.run.hintDirection)
-        let reverse = first.opposite
         store.move(first)
-        store.move(reverse)
+        store.move(first.opposite)
         store.move(first)
         let hintReady = await store.prepareOptimalHint()
         XCTAssertTrue(hintReady)
@@ -71,8 +70,7 @@ final class GameLevelProgressTests: XCTestCase {
         let proof = AsyncStream<MazeOptimality.Result>.makeStream()
         defer { proof.continuation.finish() }
         let store = makeVerifyingStore(defaults) { _ in
-            for await result in proof.stream { return result }
-            return .undetermined
+            await proof.stream.first { _ in true } ?? .undetermined
         }
         store.switchMode(.challenge) // Exercise a mode without bundled minimum counts.
         let crowned = expectation(description: "Delayed proof crowns the original level")
@@ -97,8 +95,7 @@ final class GameLevelProgressTests: XCTestCase {
         let proof = AsyncStream<MazeOptimality.Result>.makeStream()
         defer { proof.continuation.finish() }
         let store = makeVerifyingStore(try makeGameDefaults()) { _ in
-            for await result in proof.stream { return result }
-            return .undetermined
+            await proof.stream.first { _ in true } ?? .undetermined
         }
         store.switchMode(.timed)
         try completeMaze(store)
@@ -118,18 +115,7 @@ final class GameLevelProgressTests: XCTestCase {
         cancelled.expectedFulfillmentCount = 2
         weak var releasedStore: GameStore?
         do {
-            let store = makeVerifyingStore(try makeGameDefaults()) { _ in
-                // Each proof owns its wait; cancelling one must not finish the other.
-                let proof = AsyncStream<MazeOptimality.Result>.makeStream()
-                defer { proof.continuation.finish() }
-                started.fulfill()
-                return await withTaskCancellationHandler {
-                    for await result in proof.stream { return result }
-                    return .undetermined
-                } onCancel: {
-                    cancelled.fulfill()
-                }
-            }
+            let store = makeSuspendedStore(try makeGameDefaults(), started: started, cancelled: cancelled)
             store.switchMode(.challenge)
             try completeMaze(store)
             XCTAssertTrue(store.advanceCompletedLevel(for: store.runID))
@@ -144,22 +130,16 @@ final class GameLevelProgressTests: XCTestCase {
     func testPendingCrownResumesAfterAdvancingAndRestoringStore() async throws {
         let defaults = try makeGameDefaults()
         let started = expectation(description: "Original proof started")
-        let proof = AsyncStream<MazeOptimality.Result>.makeStream()
-        defer { proof.continuation.finish() }
         let originalMoves: Int
         weak var released: GameStore?
         do {
-            let original = makeVerifyingStore(defaults) { _ in
-                started.fulfill()
-                for await result in proof.stream { return result }
-                return .undetermined
-            }
+            let original = makeSuspendedStore(defaults, started: started)
             original.switchMode(.challenge)
             try completeMaze(original)
             originalMoves = original.run.moves
             XCTAssertTrue(original.advanceCompletedLevel(for: original.runID))
             await fulfillment(of: [started], timeout: 5)
-            XCTAssertEqual(try snapshot(defaults).pendingCompletions?.count, 1)
+            XCTAssertEqual(try savedSnapshot(defaults).pendingCompletions?.count, 1)
             released = original
         }
         XCTAssertNil(released)
@@ -179,7 +159,7 @@ final class GameLevelProgressTests: XCTestCase {
         XCTAssertEqual(restored.run.level.number, 2)
         XCTAssertEqual(restored.run.moves, 0)
         XCTAssertNil(restored.completedRunOptimalityIfReady(for: restored.runID))
-        XCTAssertNil(try snapshot(defaults).pendingCompletions)
+        XCTAssertNil(try savedSnapshot(defaults).pendingCompletions)
         XCTAssertEqual(restored.progress.points, 50)
     }
 
@@ -191,7 +171,7 @@ final class GameLevelProgressTests: XCTestCase {
             try completeMaze(original)
             let failed = await original.completedRunOptimality(for: original.runID)
             XCTAssertEqual(failed, .undetermined)
-            XCTAssertEqual(try snapshot(defaults).pendingCompletions?.count, 1)
+            XCTAssertEqual(try savedSnapshot(defaults).pendingCompletions?.count, 1)
         }
 
         let resumed = expectation(description: "Only one resumed verification runs")
@@ -205,7 +185,7 @@ final class GameLevelProgressTests: XCTestCase {
         XCTAssertEqual(result, .optimal)
         XCTAssertEqual(restored.completedRunOptimalityIfReady(for: restored.runID), .optimal)
         XCTAssertTrue(restored.progress.hasOptimalCompletion(number: 1, mode: .challenge))
-        XCTAssertNil(try snapshot(defaults).pendingCompletions)
+        XCTAssertNil(try savedSnapshot(defaults).pendingCompletions)
     }
 
     func testLeavingSpecialSessionCancelsItsUnsavedProof() async throws {
@@ -213,37 +193,27 @@ final class GameLevelProgressTests: XCTestCase {
             let defaults = try makeGameDefaults()
             let started = expectation(description: "Special proof started")
             let cancelled = expectation(description: "Special proof cancelled on navigation")
-            let proof = AsyncStream<MazeOptimality.Result>.makeStream()
-            defer { proof.continuation.finish() }
-            let store = makeVerifyingStore(defaults) { _ in
-                started.fulfill()
-                return await withTaskCancellationHandler {
-                    for await result in proof.stream { return result }
-                    return .undetermined
-                } onCancel: {
-                    cancelled.fulfill()
-                }
-            }
+            let store = makeSuspendedStore(defaults, started: started, cancelled: cancelled)
             if daily { store.openDaily() }
-            else { store.openDuel(seed: 1, id: "cancel-proof") }
+            else { store.openDuel(seed: 1) }
             try completeMaze(store)
             await fulfillment(of: [started], timeout: 5)
             store.endSpecialSession()
             await fulfillment(of: [cancelled], timeout: 5)
-            XCTAssertNil(try snapshot(defaults).pendingCompletions)
+            XCTAssertNil(try savedSnapshot(defaults).pendingCompletions)
             XCTAssertFalse(store.progress.hasOptimalCompletion(number: 1, mode: .endless))
         }
     }
 
     func testSpecialMazesAndSkippedLevelsDoNotEarnCatalogRecords() async throws {
         let store = try makeGameStore()
-        store.openDuel(seed: 1, id: "catalog-test")
+        store.openDuel(seed: 1)
         try completeMaze(store)
         _ = await store.completedRunOptimality(for: store.runID)
         XCTAssertFalse(store.progress.hasCompleted(number: 1, mode: .endless))
         XCTAssertNil(store.progress.bestMoves(number: 1, mode: .endless))
         store.endSpecialSession()
-        store.applyReward(try XCTUnwrap(store.rewardRequest(.skip)))
+        try XCTUnwrap(store.rewardHandler(for: .skip))(.video)
         XCTAssertEqual(store.run.level.number, 2)
         XCTAssertFalse(store.progress.hasCompleted(number: 1, mode: .endless))
         XCTAssertFalse(store.progress.hasOptimalCompletion(number: 1, mode: .endless))
@@ -256,9 +226,7 @@ final class GameLevelProgressTests: XCTestCase {
         progress.points = 987
         progress.ownedSkinIDs.append("mint")
         let canonical = MazeLevel.generate(number: 10, mode: .endless)
-        let old = MazeLevel(number: 10, mode: .endless, width: 2, height: 1,
-                            openCells: [GridCell(row: 0, column: 0), GridCell(row: 0, column: 1)],
-                            start: GridCell(row: 0, column: 0), solution: [.right], moveLimit: nil)
+        let old = legacyLevel(10, mode: .endless)
         var matching = MazeRun(level: .generate(number: 1, mode: .challenge))
         matching.move(try XCTUnwrap(matching.hintDirection))
         let snapshot = GameSnapshot(progress: progress, runs: ["endless": MazeRun(level: old), "challenge": matching],
@@ -278,9 +246,7 @@ final class GameLevelProgressTests: XCTestCase {
     func testLegacyTimeRushGridRefreshesWholeCourseAndRetainsEarnedTime() throws {
         let defaults = try makeGameDefaults()
         let course = TimeRushCourse.generate(number: 1)
-        let wrong = MazeLevel(number: 1, mode: .timed, width: 2, height: 1,
-                             openCells: [GridCell(row: 0, column: 0), GridCell(row: 0, column: 1)],
-                             start: GridCell(row: 0, column: 0), solution: [.right], moveLimit: nil)
+        let wrong = legacyLevel(1, mode: .timed)
         var levels = course.levels
         levels[2] = wrong
         let session = TimeRushSession(course: TimeRushCourse(number: 1, levels: levels, timeLimit: course.timeLimit), stageIndex: 2)
@@ -299,9 +265,7 @@ final class GameLevelProgressTests: XCTestCase {
 
     func testLegacyLimitedMovesRefreshKeepsEarnedExtraMoves() throws {
         let defaults = try makeGameDefaults()
-        let wrong = MazeLevel(number: 1, mode: .challenge, width: 2, height: 1,
-                             openCells: [GridCell(row: 0, column: 0), GridCell(row: 0, column: 1)],
-                             start: GridCell(row: 0, column: 0), solution: [.right], moveLimit: 3)
+        let wrong = legacyLevel(1, mode: .challenge, moveLimit: 3)
         var saved = MazeRun(level: wrong)
         saved.grantExtraMoves(count: 6)
         let snapshot = GameSnapshot(progress: ProgressData(), runs: ["challenge": saved], clocks: [:],
@@ -312,15 +276,32 @@ final class GameLevelProgressTests: XCTestCase {
         XCTAssertEqual(store.run.extraMovesGranted, 6)
     }
 
+    private func legacyLevel(_ number: Int, mode: GameMode, moveLimit: Int? = nil) -> MazeLevel {
+        let start = GridCell(row: 0, column: 0)
+        return MazeLevel(number: number, mode: mode, width: 2, height: 1, openCells: [start, GridCell(row: 0, column: 1)],
+                         start: start, solution: [.right], moveLimit: moveLimit)
+    }
+
+    private func makeSuspendedStore(_ defaults: UserDefaults, started: XCTestExpectation,
+                                    cancelled: XCTestExpectation? = nil) -> GameStore {
+        makeVerifyingStore(defaults) { _ in
+            // Each proof owns its wait so cancelling one cannot finish another.
+            let proof = AsyncStream<MazeOptimality.Result>.makeStream()
+            defer { proof.continuation.finish() }
+            started.fulfill()
+            return await withTaskCancellationHandler {
+                await proof.stream.first { _ in true } ?? .undetermined
+            } onCancel: {
+                cancelled?.fulfill()
+            }
+        }
+    }
+
     private func makeVerifyingStore(_ defaults: UserDefaults, verifier: @escaping @Sendable (MazeRun) async -> MazeOptimality.Result) -> GameStore {
         let store = GameStore(defaults: defaults, uptime: { 0 }, completionVerifier: verifier)
         store.setHaptics(false)
         store.setSound(false)
         return store
-    }
-
-    private func snapshot(_ defaults: UserDefaults) throws -> GameSnapshot {
-        try JSONDecoder().decode(GameSnapshot.self, from: XCTUnwrap(defaults.data(forKey: "prism.snapshot.v2")))
     }
 }
 #endif

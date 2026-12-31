@@ -119,6 +119,29 @@ final class MazeStateCacheConcurrencyTests: XCTestCase {
         await assertInteractivePriority(upgradeExistingRequest: true)
     }
 
+    func testBundledProofResolvesQueuedSuffixWhileBothWorkersAreBusy() async throws {
+        let workers = ControlledWorkers()
+        let cache = MazeMinimumMoveCache(solver: { level, _, _ in workers.solve(number: level.number) })
+        let a = line(number: 2), b = line(number: 3)
+        let first = Task { await cache.minimumMoves(for: a) }
+        let second = Task { await cache.minimumMoves(for: b) }
+        defer { first.cancel(); second.cancel(); workers.releaseAll() }
+        await fulfillment(of: [workers.firstTwoStarted], timeout: 5)
+
+        let level = MazeLevel.generate(number: 1, mode: .endless)
+        let route = try XCTUnwrap(MazePerfectMoveCatalog.optimalRoute(for: level))
+        var run = MazeRun(level: level)
+        run.move(try XCTUnwrap(route.first))
+        let queued = Task { await cache.solution(for: level, position: run.position, painted: run.painted) }
+        defer { queued.cancel() }
+        guard await waitForWaiters(3, in: cache) else { return }
+        _ = await cache.solution(for: level, position: level.start, painted: [level.start])
+        guard await waitForWaiters(2, in: cache) else { return }
+        let suffix = await queued.value
+        XCTAssertEqual(suffix, Array(route.dropFirst()))
+        XCTAssertEqual(workers.callCount, 2)
+    }
+
     private func assertInteractivePriority(upgradeExistingRequest: Bool) async {
         let workers = ControlledWorkers()
         let cache = MazeMinimumMoveCache(solver: { level, _, _ in workers.solve(number: level.number) })
@@ -147,7 +170,7 @@ final class MazeStateCacheConcurrencyTests: XCTestCase {
         XCTAssertEqual(workers.startedNumbers.last, 4, "Live hints must precede queued historical target proofs")
         workers.releaseAll()
         let interactiveResult = await interactive.value
-        XCTAssertEqual(interactiveResult, .optimal(moves: 1, route: [.right]))
+        XCTAssertEqual(interactiveResult, [.right])
         _ = await first.value
         _ = await second.value
         _ = await background.value
@@ -222,7 +245,7 @@ final class MazeStateCacheConcurrencyTests: XCTestCase {
             while !allReleased, !released.contains(number) { condition.wait() }
             active -= 1
             condition.unlock()
-            return Task.isCancelled ? .cancelled : .optimal(moves: 1, route: [.right])
+            return Task.isCancelled ? .cancelled : .optimal([.right])
         }
 
         func release(number: Int) {
@@ -260,7 +283,7 @@ final class MazeStateCacheConcurrencyTests: XCTestCase {
             condition.lock()
             while !released { condition.wait() }
             condition.unlock()
-            return Task.isCancelled ? .cancelled : .optimal(moves: 1, route: [.right])
+            return Task.isCancelled ? .cancelled : .optimal([.right])
         }
 
         func release() {
@@ -288,7 +311,7 @@ final class MazeStateCacheConcurrencyTests: XCTestCase {
             calls += 1
             let firstCall = calls == 1
             lock.unlock()
-            guard firstCall else { return .optimal(moves: 1, route: [.right]) }
+            guard firstCall else { return .optimal([.right]) }
             started.fulfill()
             // Stand in for synchronous native search polling its interruption
             // callback. No timed sleep controls whether cancellation succeeds.

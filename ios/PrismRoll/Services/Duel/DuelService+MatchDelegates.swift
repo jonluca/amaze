@@ -13,7 +13,7 @@ extension DuelService: GKMatchDelegate {
         guard state == .disconnected else { return }
         let playerID = player.gamePlayerID
         let identity = ObjectIdentifier(match)
-        DispatchQueue.main.async { [weak self] in self?.peerDisconnected(id: playerID, matchIdentity: identity) }
+        DispatchQueue.main.async { [weak self] in self?.connectionFailed(matchIdentity: identity, peer: playerID) }
     }
 
     nonisolated func match(_ match: GKMatch, didFailWithError error: Error?) {

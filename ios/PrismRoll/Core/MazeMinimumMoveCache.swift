@@ -1,71 +1,62 @@
 import Foundation
 
-/// Shares exact state proofs without occupying the actor during native search.
-/// A shortest route's every suffix is also shortest for its resulting paint state.
+/// A shortest route is also a proof for every state along the way.
 actor MazeMinimumMoveCache {
     static let shared = MazeMinimumMoveCache()
+    private typealias Route = [MoveDirection]
+    private typealias Waiter = CheckedContinuation<Route?, Never>
 
-    private struct Grid: Hashable, Sendable {
+    private struct Grid: Equatable {
         let width: Int
         let height: Int
-        let openCells: Set<GridCell>
+        let open: SIMD4<UInt64>
+    }
 
-        init(_ level: MazeLevel) {
-            width = level.width
-            height = level.height
-            openCells = level.openCells
+    private struct Key: Equatable {
+        let grid: Grid
+        let state: MazeRouteState
+
+        init?(_ level: MazeLevel, _ position: GridCell, _ painted: Set<GridCell>) {
+            guard let open = MazeRouteState.mask(for: level.openCells, width: level.width, height: level.height),
+                  let state = MazeRouteState(position: position, painted: painted) else { return nil }
+            grid = Grid(width: level.width, height: level.height, open: open)
+            self.state = state
         }
     }
 
-    private struct Key: Hashable, Sendable {
-        let grid: Grid
-        let position: GridCell
-        let painted: Set<GridCell>
-    }
-
     private struct Proof {
-        // ArraySlice shares storage with the original proof, avoiding quadratic
-        // route copies when recording every suffix.
-        let bufferID: UUID
-        let bufferCount: Int
-        let route: ArraySlice<MoveDirection>
+        let route: [MoveDirection]
+        let offsets: [MazeRouteState: Int]
 
-        var result: MazeNativeOptimizer.Result {
-            .optimal(moves: route.count, route: Array(route))
+        func solution(at state: MazeRouteState) -> Route? {
+            guard let index = offsets[state] else { return nil }
+            return Array(route[index...])
         }
     }
 
     private struct Entry {
         let grid: Grid
-        var states: [MazeRouteState: Proof] = [:]
-        var order: [MazeRouteState] = []
-        var proofOrder: [UUID] = []
+        var proofs: [Proof] = []
     }
 
-    private struct Work {
-        let id: UUID
+    private struct Job {
+        enum Phase: Equatable {
+            case background, interactive
+            case running(Task<Void, Never>)
+        }
+
+        let id = UUID()
+        let key: Key
         let level: MazeLevel
-        var isInteractive: Bool
-        var task: Task<Void, Never>?
-        var waiters: [UUID: CheckedContinuation<MazeNativeOptimizer.Result?, Never>]
+        var phase = Phase.background
+        var waiters: [UUID: Waiter] = [:]
     }
 
     private var entries: [Entry] = []
-    private var pending: [Key: Work] = [:]
-    private var queue: [Key] = []
-    // A cancelled native solve occupies its slot until its callback actually
-    // returns. Rapid swipes must not create overlapping abandoned solvers.
-    private var runningWorkIDs: Set<UUID> = []
-    private let workerLimit = 2
+    private var jobs: [Job] = []
+    private var running = 0
     private let useBundledRoutes: Bool
     private let solver: @Sendable (MazeLevel, GridCell, Set<GridCell>) -> MazeNativeOptimizer.Result
-    private let capacity = 32
-    // Bound paint-set storage as well as grid count. Long routes still retain
-    // their initial proof; only the first 256 suffix states are pre-indexed.
-    private let stateCapacity = 512
-    // Count entire retained route buffers, including the prefixes held alive by
-    // ArraySlice. This accommodates even one maximum-size native proof.
-    private let routeStorageCapacity = 65_536
 
     init(
         useBundledRoutes: Bool = true,
@@ -79,218 +70,136 @@ actor MazeMinimumMoveCache {
         self.solver = solver
     }
 
-    var pendingRequestCount: Int {
-        pending.values.reduce(0) { $0 + $1.waiters.count }
-    }
+    var pendingRequestCount: Int { jobs.reduce(0) { $0 + $1.waiters.count } }
 
     func minimumMoves(for level: MazeLevel) async -> Int? {
         guard !Task.isCancelled else { return nil }
-        if let minimum = MazePerfectMoveCatalog.minimumMoves(for: level) {
-            return Task.isCancelled ? nil : minimum
-        }
-        guard case let .optimal(moves, _) = await request(
-            for: level, position: level.start, painted: [level.start], isInteractive: false
-        ) else { return nil }
-        return moves
+        if let moves = MazePerfectMoveCatalog.minimumMoves(for: level) { return moves }
+        return await request(level, level.start, [level.start], interactive: false)?.count
     }
 
     func cachedMinimumMoves(for level: MazeLevel) -> Int? {
-        if let minimum = MazePerfectMoveCatalog.minimumMoves(for: level) { return minimum }
-        guard case let .optimal(moves, _) = cachedSolution(
-            for: level, position: level.start, painted: [level.start]
-        ) else { return nil }
-        return moves
+        MazePerfectMoveCatalog.minimumMoves(for: level)
+            ?? cachedSolution(for: level, position: level.start, painted: [level.start])?.count
     }
 
     func cachedSolution(
         for level: MazeLevel, position: GridCell, painted: Set<GridCell>
-    ) -> MazeNativeOptimizer.Result? {
-        lookup(Key(grid: Grid(level), position: position, painted: painted))
+    ) -> [MoveDirection]? {
+        Key(level, position, painted).flatMap(lookup)
     }
 
     func solution(
         for level: MazeLevel, position: GridCell, painted: Set<GridCell>
-    ) async -> MazeNativeOptimizer.Result? {
-        await request(for: level, position: position, painted: painted, isInteractive: true)
+    ) async -> [MoveDirection]? {
+        await request(level, position, painted, interactive: true)
     }
 
     private func request(
-        for level: MazeLevel, position: GridCell, painted: Set<GridCell>, isInteractive: Bool
-    ) async -> MazeNativeOptimizer.Result? {
-        guard !Task.isCancelled else { return nil }
-        let key = Key(grid: Grid(level), position: position, painted: painted)
-        if let result = lookup(key) { return Task.isCancelled ? nil : result }
-        // A return to the starting stop after a detour can have a shorter
-        // completion. Only the untouched state matches the offline proof.
-        if useBundledRoutes, position == level.start, painted.count == 1, painted.contains(position),
-           let opening = MazePerfectMoveCatalog.openingProof(for: level) {
-            guard !Task.isCancelled else { return nil }
-            remember(grid: key.grid, route: opening.route, states: opening.states)
-            return Task.isCancelled ? nil : .optimal(moves: opening.route.count, route: opening.route)
+        _ level: MazeLevel, _ position: GridCell, _ painted: Set<GridCell>, interactive: Bool
+    ) async -> Route? {
+        guard !Task.isCancelled, let key = Key(level, position, painted) else { return nil }
+        if let cached = lookup(key) { return Task.isCancelled ? nil : cached }
+        if useBundledRoutes, position == level.start, painted == [position],
+           let opening = MazePerfectMoveCatalog.openingProof(for: level), !Task.isCancelled {
+            remember(key.grid, route: opening.route, states: opening.states)
+            return opening.route
         }
+
         let waiter = UUID()
         let result = await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<MazeNativeOptimizer.Result?, Never>) in
-                guard !Task.isCancelled else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                if var work = pending[key] {
-                    work.waiters[waiter] = continuation
-                    let promote = isInteractive && !work.isInteractive && work.task == nil
-                    work.isInteractive = work.isInteractive || isInteractive
-                    pending[key] = work
-                    if promote {
-                        queue.removeAll { $0 == key }
-                        enqueue(key, isInteractive: true)
-                    }
-                    return
-                }
-                let workID = UUID()
-                pending[key] = Work(id: workID, level: level, isInteractive: isInteractive,
-                                    waiters: [waiter: continuation])
-                enqueue(key, isInteractive: isInteractive)
+            await withCheckedContinuation { (continuation: Waiter) in
+                guard !Task.isCancelled else { return continuation.resume(returning: nil) }
+                let index = jobs.firstIndex { $0.key == key } ?? jobs.count
+                if index == jobs.count { jobs.append(Job(key: key, level: level)) }
+                jobs[index].waiters[waiter] = continuation
+                if interactive, jobs[index].phase == .background { jobs[index].phase = .interactive }
                 startAvailableWork()
             }
         } onCancel: {
             Task { await self.cancel(key: key, waiter: waiter) }
         }
-        // Completion and onCancel may race for the actor. The requesting task
-        // still observes cancellation even when completion resumed it first.
+        // Completion and cancellation can race for the actor.
         return Task.isCancelled ? nil : result
     }
 
-    private func enqueue(_ key: Key, isInteractive: Bool) {
-        if isInteractive,
-           let index = queue.firstIndex(where: { pending[$0]?.isInteractive == false }) {
-            queue.insert(key, at: index)
-        } else {
-            queue.append(key)
-        }
-    }
-
     private func startAvailableWork() {
-        var index = 0
-        while index < queue.count {
-            let key = queue[index]
-            guard var work = pending[key] else {
-                queue.remove(at: index)
-                continue
-            }
-            // A preceding proof may have indexed this queued state as a suffix.
-            // Fulfil those waiters even while unrelated native jobs fill both slots.
-            if let cached = lookup(key) {
-                queue.remove(at: index)
-                pending.removeValue(forKey: key)
-                for continuation in work.waiters.values { continuation.resume(returning: cached) }
-                continue
-            }
-            guard runningWorkIDs.count < workerLimit else {
-                index += 1
-                continue
-            }
-            queue.remove(at: index)
-            let workID = work.id
-            let level = work.level
-            let solver = solver
-            runningWorkIDs.insert(workID)
-            work.task = Task.detached(priority: .userInitiated) { [weak self] in
-                let result = solver(level, key.position, key.painted)
-                await self?.finish(key: key, workID: workID, result: result)
-            }
-            pending[key] = work
+        while running < 2 {
+            let next = jobs.firstIndex { $0.phase == .interactive } ?? jobs.firstIndex { $0.phase == .background }
+            guard let index = next else { return }
+            let job = jobs[index]
+            running += 1
+            jobs[index].phase = .running(Task.detached(priority: .userInitiated) {
+                [solver, state = job.key.state, level = job.level, id = job.id] in
+                let result = solver(level, state.position, MazeRouteState.cells(in: state.painted))
+                await self.finish(id: id, result: result)
+            })
         }
-    }
-
-    private func lookup(_ key: Key) -> MazeNativeOptimizer.Result? {
-        guard let index = entries.lastIndex(where: { $0.grid == key.grid }),
-              let state = MazeRouteState(position: key.position, painted: key.painted),
-              let proof = entries[index].states[state] else { return nil }
-        if index == entries.count - 1, entries[index].proofOrder.last == proof.bufferID {
-            return proof.result
-        }
-        var entry = entries.remove(at: index)
-        if let proofIndex = entry.proofOrder.firstIndex(of: proof.bufferID) {
-            entry.proofOrder.remove(at: proofIndex)
-            entry.proofOrder.append(proof.bufferID)
-        }
-        entries.append(entry)
-        return proof.result
-    }
-
-    private func finish(key: Key, workID: UUID, result: MazeNativeOptimizer.Result) {
-        guard runningWorkIDs.remove(workID) != nil else { return }
-        defer { startAvailableWork() }
-        guard let work = pending[key], work.id == workID else { return }
-        pending.removeValue(forKey: key)
-        var proven: MazeNativeOptimizer.Result?
-        if case let .optimal(_, route) = result {
-            if var state = MazeRouteState(position: key.position, painted: key.painted),
-               let open = MazeRouteState.mask(for: key.grid.openCells) {
-                var states = [state]
-                states.reserveCapacity(min(256, route.count) + 1)
-                for direction in route.prefix(256) {
-                    guard state.advance(direction, in: open) else { break }
-                    states.append(state)
-                }
-                remember(grid: key.grid, route: route, states: states)
-            }
-            proven = result
-        }
-        for continuation in work.waiters.values { continuation.resume(returning: proven) }
     }
 
     private func cancel(key: Key, waiter: UUID) {
-        guard var work = pending[key], let continuation = work.waiters.removeValue(forKey: waiter) else { return }
-        if work.waiters.isEmpty {
-            pending.removeValue(forKey: key)
-            work.task?.cancel()
-            queue.removeAll { $0 == key }
-        } else {
-            pending[key] = work
-        }
+        guard let index = jobs.firstIndex(where: { $0.key == key }),
+              let continuation = jobs[index].waiters.removeValue(forKey: waiter) else { return }
         continuation.resume(returning: nil)
+        guard jobs[index].waiters.isEmpty else { return }
+        // Cancelled native work holds its slot until it actually returns.
+        if case let .running(task) = jobs.remove(at: index).phase { task.cancel() }
     }
 
-    private func remember(grid: Grid, route: [MoveDirection], states: [MazeRouteState]) {
-        let existing = entries.lastIndex(where: { $0.grid == grid })
-        var entry = existing.map { entries.remove(at: $0) } ?? Entry(grid: grid)
-        let proofID = UUID()
-        entry.proofOrder.append(proofID)
-        let count = min(stateCapacity, entry.states.count + states.count)
-        entry.states.reserveCapacity(count)
-        entry.order.reserveCapacity(count)
-        for (offset, state) in states.prefix(257).enumerated() {
-            let proof = Proof(bufferID: proofID, bufferCount: route.count, route: route[offset...])
-            if entry.states.updateValue(proof, forKey: state) == nil {
-                if entry.order.count == stateCapacity {
-                    entry.states.removeValue(forKey: entry.order.removeFirst())
-                }
-                entry.order.append(state)
-            }
+    private func finish(id: UUID, result: MazeNativeOptimizer.Result) {
+        running -= 1
+        defer { startAvailableWork() }
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        let job = jobs.remove(at: index)
+        guard case let .optimal(route) = result else {
+            for waiter in job.waiters.values { waiter.resume(returning: nil) }
+            return
         }
-        if entry.proofOrder.count > 1 { trimProofStorage(&entry) }
-        if entries.count == capacity { entries.removeFirst() }
+        var state = job.key.state
+        var states = [state]
+        for direction in route.prefix(256) {
+            guard state.advance(direction, in: job.key.grid.open) else { break }
+            states.append(state)
+        }
+        remember(job.key.grid, route: route, states: states)
+        for waiter in job.waiters.values { waiter.resume(returning: route) }
+    }
+
+    private func lookup(_ key: Key) -> Route? {
+        guard let index = entries.lastIndex(where: { $0.grid == key.grid }) else { return nil }
+        for i in entries[index].proofs.indices.reversed() {
+            guard let result = entries[index].proofs[i].solution(at: key.state) else { continue }
+            var entry = entries.remove(at: index)
+            entry.proofs.append(entry.proofs.remove(at: i))
+            entries.append(entry)
+            return result
+        }
+        return nil
+    }
+
+    private func remember(_ grid: Grid, route: [MoveDirection], states: [MazeRouteState]) {
+        var offsets = [MazeRouteState: Int](minimumCapacity: states.count)
+        for (index, state) in states.enumerated() { offsets[state] = index }
+        let proof = Proof(route: route, offsets: offsets)
+        let index = entries.lastIndex { $0.grid == grid }
+        var entry = index.map { entries.remove(at: $0) } ?? Entry(grid: grid)
+        entry.proofs.append(proof)
+        // Evict entire proofs, so retained storage is exactly the sum of their routes.
+        var count = entry.proofs.reduce(0) { $0 + $1.offsets.count }
+        var moves = entry.proofs.reduce(0) { $0 + $1.route.count }
+        while count > 512 || moves > 65_536 {
+            let old = entry.proofs.removeFirst()
+            count -= old.offsets.count
+            moves -= old.route.count
+        }
+        if entries.count == 32 { entries.removeFirst() }
         entries.append(entry)
-    }
 
-    private func trimProofStorage(_ entry: inout Entry) {
-        var buffers: [UUID: Int] = [:]
-        for proof in entry.states.values { buffers[proof.bufferID] = proof.bufferCount }
-        entry.proofOrder.removeAll { buffers[$0] == nil }
-        var retained = buffers.values.reduce(0, +)
-        while retained > routeStorageCapacity, entry.proofOrder.count > 1 {
-            let discarded = entry.proofOrder.removeFirst()
-            retained -= buffers.removeValue(forKey: discarded) ?? 0
-            entry.states = entry.states.filter { $0.value.bufferID != discarded }
-        }
-        entry.order.removeAll { entry.states[$0] == nil }
-    }
-
-    deinit {
-        for work in pending.values {
-            work.task?.cancel()
-            for continuation in work.waiters.values { continuation.resume(returning: nil) }
+        // A newly proved suffix can satisfy a queued request without a worker.
+        for i in jobs.indices.reversed() where jobs[i].key.grid == grid {
+            if case .running = jobs[i].phase { continue }
+            guard let suffix = proof.solution(at: jobs[i].key.state) else { continue }
+            for waiter in jobs.remove(at: i).waiters.values { waiter.resume(returning: suffix) }
         }
     }
 }

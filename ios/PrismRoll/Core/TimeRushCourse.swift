@@ -23,11 +23,10 @@ struct TimeRushCourse: Codable, Equatable, Sendable {
             var level = MazeLevel.generate(
                 number: seedBase + stage + 1, mode: .timed, difficultyNumber: difficultyNumber
             )
-            if stages.contains(where: { $0.openCells == level.openCells }) {
-                // Eight asymmetric orientations cannot be exhausted by four stages.
-                let board = (0..<8).lazy.map {
-                    MazeFallbackLayouts.make(size: level.width, orientation: $0)
-                }.first { board in !stages.contains { $0.openCells == board.cells } }!
+            // Eight asymmetric orientations cannot be exhausted by four stages.
+            for orientation in 0..<8 {
+                guard stages.contains(where: { $0.openCells == level.openCells }) else { break }
+                let board = MazeFallbackLayouts.make(size: level.width, orientation: orientation)
                 level = MazeLevel(number: number, mode: .timed, width: level.width, height: level.height,
                     openCells: board.cells, start: board.start, solution: board.route, moveLimit: nil)
             }
@@ -44,44 +43,25 @@ struct TimeRushCourse: Codable, Equatable, Sendable {
     }
 
     private static func paced(number: Int, levels: [MazeLevel]) -> TimeRushCourse {
-        let limit = currentTimeLimit(number: number, levels: levels)
+        // Replay the game rules to honor move limits and blocked swipes on saved courses.
+        // Preserve the order of per-swipe additions before rounding to five seconds.
+        let paintSeconds = 0.50 - min(0.15, Double(max(1, number) - 1) * 0.0075)
+        var seconds = Double(levels.count) // One second to read each new board.
+        for level in levels {
+            var run = MazeRun(level: level)
+            for direction in level.solution {
+                guard !run.isComplete, !run.isFailed else { break }
+                let before = run.painted.count
+                guard !run.move(direction, recomputeFallbackHint: false).isEmpty else { continue }
+                seconds += run.painted.count > before ? paintSeconds : 0.16
+            }
+        }
+        let limit = max(5, ceil(seconds / 5) * 5)
         let updated = levels.map { level in
             MazeLevel(number: number, mode: level.mode, width: level.width, height: level.height,
                 openCells: level.openCells, start: level.start, solution: level.solution,
                 moveLimit: level.moveLimit, timeLimit: limit, coinCells: level.coinCells)
         }
         return TimeRushCourse(number: number, levels: updated, timeLimit: limit)
-    }
-
-    private static func currentTimeLimit(number: Int, levels: [MazeLevel]) -> Double {
-        // Stored routes guarantee coverage, but their detours are not optimal.
-        // Allow thinking time for new paint and only execution time for returns.
-        // Later rounds tighten the new-paint pace from 0.50 to 0.35 seconds.
-        let paintMoveSeconds = 0.50 - min(0.15, Double(max(1, number) - 1) * 0.0075)
-        var seconds = Double(levels.count) // One second to read each new board.
-        for level in levels {
-            // A clock calculation needs paint changes, not a run's hint history.
-            // Preserve the order of additions because the result rounds up.
-            guard level.moveLimit == nil, level.openCells.contains(level.start),
-                  let open = MazeRouteState.mask(for: level.openCells, width: level.width, height: level.height),
-                  var state = MazeRouteState(position: level.start, painted: [level.start]) else {
-                // Older saved courses may use dimensions or rules outside the current generator.
-                var run = MazeRun(level: level)
-                for direction in level.solution {
-                    guard !run.isComplete, !run.isFailed else { break }
-                    let before = run.painted.count
-                    guard !run.move(direction, recomputeFallbackHint: false).isEmpty else { continue }
-                    seconds += run.painted.count > before ? paintMoveSeconds : 0.16
-                }
-                continue
-            }
-            for direction in level.solution {
-                guard state.painted != open else { break }
-                let before = state.painted
-                guard state.advance(direction, in: open) else { continue }
-                seconds += state.painted != before ? paintMoveSeconds : 0.16
-            }
-        }
-        return max(5, ceil(seconds / 5) * 5)
     }
 }

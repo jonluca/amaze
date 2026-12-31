@@ -5,25 +5,22 @@ struct GameCenterReportLedger: Codable, Equatable {
     private(set) var lastPlayerID: String?
     private(set) var lastObservedSnapshot: GameCenterProgressSnapshot?
 
-    mutating func activate(playerID: String, snapshot: GameCenterProgressSnapshot) {
-        if accounts.isEmpty {
-            // The first player on this installation adopts existing solo progress.
-            accounts[playerID] = GameCenterAccountProgress(progress: snapshot)
-        } else if accounts[playerID] == nil {
-            accounts[playerID] = GameCenterAccountProgress()
-        } else if lastPlayerID == playerID {
-            observe(snapshot, playerID: playerID, allowBanners: false)
+    mutating func activate(playerID: String, snapshot: GameCenterProgressSnapshot, allowBanners: Bool = false) {
+        if lastPlayerID == playerID, accounts[playerID] != nil {
+            observe(snapshot, playerID: playerID, allowBanners: allowBanners)
             return
         }
-        // A different player starts earning at today's local baseline. Returning
-        // to an old account does not copy progress earned under the other one.
+        // Only the first player adopts existing solo progress. Other accounts
+        // start earning from today's baseline, including on a return visit.
+        if accounts[playerID] == nil {
+            accounts[playerID] = GameCenterAccountProgress(progress: accounts.isEmpty ? snapshot : .empty)
+        }
         lastPlayerID = playerID
         lastObservedSnapshot = snapshot
     }
 
     mutating func observe(_ snapshot: GameCenterProgressSnapshot, playerID: String, allowBanners: Bool) {
-        guard lastPlayerID == playerID, var account = accounts[playerID],
-              let previous = lastObservedSnapshot, previous != snapshot else { return }
+        guard lastPlayerID == playerID, var account = accounts[playerID], let previous = lastObservedSnapshot else { return }
         // A restored save can decrease individual counts. Only credit new highs.
         let highWater = previous.combining(snapshot, using: max)
         guard highWater != previous else { return }
@@ -46,45 +43,38 @@ struct GameCenterReportLedger: Codable, Equatable {
     }
 
     mutating func mergeRemoteAchievements(_ percentages: [String: Double], playerID: String) {
-        guard var account = accounts[playerID] else { return }
         for (id, percent) in percentages where percent.isFinite {
-            let value = min(100, max(0, percent))
-            account.reportedAchievements[id] = max(account.reportedAchievements[id] ?? 0, value)
-            if value >= 100 { account.bannerEligibleAchievements.remove(id) }
+            acknowledge(.achievement(id: id, percent: min(100, max(0, percent)), showBanner: false), playerID: playerID)
         }
-        accounts[playerID] = account
     }
 
-    func nextOperation(playerID: String, allowBanners: Bool, includeAchievements: Bool = true,
+    enum Achievements { case deferred, silent, withBanners }
+
+    func nextOperation(playerID: String, achievements: Achievements = .withBanners,
                        excludingResources: Set<String> = []) -> GameCenterReportOperation? {
         guard let account = accounts[playerID] else { return nil }
-        for achievement in GameCenterAchievement.allCases where includeAchievements {
+        for achievement in GameCenterAchievement.allCases where achievements != .deferred
+            && !excludingResources.contains(achievement.id) {
             let percent = achievement.percentComplete(in: account.progress)
-            if percent > (account.reportedAchievements[achievement.id] ?? 0) {
-                let operation = GameCenterReportOperation.achievement(id: achievement.id, percent: percent,
-                    showBanner: allowBanners && account.bannerEligibleAchievements.contains(achievement.id))
-                if !excludingResources.contains(operation.resourceKey) { return operation }
-            }
+            guard percent > account.reportedAchievements[achievement.id, default: 0] else { continue }
+            return .achievement(id: achievement.id, percent: percent,
+                showBanner: achievements == .withBanners && account.bannerEligibleAchievements.contains(achievement.id))
         }
-        for leaderboard in GameCenterLeaderboard.allCases {
+        for leaderboard in GameCenterLeaderboard.allCases where !excludingResources.contains(leaderboard.id) {
             let score = leaderboard.score(in: account.progress)
-            if score > (account.reportedScores[leaderboard.id] ?? 0) {
-                let operation = GameCenterReportOperation.leaderboard(id: leaderboard.id, score: score)
-                if !excludingResources.contains(operation.resourceKey) { return operation }
-            }
+            guard score > account.reportedScores[leaderboard.id, default: 0] else { continue }
+            return .leaderboard(id: leaderboard.id, score: score)
         }
         return nil
     }
 
     mutating func acknowledge(_ operation: GameCenterReportOperation, playerID: String) {
-        guard var account = accounts[playerID] else { return }
         switch operation {
         case let .achievement(id, percent, _):
-            account.reportedAchievements[id] = max(account.reportedAchievements[id] ?? 0, percent)
-            if percent >= 100 { account.bannerEligibleAchievements.remove(id) }
+            accounts[playerID]?.reportedAchievements.merge([id: percent], uniquingKeysWith: max)
+            if percent >= 100 { accounts[playerID]?.bannerEligibleAchievements.remove(id) }
         case let .leaderboard(id, score):
-            account.reportedScores[id] = max(account.reportedScores[id] ?? 0, score)
+            accounts[playerID]?.reportedScores.merge([id: score], uniquingKeysWith: max)
         }
-        accounts[playerID] = account
     }
 }

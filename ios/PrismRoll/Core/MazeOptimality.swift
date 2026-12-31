@@ -14,9 +14,7 @@ enum MazeOptimality {
         for level: MazeLevel,
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) -> Int? {
-        guard case let .optimal(moves, _) = MazeNativeOptimizer.solve(level: level, isCancelled: isCancelled)
-        else { return nil }
-        return moves
+        MazeNativeOptimizer.solve(level: level, isCancelled: isCancelled).minimum
     }
 
     static func verify(

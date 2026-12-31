@@ -11,17 +11,12 @@ enum GameplayTouchPolicy {
             guard let gameplayHost, let presentationView = presented.viewIfLoaded,
                   gameplayHost.isDescendant(of: presentationView), view.isDescendant(of: presentationView) else { return false }
         }
-        var current: UIView? = view
-        while let candidate = current {
-            // Observe gameplay space only. Native buttons, navigation, scrolling,
-            // text entry and accessibility controls retain their own gestures.
+        for candidate in sequence(first: view, next: { $0.superview }) {
+            // Leave native controls, scrolling and accessibility actions to UIKit.
             if candidate is UIControl || candidate is UINavigationBar || candidate is UITabBar ||
                 candidate is UIScrollView || candidate is UITextInput ||
-                candidate.accessibilityTraits.contains(.button) ||
-                candidate.accessibilityTraits.contains(.link) ||
-                candidate.accessibilityTraits.contains(.adjustable) { return false }
+                !candidate.accessibilityTraits.isDisjoint(with: [.button, .link, .adjustable]) { return false }
             if candidate === window { return true }
-            current = candidate.superview
         }
         return false
     }

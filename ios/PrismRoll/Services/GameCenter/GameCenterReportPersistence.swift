@@ -2,19 +2,13 @@ import Foundation
 
 struct GameCenterReportPersistence {
     private let defaults: UserDefaults
-    private let key: String
+    private let key = "game-center-report-ledger-v1"
 
-    init(defaults: UserDefaults = .standard, key: String = "game-center-report-ledger-v1") {
-        self.defaults = defaults
-        self.key = key
-    }
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     func load() -> GameCenterReportLedger {
-        guard let data = defaults.data(forKey: key),
-              let ledger = try? JSONDecoder().decode(GameCenterReportLedger.self, from: data) else {
-            return GameCenterReportLedger()
-        }
-        return ledger
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(GameCenterReportLedger.self, from: $0) }
+            ?? GameCenterReportLedger()
     }
 
     func save(_ ledger: GameCenterReportLedger) {

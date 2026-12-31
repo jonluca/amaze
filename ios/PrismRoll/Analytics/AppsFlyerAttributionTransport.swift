@@ -7,8 +7,8 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
     private var sdk: AppsFlyerLib?
     private let readiness = AttributionSessionReadiness()
     #if DEBUG
-    private let diagnosticsEnabled = ProcessInfo.processInfo.arguments.contains("--analytics-debug")
-    private let diagnosticLogger = Logger(subsystem: "com.jonluca.prismroll", category: "AppsFlyerQA")
+    private let logger = ProcessInfo.processInfo.arguments.contains("--analytics-debug")
+        ? Logger(subsystem: "com.jonluca.prismroll", category: "AppsFlyerQA") : nil
     #endif
 
     func initialize(configuration: AppsFlyerConfiguration, sessionReady: @escaping @MainActor () -> Void) {
@@ -19,7 +19,9 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
         applyPrivacy(to: sdk)
         recordPrivacyDiagnostics(sdk, stage: "before_initialize")
         sdk.initialize(devKey: configuration.developerKey, appId: AppsFlyerConfiguration.appleAppID)
-        recordConfigurationDiagnostics(sdk, expected: configuration)
+        recordDiagnostic("configuration_app_id_matches=\(sdk.appleAppID == AppsFlyerConfiguration.appleAppID)")
+        recordDiagnostic("configuration_dev_key_matches=\(sdk.appsFlyerDevKey == configuration.developerKey)")
+        recordPrivacyDiagnostics(sdk, stage: "after_initialize")
         sdk.isStopped = false
         sdk.registerSessionReadyListener { [weak self] in
             guard let self else { return }
@@ -33,8 +35,7 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
 
     func startSession() {
         #if DEBUG
-        if diagnosticsEnabled {
-            let logger = diagnosticLogger
+        if let logger {
             logger.notice("start_requested")
             sdk?.start { _, error in
                 // Never log the response dictionary, request payload, key or device ID.
@@ -83,31 +84,19 @@ final class AppsFlyerAttributionTransport: InstallAttributionTransport {
         ))
     }
 
-    private func recordDiagnostic(_ message: String) {
+    // Keep diagnostic SDK reads behind the same debug-only gate as the logs.
+    private func recordDiagnostic(_ message: @autoclosure () -> String) {
         #if DEBUG
-        if diagnosticsEnabled {
-            diagnosticLogger.notice("\(message, privacy: .public)")
-        }
-        #endif
-    }
-
-    private func recordConfigurationDiagnostics(_ sdk: AppsFlyerLib, expected: AppsFlyerConfiguration) {
-        #if DEBUG
-        guard diagnosticsEnabled else { return }
-        recordDiagnostic("configuration_app_id_matches=\(sdk.appleAppID == AppsFlyerConfiguration.appleAppID)")
-        recordDiagnostic("configuration_dev_key_matches=\(sdk.appsFlyerDevKey == expected.developerKey)")
-        recordPrivacyDiagnostics(sdk, stage: "after_initialize")
+        guard let logger else { return }
+        let text = message()
+        logger.notice("\(text, privacy: .public)")
         #endif
     }
 
     private func recordPrivacyDiagnostics(_ sdk: AppsFlyerLib, stage: String) {
-        #if DEBUG
-        guard diagnosticsEnabled else { return }
         recordDiagnostic("\(stage)_idfv_disabled=\(sdk.disableIDFVCollection)")
         recordDiagnostic("\(stage)_skan_disable_public_getter=\(sdk.disableSKAdNetwork)")
         recordDiagnostic("\(stage)_apple_ads_disabled=\(sdk.disableAppleAdsAttribution)")
-        let allPartnersBlocked = sdk.sharingFilter == ["all"]
-        recordDiagnostic("\(stage)_partner_sharing_disabled=\(allPartnersBlocked)")
-        #endif
+        recordDiagnostic("\(stage)_partner_sharing_disabled=\(sdk.sharingFilter == ["all"])")
     }
 }

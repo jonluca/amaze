@@ -21,15 +21,12 @@ final class CoinShopUITests: XCTestCase {
         app.buttons["coinShopDone"].tap()
         app.tabBars.buttons["Collection"].tap()
         let mint = app.buttons["skin_mint"]
-        for _ in 0..<4 where !mint.isHittable { app.swipeUp() }
-        XCTAssertTrue(mint.isHittable)
+        app.scrollTo(mint, maxSwipes: 4)
         mint.tap()
         app.alerts.buttons.matching(identifier: "confirmSkinUnlock").firstMatch.tap()
         XCTAssertEqual(wallet.label, "500 coins")
 
-        app.terminate()
-        app.launchArguments = ["--no-ads", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
+        app.relaunch(arguments: ["--no-ads"] + englishLocale)
         XCTAssertTrue(wallet.waitForExistence(timeout: 15))
         XCTAssertEqual(wallet.label, "500 coins")
         wallet.tap()
@@ -42,12 +39,11 @@ final class CoinShopUITests: XCTestCase {
 
     func testCoinShopOffersFitLargestTextAndCollectionEntry() throws {
         try makeStoreKitSession()
-        let app = launchGame(extra: ["--ui-test-coins", "150000", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let app = launchGame(extra: ["--ui-test-coins", "150000"] + largestText)
         XCTAssertTrue(app.buttons["pointsBalance"].waitForExistence(timeout: 15))
         app.tabBars.buttons["Collection"].tap()
         let getCoins = app.buttons["collectionGetCoins"]
-        for _ in 0..<5 where !getCoins.isHittable { app.swipeUp() }
-        XCTAssertTrue(getCoins.isHittable)
+        app.scrollTo(getCoins, maxSwipes: 5)
         getCoins.tap()
         XCTAssertTrue(app.buttons["coinShopDone"].waitForExistence(timeout: 10))
         for count in [1000, 5500, 15000] {

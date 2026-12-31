@@ -102,7 +102,7 @@ final class MazeOptimalityTests: XCTestCase {
         XCTAssertEqual(MazeOptimality.verify(run, isCancelled: { true }), .undetermined)
     }
 
-    func testLargeBoardPaintMaskCrossesAllFourWords() {
+    func testLargeBoardPaintMaskCrossesAllFourWords() throws {
         // Eight horizontal corridors connected alternately at their ends form a
         // forced serpentine route. Row 14 exercises the fourth 64-bit word.
         var cells: Set<GridCell> = []
@@ -113,7 +113,7 @@ final class MazeOptimalityTests: XCTestCase {
             }
         }
         let start = GridCell(row: 0, column: 0)
-        let solution = MazeSolver.coveringRoute(openCells: cells, position: start, painted: [start])!
+        let solution = try XCTUnwrap(MazeSolver.coveringRoute(openCells: cells, position: start, painted: [start]))
         let level = MazeLevel(number: 1, mode: .endless, width: 16, height: 16,
                               openCells: cells, start: start, solution: solution, moveLimit: nil)
         var run = MazeRun(level: level)

@@ -14,7 +14,7 @@ final class SharedChallengeSession: ObservableObject {
         self.challenge = challenge
         self.run = MazeRun(level: challenge.level)
         self.analytics = analytics ?? AnalyticsService.shared
-        self.analytics.record("challenge_opened", parameters: ["has_target": challenge.senderMoves == nil ? 0 : 1])
+        self.analytics.record("challenge_opened", parameters: ["has_target": .count(challenge.senderMoves == nil ? 0 : 1)])
     }
 
     func move(_ direction: MoveDirection, for inputID: UUID) {
@@ -26,7 +26,7 @@ final class SharedChallengeSession: ObservableObject {
         moveEvents.send(GameMoveEvent(runID: runID, start: start, path: path, run: run))
         if previousMoves == 0 { analytics.record("challenge_started", parameters: [:]) }
         if run.isComplete {
-            analytics.record("challenge_completed", parameters: ["moves": run.moves])
+            analytics.record("challenge_completed", parameters: ["moves": .count(run.moves)])
         }
     }
 

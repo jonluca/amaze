@@ -7,26 +7,19 @@ enum GameCenterLeaderboard: String, CaseIterable, Codable, Identifiable, Sendabl
 
     var id: String { "com.jonluca.prismroll.leaderboard.\(rawValue)" }
 
-    var title: String {
+    var title: String { board.title }
+
+    private var board: (title: String, count: KeyPath<GameCenterProgressSnapshot, Int>) {
         switch self {
-        case .classicCompleted: "Classic Mazes Completed"
-        case .perfectCompleted: "Perfect Mazes"
-        case .limitedCompleted: "Limited Moves Completed"
-        case .rushCompleted: "Time Rush Completed"
-        case .dailyCompleted: "Daily Mazes Completed"
+        case .classicCompleted: ("Classic Mazes Completed", \.classicCompleted)
+        case .perfectCompleted: ("Perfect Mazes", \.perfectCompleted)
+        case .limitedCompleted: ("Limited Moves Completed", \.limitedCompleted)
+        case .rushCompleted: ("Time Rush Completed", \.rushCompleted)
+        case .dailyCompleted: ("Daily Mazes Completed", \.dailyCompleted)
         }
     }
 
-    /// Every leaderboard is a cumulative count; App Store Connect keeps the best (highest) score.
     func score(in snapshot: GameCenterProgressSnapshot) -> Int {
-        let count: Int
-        switch self {
-        case .classicCompleted: count = snapshot.classicCompleted
-        case .perfectCompleted: count = snapshot.perfectCompleted
-        case .limitedCompleted: count = snapshot.limitedCompleted
-        case .rushCompleted: count = snapshot.rushCompleted
-        case .dailyCompleted: count = snapshot.dailyCompleted
-        }
-        return max(0, count)
+        max(0, snapshot[keyPath: board.count])
     }
 }

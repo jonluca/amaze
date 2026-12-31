@@ -8,18 +8,16 @@ struct ChallengeShareButton: View {
     @State private var failed = false
 
     var body: some View {
-        Button {
-            do {
-                challenge = try makeChallenge()
-                onPresentationChanged(true)
-                AnalyticsService.shared.record("challenge_share_opened", parameters: [:])
-            } catch {
+        Button(title, systemImage: "square.and.arrow.up") {
+            guard let puzzle = try? makeChallenge() else {
                 failed = true
+                return
             }
-        } label: {
-            Label(title, systemImage: "square.and.arrow.up")
-                .foregroundStyle(Palette.cyan)
+            challenge = puzzle
+            onPresentationChanged(true)
+            AnalyticsService.shared.record("challenge_share_opened")
         }
+        .foregroundStyle(Palette.cyan)
         .buttonStyle(.borderless)
         .accessibilityIdentifier("shareChallenge")
         .sheet(item: $challenge, onDismiss: { onPresentationChanged(false) }) { challenge in

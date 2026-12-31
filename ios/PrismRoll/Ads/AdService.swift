@@ -16,62 +16,39 @@ final class AdService: NSObject, ObservableObject {
         case presentationFailed = "presentation_failed"
     }
 
-    /// One latch per single-use full-screen ad; no identifiers or receipt history persist.
-    @MainActor
-    private final class PaidEventReceipt {
-        let analytics: any AnalyticsRecording
-        let format: String
-        private var consumed = false
-
-        init(analytics: any AnalyticsRecording, rewarded: Bool) {
-            self.analytics = analytics
-            format = rewarded ? "rewarded" : "interstitial"
-        }
-
-        func record(value: Double, currency: String, precision: Int, occurredAt: ContinuousClock.Instant) {
-            guard !consumed else { return }
-            // Consume even if consent/validation drops it; later opt-in must not replay it.
-            consumed = true
-            analytics.recordAdRevenue(value: value, currency: currency, precision: precision,
-                                      format: format, occurredAt: occurredAt)
-        }
+    private enum Event {
+        case requested, shown, earned, dismissed, failed(AdFailure)
     }
 
-    @Published private(set) var rewardedAvailability: RewardedAdAvailability = .loading
     @Published private var activePresentation: AdPresentation?
+    @Published private var distribution: AdConfiguration.Distribution?
     @Published private(set) var privacyForm: AdPrivacy.Form?
+    @Published private(set) var privacyActivity: AdPrivacy.Activity?
     @Published private(set) var statusMessage = "Preparing optional ads…"
-    @Published private(set) var isPrivacyFormPresenting = false
-    @Published private(set) var isUpdatingConsent = false
     @Published var interstitialsDisabled = false {
+        didSet { if interstitialsDisabled { interstitial.invalidate() } }
+    }
+
+    @Published private var rewarded: AdInventory<RewardedAd> = .empty {
         didSet {
-            if interstitialsDisabled {
-                interstitialAd = nil
-                interstitialTask?.cancel()
+            switch rewarded {
+            case .ready: statusMessage = "Optional reward videos are ready."
+            case .failed: statusMessage = "No bonus ad is available right now. Keep playing."
+            case .empty, .loading: break
             }
         }
     }
 
-    @Published private var distribution: AdConfiguration.Distribution?
+    private var interstitial: AdInventory<InterstitialAd> = .empty
+    private var frequency = InterstitialFrequencyPolicy()
+    private var consentRetryAt = Date.distantPast
+    private var didUpdateConsent = false
+    private var didStartSDK = false
     private let checkDistribution: () async -> AdConfiguration.Distribution
     private let configuration: AdConfiguration?
     private let privacy: AdPrivacy
     private let now: () -> Date
     private let analytics: any AnalyticsRecording
-    private var consentTask: Task<Void, Never>?
-    private var rewardedTask: Task<Void, Never>?
-    private var interstitialTask: Task<Void, Never>?
-    private var didUpdateConsent = false
-    private var didStartSDK = false
-    private var consentRevision = 0
-    private var consentRetry = AdLoadRetryPolicy()
-    private var rewardedRetry = AdLoadRetryPolicy()
-    private var interstitialRetry = AdLoadRetryPolicy()
-    private var rewardedAd: LoadedAd<RewardedAd>?
-    private var interstitialAd: LoadedAd<InterstitialAd>?
-    private var activeRewardedPlacement: RewardedPlacement = .gameplay
-    private var recordedPresentationShown = false
-    private var frequency = InterstitialFrequencyPolicy()
 
     init(configuration: AdConfiguration? = .current, now: @escaping () -> Date = Date.init,
          analytics: (any AnalyticsRecording)? = nil, privacy: AdPrivacy = .google,
@@ -82,14 +59,24 @@ final class AdService: NSObject, ObservableObject {
         self.now = now
         self.analytics = analytics ?? AnalyticsService.shared
         super.init()
-        if configuration == nil { rewardedAvailability = .unavailable }
     }
 
+    var isUpdatingConsent: Bool { privacyActivity == .refreshing }
+    var isPrivacyFormPresenting: Bool { privacyActivity == .presenting }
     var isPresenting: Bool { activePresentation != nil }
+    var isBusy: Bool { isPresenting || isPrivacyFormPresenting }
     var allowsAdvertising: Bool { distribution == .appStore }
     var instantRewards: Bool { distribution == .testFlight }
     var canOfferReward: Bool { instantRewards || canShowRewarded }
-    var canShowRewarded: Bool { rewardedAvailability == .ready && rewardedAd?.isFresh(at: now()) == true }
+    var canShowRewarded: Bool { rewardedAvailability == .ready }
+
+    var rewardedAvailability: RewardedAdAvailability {
+        guard configuration != nil, !isBusy else { return .unavailable }
+        guard allowsAdvertising else { return distribution == nil ? .loading : .unavailable }
+        if case .loading = rewarded { return .loading }
+        if rewarded.ad(at: now()) != nil, canRequestAds { return .ready }
+        return isUpdatingConsent ? .loading : .unavailable
+    }
 
     private var canRequestAds: Bool {
         allowsAdvertising && !isPrivacyFormPresenting && privacy.currentForm() != .consent && privacy.canRequestAds()
@@ -99,227 +86,51 @@ final class AdService: NSObject, ObservableObject {
         MobileAds.shared.isApplicationMuted = !enabled
     }
 
-    /// Call after the root view is visible, on foreground, and after level transitions.
-    /// UMP is refreshed once per launch; failed requests can retry on a later call.
+    /// Refresh UMP once per launch, retrying failures on later foreground or level changes.
     func prepare() {
-        guard !instantRewards, !isPrivacyFormPresenting, !isPresenting else { return }
-        discardExpiredAds()
-        if didUpdateConsent {
-            startAdsIfAllowed()
-            return
-        }
-        guard consentTask == nil, consentRetry.canAttempt(at: now()) else { return }
-        isUpdatingConsent = true
-        consentTask = Task { [weak self] in
-            guard let self else { return }
+        guard !instantRewards, privacyActivity == nil, !isPresenting else { return }
+        if didUpdateConsent { return startAdsIfAllowed() }
+        guard now() >= consentRetryAt else { return }
+        privacyActivity = .refreshing
+        Task {
             defer {
-                if !didUpdateConsent { consentRetry.failed(at: now()) }
-                consentTask = nil
-                isUpdatingConsent = false
-                updateRewardedAvailability()
+                if !didUpdateConsent { consentRetryAt = now().addingTimeInterval(AdConfiguration.retryDelay) }
+                privacyActivity = nil
             }
-            if !allowsAdvertising {
-                distribution = await checkDistribution()
-            }
+            if !allowsAdvertising { distribution = await checkDistribution() }
             guard allowsAdvertising else { return }
             guard configuration != nil else {
                 statusMessage = "Ads are not configured. Enjoy uninterrupted play."
                 return
             }
-            do {
-                try await privacy.refresh()
-                didUpdateConsent = true
-            } catch {
-                // UMP may retain a valid prior choice after a transient network error.
-                didUpdateConsent = false
-            }
-            privacyForm = privacy.currentForm()
+            // UMP can retain a valid prior choice even when the network refresh fails.
+            didUpdateConsent = (try? await privacy.refresh()) != nil
             startAdsIfAllowed()
         }
-        updateRewardedAvailability()
-    }
-
-    /// TestFlight uses the same reward and cleanup callbacks without a video or ad analytics.
-    func requestReward(placement: RewardedPlacement = .gameplay,
-                       onReward: @escaping (_ source: String) -> Void, onDismiss: @escaping () -> Void) {
-        if instantRewards {
-            onReward("testflight")
-            onDismiss()
-            return
-        }
-        guard allowsAdvertising else { onDismiss(); return }
-        presentRewarded(placement: placement, onReward: { onReward("rewarded_video") }, onDismiss: onDismiss)
-    }
-
-    /// The callback runs only when Google's SDK reports the reward as earned.
-    func presentRewarded(placement: RewardedPlacement = .gameplay,
-                         onReward: @escaping () -> Void, onDismiss: @escaping () -> Void = {}) {
-        guard distribution == nil || allowsAdvertising else {
-            onDismiss()
-            return
-        }
-        recordAdEvent("ad_requested", rewarded: true, placement: placement)
-        discardExpiredAds()
-        guard configuration != nil, !isPresenting, canRequestAds,
-              let loaded = rewardedAd else {
-            statusMessage = "No video is available right now. You can keep playing."
-            recordAdEvent("ad_failed", rewarded: true, placement: placement, failure: .unavailable)
-            onDismiss()
-            prepare()
-            return
-        }
-        do {
-            try loaded.ad.canPresent(from: nil)
-        } catch {
-            rewardedAd = nil
-            updateRewardedAvailability()
-            statusMessage = "The video could not open. You can keep playing."
-            recordAdEvent("ad_failed", rewarded: true, placement: placement, failure: .presentationUnavailable)
-            onDismiss()
-            prepare()
-            return
-        }
-        rewardedAd = nil
-        activeRewardedPlacement = placement
-        beginPresentation(.rewarded(loaded.ad, reward: onReward, dismiss: onDismiss))
-        loaded.ad.present(from: nil) { [weak self, weak ad = loaded.ad] in
-            guard let ad else { return }
-            self?.grantEarnedReward(for: ad)
-        }
-    }
-
-    /// Invoke exactly once when a completed level advances automatically.
-    /// Session grace comes first, then four completions and 90 seconds after an ad.
-    /// Unavailable ads never delay the next level or appear when loading finishes later.
-    func presentInterstitial(onDismiss: @escaping () -> Void) {
-        guard allowsAdvertising, configuration != nil, !interstitialsDisabled, !isPresenting else {
-            onDismiss()
-            return
-        }
-        let isEligible = frequency.completedLevel(at: now())
-        discardExpiredAds()
-        // Frequency suppression and No Ads are not failed ad requests.
-        if isEligible { recordAdEvent("ad_requested", rewarded: false) }
-        guard isEligible, canRequestAds,
-              let loaded = interstitialAd else {
-            if isEligible { recordAdEvent("ad_failed", rewarded: false, failure: .unavailable) }
-            onDismiss()
-            prepare()
-            return
-        }
-        do {
-            try loaded.ad.canPresent(from: nil)
-        } catch {
-            interstitialAd = nil
-            recordAdEvent("ad_failed", rewarded: false, failure: .presentationUnavailable)
-            onDismiss()
-            prepare()
-            return
-        }
-        interstitialAd = nil
-        beginPresentation(.interstitial(loaded.ad, dismiss: onDismiss))
-        loaded.ad.present(from: nil)
-    }
-
-    private func beginPresentation(_ presentation: AdPresentation) {
-        activePresentation = presentation
-        recordedPresentationShown = false
-        frequency.presentedAd()
-        updateRewardedAvailability()
     }
 
     /// Only the player's Manage ad privacy action in Settings opens a Google form.
     func presentPrivacyOptions() {
-        guard let privacyForm, !isPresenting, !isPrivacyFormPresenting,
-              consentTask == nil else { return }
-        isPrivacyFormPresenting = true
-        invalidateLoadedAds()
-        consentTask = Task { [weak self] in
-            guard let self else { return }
-            defer { consentTask = nil; updateRewardedAvailability() }
-            do {
-                try await privacy.present(privacyForm)
-            } catch {
-                finishPrivacyForm()
-                statusMessage = "Privacy options could not open. Please try again later."
-                return
-            }
-            finishPrivacyForm()
+        guard let privacyForm, !isPresenting, privacyActivity == nil else { return }
+        privacyActivity = .presenting
+        invalidateAds()
+        Task {
+            let success = (try? await privacy.present(privacyForm)) != nil
+            privacyActivity = nil
+            startAdsIfAllowed()
+            if !success { statusMessage = "Privacy options could not open. Please try again later." }
         }
     }
 
-    private func finishPrivacyForm() {
-        isPrivacyFormPresenting = false
-        privacyForm = privacy.currentForm()
-        startAdsIfAllowed()
-    }
-
-    func recordPresentationShown(_ ad: any FullScreenPresentingAd) {
-        guard let presentation = activePresentation, presentation.ad === ad,
-              !recordedPresentationShown else { return }
-        recordedPresentationShown = true
-        recordPresentationEvent("ad_shown", presentation: presentation)
-    }
-
-    func makePaidEventHandler(rewarded: Bool) -> GADPaidEventHandler {
-        let receipt = PaidEventReceipt(analytics: analytics, rewarded: rewarded)
-        return { adValue in
-            // Capture SDK values at receipt; never hold the ad object or read its response IDs.
-            let occurredAt = ContinuousClock.now
-            let value = adValue.value.doubleValue
-            let currency = adValue.currencyCode
-            let precision = adValue.precision.rawValue
-            // The SDK callback type has no actor contract. Cross into the owner once.
-            DispatchQueue.main.async {
-                receipt.record(value: value, currency: currency, precision: precision, occurredAt: occurredAt)
-            }
-        }
-    }
-
-    func finishPresentation(_ ad: any FullScreenPresentingAd, failed: Bool) {
-        guard let presentation = activePresentation, presentation.ad === ad else { return }
-        activePresentation = nil
-        recordPresentationEvent(failed ? "ad_failed" : "ad_dismissed", presentation: presentation,
-                                failure: failed ? .presentationFailed : nil)
-        if !failed { frequency.dismissedAd(at: now()) }
-        statusMessage = failed ? "The ad could not open. You can keep playing." : "Optional bonus ads"
-        switch presentation {
-        case .interstitial(_, let dismiss), .rewarded(_, _, let dismiss): dismiss()
-        }
-        prepare()
-    }
-
-    private func grantEarnedReward(for rewarded: RewardedAd) {
-        guard case .rewarded(let ad, let reward, let dismiss) = activePresentation,
-              ad === rewarded, let reward else { return }
-        // Consume the callback before invoking client code, so a repeated SDK event is harmless.
-        activePresentation = .rewarded(ad, reward: nil, dismiss: dismiss)
-        recordAdEvent("ad_reward_earned", rewarded: true, placement: activeRewardedPlacement)
-        reward()
-    }
-
-    private func recordPresentationEvent(_ name: String, presentation: AdPresentation, failure: AdFailure? = nil) {
-        switch presentation {
-        case .rewarded:
-            recordAdEvent(name, rewarded: true, placement: activeRewardedPlacement, failure: failure)
-        case .interstitial:
-            recordAdEvent(name, rewarded: false, failure: failure)
-        }
-    }
-
-    private func recordAdEvent(_ name: String, rewarded: Bool, placement: RewardedPlacement = .gameplay,
-                               failure: AdFailure? = nil) {
-        var parameters: [String: Any] = [
-            "ad_format": rewarded ? "rewarded" : "interstitial",
-            "placement": rewarded ? placement.rawValue : "level_transition"
-        ]
-        if let failure { parameters["reason"] = failure.rawValue }
-        analytics.record(name, parameters: parameters)
+    private func invalidateAds() {
+        rewarded.invalidate()
+        interstitial.invalidate()
     }
 
     private func startAdsIfAllowed() {
-        guard canRequestAds else {
-            invalidateLoadedAds()
+        privacyForm = privacy.currentForm()
+        guard let configuration, canRequestAds else {
+            invalidateAds()
             statusMessage = privacyForm == .consent
                 ? "Ads and reward videos are off until you review your ad privacy choices."
                 : "Ads are off. You can keep playing."
@@ -330,95 +141,161 @@ final class AdService: NSObject, ObservableObject {
             didStartSDK = true
             MobileAds.shared.start()
         }
-        loadRewarded()
-        loadInterstitial()
+        load(\.rewarded) {
+            let ad = try await RewardedAd.load(with: configuration.rewardedUnitID, request: AdConfiguration.makeRequest())
+            ad.paidEventHandler = self.makePaidEventHandler(.rewarded)
+            return ad
+        }
+        guard !interstitialsDisabled else { return }
+        load(\.interstitial) {
+            let ad = try await InterstitialAd.load(with: configuration.interstitialUnitID, request: AdConfiguration.makeRequest())
+            ad.paidEventHandler = self.makePaidEventHandler(.interstitial)
+            return ad
+        }
     }
 
-    private func loadRewarded() {
-        guard let configuration, rewardedAd == nil, rewardedTask == nil,
-              rewardedRetry.canAttempt(at: now()), canRequestAds else { return }
-        let revision = consentRevision
-        rewardedTask = Task { [weak self] in
-            guard let self else { return }
-            defer {
-                rewardedTask = nil
-                if revision != consentRevision, canRequestAds {
-                    loadRewarded()
+    private func load<Ad: FullScreenPresentingAd>(_ slot: ReferenceWritableKeyPath<AdService, AdInventory<Ad>>,
+                                                 fetch: @escaping @MainActor () async throws -> Ad) {
+        guard self[keyPath: slot].canLoad(at: now()) else { return }
+        self[keyPath: slot] = .loading(Task {
+            guard !Task.isCancelled else { return }
+            let ad = try? await fetch()
+            // An invalidated task must never overwrite its replacement, even on failure.
+            guard !Task.isCancelled else { return }
+            guard canRequestAds else { return invalidateAds() }
+            guard let ad else {
+                self[keyPath: slot] = .failed(at: now())
+                return
+            }
+            ad.fullScreenContentDelegate = self
+            self[keyPath: slot] = .ready(ad, loadedAt: now())
+        })
+    }
+
+    func requestReward(placement: RewardedPlacement = .gameplay,
+                       onReward: @escaping GameplayReward.Grant, onDismiss: @escaping () -> Void) {
+        switch distribution {
+        case .testFlight:
+            onReward(.testFlight)
+            onDismiss()
+        case .appStore:
+            presentRewarded(placement: placement, onReward: { onReward(.video) }, onDismiss: onDismiss)
+        case .unknown, nil:
+            onDismiss()
+        }
+    }
+
+    func presentRewarded(placement: RewardedPlacement = .gameplay,
+                         onReward: @escaping () -> Void, onDismiss: @escaping () -> Void = {}) {
+        guard distribution == nil || allowsAdvertising else { return onDismiss() }
+        present(.rewarded(placement, reward: onReward), onDismiss: onDismiss)
+    }
+
+    func presentInterstitial(onDismiss: @escaping () -> Void) {
+        guard allowsAdvertising, configuration != nil, !interstitialsDisabled, !isPresenting else { return onDismiss() }
+        // Suppressed ads never count as requests or wait for inventory.
+        guard frequency.completedLevel(at: now()) else {
+            onDismiss()
+            return prepare()
+        }
+        present(.interstitial, onDismiss: onDismiss)
+    }
+
+    private func present(_ request: AdPresentation.Request, onDismiss: @escaping () -> Void) {
+        func fail(_ reason: AdFailure) {
+            if case .rewarded = request {
+                statusMessage = reason == .unavailable
+                    ? "No video is available right now. You can keep playing."
+                    : "The video could not open. You can keep playing."
+            }
+            record(.failed(reason), for: request)
+            onDismiss()
+            prepare()
+        }
+
+        func begin(_ ad: any FullScreenPresentingAd) {
+            activePresentation = AdPresentation(ad: ad, request: request, dismiss: onDismiss)
+            frequency.presentedAd()
+        }
+
+        record(.requested, for: request)
+        guard configuration != nil, !isPresenting, canRequestAds else { return fail(.unavailable) }
+        do {
+            switch request {
+            case .rewarded:
+                guard let ad = rewarded.ad(at: now()) else { return fail(.unavailable) }
+                rewarded = .empty
+                try ad.canPresent(from: nil)
+                begin(ad)
+                ad.present(from: nil) { [weak self, weak ad] in
+                    guard let self, let ad, let active = self.activePresentation,
+                          let reward = self.activePresentation?.takeReward(for: ad) else { return }
+                    self.record(.earned, for: active.request)
+                    reward()
                 }
-                updateRewardedAvailability()
+            case .interstitial:
+                guard let ad = interstitial.ad(at: now()) else { return fail(.unavailable) }
+                interstitial = .empty
+                try ad.canPresent(from: nil)
+                begin(ad)
+                ad.present(from: nil)
             }
-            do {
-                let ad = try await RewardedAd.load(with: configuration.rewardedUnitID, request: AdConfiguration.makeRequest())
-                guard !Task.isCancelled, revision == consentRevision,
-                      canRequestAds else { return }
-                ad.fullScreenContentDelegate = self
-                ad.paidEventHandler = makePaidEventHandler(rewarded: true)
-                rewardedAd = LoadedAd(ad: ad, loadedAt: now())
-                rewardedRetry.succeeded()
-                statusMessage = "Optional reward videos are ready."
-            } catch {
-                guard !Task.isCancelled, revision == consentRevision else { return }
-                rewardedRetry.failed(at: now())
-                statusMessage = "No bonus ad is available right now. Keep playing."
-            }
-        }
-        updateRewardedAvailability()
-    }
-
-    private func loadInterstitial() {
-        guard !interstitialsDisabled, let configuration, interstitialAd == nil, interstitialTask == nil,
-              interstitialRetry.canAttempt(at: now()), canRequestAds else { return }
-        let revision = consentRevision
-        interstitialTask = Task { [weak self] in
-            guard let self else { return }
-            defer {
-                interstitialTask = nil
-                if revision != consentRevision, canRequestAds {
-                    loadInterstitial()
-                }
-            }
-            do {
-                let ad = try await InterstitialAd.load(with: configuration.interstitialUnitID, request: AdConfiguration.makeRequest())
-                guard !Task.isCancelled, !interstitialsDisabled, revision == consentRevision,
-                      canRequestAds else { return }
-                ad.fullScreenContentDelegate = self
-                ad.paidEventHandler = makePaidEventHandler(rewarded: false)
-                interstitialAd = LoadedAd(ad: ad, loadedAt: now())
-                interstitialRetry.succeeded()
-            } catch {
-                guard !Task.isCancelled, revision == consentRevision else { return }
-                interstitialRetry.failed(at: now())
-            }
+        } catch {
+            fail(.presentationUnavailable)
         }
     }
 
-    private func discardExpiredAds() {
-        if rewardedAd?.isFresh(at: now()) == false { rewardedAd = nil }
-        if interstitialAd?.isFresh(at: now()) == false { interstitialAd = nil }
-        updateRewardedAvailability()
+    func recordPresentationShown(_ ad: any FullScreenPresentingAd) {
+        guard let active = activePresentation, active.ad === ad, !active.shown else { return }
+        activePresentation?.shown = true
+        record(.shown, for: active.request)
     }
 
-    private func invalidateLoadedAds() {
-        consentRevision += 1
-        rewardedAd = nil
-        interstitialAd = nil
-        updateRewardedAvailability()
-        rewardedTask?.cancel()
-        interstitialTask?.cancel()
-        // Tasks clear their own handles on completion; their results are revision-checked.
+    func finishPresentation(_ ad: any FullScreenPresentingAd, failed: Bool) {
+        guard let active = activePresentation, active.ad === ad else { return }
+        activePresentation = nil
+        record(failed ? .failed(.presentationFailed) : .dismissed, for: active.request)
+        if !failed { frequency.dismissedAd(at: now()) }
+        statusMessage = failed ? "The ad could not open. You can keep playing." : "Optional bonus ads"
+        active.dismiss()
+        prepare()
     }
 
-    private func updateRewardedAvailability() {
-        let availability: RewardedAdAvailability
-        if !allowsAdvertising || configuration == nil || isPresenting || isPrivacyFormPresenting {
-            availability = .unavailable
-        } else if rewardedAd?.isFresh(at: now()) == true && canRequestAds {
-            availability = .ready
-        } else if rewardedTask != nil || consentTask != nil {
-            availability = .loading
-        } else {
-            availability = .unavailable
+    private func record(_ event: Event, for request: AdPresentation.Request) {
+        var parameters: [String: AnalyticsValue] = switch request {
+        case .rewarded(let placement, _): ["ad_format": .text(PaidAdFormat.rewarded.rawValue), "placement": .text(placement.rawValue)]
+        case .interstitial: ["ad_format": .text(PaidAdFormat.interstitial.rawValue), "placement": .text("level_transition")]
         }
-        if rewardedAvailability != availability { rewardedAvailability = availability }
+        let name: String
+        switch event {
+        case .requested: name = "ad_requested"
+        case .shown: name = "ad_shown"
+        case .earned: name = "ad_reward_earned"
+        case .dismissed: name = "ad_dismissed"
+        case .failed(let reason):
+            name = "ad_failed"
+            parameters["reason"] = .text(reason.rawValue)
+        }
+        analytics.record(name, parameters: parameters)
+    }
+
+    func makePaidEventHandler(_ format: PaidAdFormat) -> @Sendable (AdValue) -> Void {
+        var pending: (any AnalyticsRecording)? = analytics
+        let takeReceipt: @MainActor @Sendable () -> (any AnalyticsRecording)? = {
+            // Consume even when consent or validation drops the first receipt.
+            defer { pending = nil }
+            return pending
+        }
+        return { adValue in
+            let occurredAt = ContinuousClock.now
+            let value = adValue.value.doubleValue
+            let currency = adValue.currencyCode
+            let precision = adValue.precision.rawValue
+            // The SDK callback can run off-main. Only send the receipt fields to the owner.
+            DispatchQueue.main.async {
+                takeReceipt()?.recordAdRevenue(value: value, currency: currency, precision: precision,
+                                               format: format, occurredAt: occurredAt)
+            }
+        }
     }
 }

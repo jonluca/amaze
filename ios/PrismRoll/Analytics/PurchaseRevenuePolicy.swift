@@ -3,17 +3,8 @@ import Foundation
 /// Local, prospective revenue reporting. Persist every newly handled ID, including
 /// suppressed purchases, so a later consent change cannot replay old purchases.
 struct PurchaseRevenuePolicy {
-    enum Decision: Equatable {
-        case duplicate
-        case suppress
-        case report
-    }
-
-    private(set) var handledTransactionIDs: Set<String>
-
-    init(handledTransactionIDs: Set<String> = []) {
-        self.handledTransactionIDs = handledTransactionIDs
-    }
+    enum Decision { case duplicate, suppress, report }
+    private(set) var handledTransactionIDs: Set<String> = []
 
     mutating func consume(transactionID: String, purchasedAt: Date,
                           collectionPeriodStart: Date?) -> Decision {

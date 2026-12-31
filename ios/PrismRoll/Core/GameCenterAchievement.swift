@@ -14,90 +14,44 @@ enum GameCenterAchievement: String, CaseIterable, Codable, Identifiable, Sendabl
 
     var id: String { "com.jonluca.prismroll.achievement.\(rawValue)" }
 
-    var title: String {
-        switch self {
-        case .firstMaze: "First Light"
-        case .classic25: "Finding Flow"
-        case .classic100: "Maze Voyager"
-        case .classic500: "Prism Master"
-        case .perfect1: "Perfect Line"
-        case .perfect25: "Pure Precision"
-        case .perfect100: "Flawless Form"
-        case .limited25: "Move Maestro"
-        case .rush10: "Against the Clock"
-        case .daily1: "Daily Spark"
-        case .daily7: "Daily Explorer"
-        case .coins100: "Pocketful of Prisms"
-        }
-    }
+    var title: String { goal.title }
+    var points: Int { goal.points }
+    var target: Int { goal.target }
+    var unachievedDescription: String { goal.before }
+    var achievedDescription: String { goal.after }
 
-    var unachievedDescription: String {
+    private var goal: (title: String, points: Int, target: Int, before: String, after: String,
+                       count: KeyPath<GameCenterProgressSnapshot, Int>) {
         switch self {
-        case .firstMaze: "Complete your first Classic maze."
-        case .classic25: "Complete 25 different Classic mazes."
-        case .classic100: "Complete 100 different Classic mazes."
-        case .classic500: "Complete 500 different Classic mazes."
-        case .perfect1: "Earn a Perfect solve on a regular level."
-        case .perfect25: "Earn Perfect solves on 25 different regular levels."
-        case .perfect100: "Earn Perfect solves on 100 different regular levels."
-        case .limited25: "Complete 25 different Limited Moves levels."
-        case .rush10: "Complete 10 different Time Rush rounds."
-        case .daily1: "Complete your first daily maze."
-        case .daily7: "Complete 7 different daily mazes. Consecutive days are not required."
-        case .coins100: "Pick up 100 coins inside mazes."
-        }
-    }
-
-    var achievedDescription: String {
-        switch self {
-        case .firstMaze: "You completed your first Classic maze."
-        case .classic25: "You completed 25 different Classic mazes."
-        case .classic100: "You completed 100 different Classic mazes."
-        case .classic500: "You completed 500 different Classic mazes."
-        case .perfect1: "You earned your first Perfect solve."
-        case .perfect25: "You earned Perfect solves on 25 different regular levels."
-        case .perfect100: "You earned Perfect solves on 100 different regular levels."
-        case .limited25: "You completed 25 different Limited Moves levels."
-        case .rush10: "You completed 10 different Time Rush rounds."
-        case .daily1: "You completed your first daily maze."
-        case .daily7: "You completed 7 different daily mazes."
-        case .coins100: "You picked up 100 coins inside mazes."
-        }
-    }
-
-    var points: Int {
-        switch self {
-        case .firstMaze: 10
-        case .classic25: 25
-        case .classic100, .perfect25, .limited25, .rush10, .daily7: 50
-        case .classic500, .perfect100: 100
-        case .perfect1, .daily1: 15
-        case .coins100: 35
-        }
-    }
-
-    var target: Int {
-        switch self {
-        case .firstMaze, .perfect1, .daily1: 1
-        case .classic25, .perfect25, .limited25: 25
-        case .classic100, .perfect100, .coins100: 100
-        case .classic500: 500
-        case .rush10: 10
-        case .daily7: 7
+        case .firstMaze: ("First Light", 10, 1, "Complete your first Classic maze.",
+                          "You completed your first Classic maze.", \.classicCompleted)
+        case .classic25: ("Finding Flow", 25, 25, "Complete 25 different Classic mazes.",
+                          "You completed 25 different Classic mazes.", \.classicCompleted)
+        case .classic100: ("Maze Voyager", 50, 100, "Complete 100 different Classic mazes.",
+                           "You completed 100 different Classic mazes.", \.classicCompleted)
+        case .classic500: ("Prism Master", 100, 500, "Complete 500 different Classic mazes.",
+                           "You completed 500 different Classic mazes.", \.classicCompleted)
+        case .perfect1: ("Perfect Line", 15, 1, "Earn a Perfect solve on a regular level.",
+                         "You earned your first Perfect solve.", \.perfectCompleted)
+        case .perfect25: ("Pure Precision", 50, 25, "Earn Perfect solves on 25 different regular levels.",
+                          "You earned Perfect solves on 25 different regular levels.", \.perfectCompleted)
+        case .perfect100: ("Flawless Form", 100, 100, "Earn Perfect solves on 100 different regular levels.",
+                           "You earned Perfect solves on 100 different regular levels.", \.perfectCompleted)
+        case .limited25: ("Move Maestro", 50, 25, "Complete 25 different Limited Moves levels.",
+                          "You completed 25 different Limited Moves levels.", \.limitedCompleted)
+        case .rush10: ("Against the Clock", 50, 10, "Complete 10 different Time Rush rounds.",
+                       "You completed 10 different Time Rush rounds.", \.rushCompleted)
+        case .daily1: ("Daily Spark", 15, 1, "Complete your first daily maze.",
+                       "You completed your first daily maze.", \.dailyCompleted)
+        case .daily7: ("Daily Explorer", 50, 7, "Complete 7 different daily mazes. Consecutive days are not required.",
+                       "You completed 7 different daily mazes.", \.dailyCompleted)
+        case .coins100: ("Pocketful of Prisms", 35, 100, "Pick up 100 coins inside mazes.",
+                         "You picked up 100 coins inside mazes.", \.mazeCoinsCollected)
         }
     }
 
     func progress(in snapshot: GameCenterProgressSnapshot) -> Int {
-        let count: Int
-        switch self {
-        case .firstMaze, .classic25, .classic100, .classic500: count = snapshot.classicCompleted
-        case .perfect1, .perfect25, .perfect100: count = snapshot.perfectCompleted
-        case .limited25: count = snapshot.limitedCompleted
-        case .rush10: count = snapshot.rushCompleted
-        case .daily1, .daily7: count = snapshot.dailyCompleted
-        case .coins100: count = snapshot.mazeCoinsCollected
-        }
-        return max(0, count)
+        max(0, snapshot[keyPath: goal.count])
     }
 
     func percentComplete(in snapshot: GameCenterProgressSnapshot) -> Double {

@@ -4,12 +4,12 @@ import XCTest
 
 @MainActor
 final class AppsFlyerAttributionTests: XCTestCase {
-    func testMissingOrTemplateKeyCannotEnableSDK() {
+    func testMissingOrTemplateKeyCannotEnableSDK() throws {
         for key in [nil, "", "   ", "$(APPSFLYER_DEV_KEY)", "<YOUR_DEV_KEY>", "placeholder", "YOUR_DEV_KEY"] {
             let config = AppsFlyerConfiguration(developerKey: key)
             XCTAssertNil(config)
             let recorder = RecordingInstallAttributionTransport()
-            let service = makeService(recorder, configuration: config)
+            let service = try makeService(recorder, configuration: config)
             service.setEnabled(true)
             service.setUsageAnalyticsEnabled(true)
             XCTAssertFalse(service.isAvailable)
@@ -17,16 +17,12 @@ final class AppsFlyerAttributionTests: XCTestCase {
         }
     }
 
-    func testUsageOptOutBlocksDefaultAttributionUntilUsageIsReenabled() {
-        let defaults = makeDefaults()
+    func testUsageOptOutBlocksDefaultAttributionUntilUsageIsReenabled() throws {
+        let defaults = try makeGameDefaults()
         defaults.set(false, forKey: AnalyticsService.consentDefaultsKey)
         let recorder = RecordingInstallAttributionTransport()
-        let attribution = makeService(recorder, defaults: defaults)
-        let analytics = AnalyticsService(
-            defaults: defaults, transport: RecordingPurchaseAnalyticsTransport(),
-            runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false),
-            attribution: attribution
-        )
+        let attribution = try makeService(recorder, defaults: defaults)
+        let analytics = RecordingAnalyticsTransport().makeService(defaults, attribution: attribution)
         analytics.configure()
         XCTAssertTrue(attribution.isEnabled)
         XCTAssertTrue(recorder.actions.isEmpty)
@@ -36,12 +32,12 @@ final class AppsFlyerAttributionTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: AppsFlyerAttributionService.consentDefaultsKey))
     }
 
-    func testSavedAttributionOptOutRequiresReenablingAndActiveUsageAnalyticsInEitherOrder() {
+    func testSavedAttributionOptOutRequiresReenablingAndActiveUsageAnalyticsInEitherOrder() throws {
         for attributionFirst in [false, true] {
-            let defaults = makeDefaults()
+            let defaults = try makeGameDefaults()
             defaults.set(false, forKey: AppsFlyerAttributionService.consentDefaultsKey)
             let recorder = RecordingInstallAttributionTransport()
-            let service = makeService(recorder, defaults: defaults)
+            let service = try makeService(recorder, defaults: defaults)
             XCTAssertFalse(service.isEnabled)
             if attributionFirst { service.setEnabled(true) }
             else { service.setUsageAnalyticsEnabled(true) }
@@ -55,9 +51,9 @@ final class AppsFlyerAttributionTests: XCTestCase {
         }
     }
 
-    func testRepeatedChoiceUpdatesDoNotDuplicateInitializationOrSession() {
+    func testRepeatedChoiceUpdatesDoNotDuplicateInitializationOrSession() throws {
         let recorder = RecordingInstallAttributionTransport()
-        let service = makeService(recorder)
+        let service = try makeService(recorder)
         service.setEnabled(true)
         service.setUsageAnalyticsEnabled(true)
         recorder.signalReady()
@@ -66,9 +62,9 @@ final class AppsFlyerAttributionTests: XCTestCase {
         XCTAssertEqual(recorder.actions, ["initialize", "start"])
     }
 
-    func testEitherWithdrawalStopsAndRejectsLateReadyCallbacks() {
+    func testEitherWithdrawalStopsAndRejectsLateReadyCallbacks() throws {
         let recorder = RecordingInstallAttributionTransport()
-        let service = makeService(recorder)
+        let service = try makeService(recorder)
         service.setEnabled(true)
         service.setUsageAnalyticsEnabled(true)
         recorder.signalReady()
@@ -85,9 +81,9 @@ final class AppsFlyerAttributionTests: XCTestCase {
         XCTAssertEqual(recorder.actions, ["initialize", "start", "stop", "resume", "stop"])
     }
 
-    func testDecliningBeforeSDKReadyNeverSendsFirstSession() {
+    func testDecliningBeforeSDKReadyNeverSendsFirstSession() throws {
         let recorder = RecordingInstallAttributionTransport()
-        let service = makeService(recorder)
+        let service = try makeService(recorder)
         service.setEnabled(true)
         service.setUsageAnalyticsEnabled(true)
         service.setEnabled(false)
@@ -95,11 +91,11 @@ final class AppsFlyerAttributionTests: XCTestCase {
         XCTAssertEqual(recorder.actions, ["initialize", "stop"])
     }
 
-    func testSavedAttributionChoiceStillNeedsActiveUsageAnalyticsOnNewLaunch() {
-        let defaults = makeDefaults()
+    func testSavedAttributionChoiceStillNeedsActiveUsageAnalyticsOnNewLaunch() throws {
+        let defaults = try makeGameDefaults()
         defaults.set(true, forKey: AppsFlyerAttributionService.consentDefaultsKey)
         let recorder = RecordingInstallAttributionTransport()
-        let service = makeService(recorder, defaults: defaults)
+        let service = try makeService(recorder, defaults: defaults)
         XCTAssertTrue(service.isEnabled)
         service.setUsageAnalyticsEnabled(false)
         XCTAssertTrue(recorder.actions.isEmpty)
@@ -107,23 +103,23 @@ final class AppsFlyerAttributionTests: XCTestCase {
         XCTAssertEqual(recorder.actions, ["initialize"])
         service.setEnabled(false)
         let nextRecorder = RecordingInstallAttributionTransport()
-        let nextLaunch = makeService(nextRecorder, defaults: defaults)
+        let nextLaunch = try makeService(nextRecorder, defaults: defaults)
         nextLaunch.setUsageAnalyticsEnabled(true)
         XCTAssertFalse(nextLaunch.isEnabled)
         XCTAssertTrue(nextRecorder.actions.isEmpty)
     }
 
-    func testDebugAndTestsRemainSuppressedWithBothSavedChoices() {
+    func testDebugAndTestsRemainSuppressedWithBothSavedChoices() throws {
         let runtimes = [
             AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: true),
             AnalyticsRuntime(arguments: ["--uitesting", "--analytics-debug"], environment: [:], isDebugBuild: true),
             AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false, isRunningTests: true)
         ]
         for runtime in runtimes {
-            let defaults = makeDefaults()
+            let defaults = try makeGameDefaults()
             defaults.set(true, forKey: AppsFlyerAttributionService.consentDefaultsKey)
             let recorder = RecordingInstallAttributionTransport()
-            let service = makeService(recorder, defaults: defaults, runtime: runtime)
+            let service = try makeService(recorder, defaults: defaults, runtime: runtime)
             service.setUsageAnalyticsEnabled(true)
             service.setEnabled(true)
             recorder.signalReady()
@@ -131,32 +127,28 @@ final class AppsFlyerAttributionTests: XCTestCase {
         }
     }
 
-    func testAttributionDefaultsOnWithoutSavingAChoiceAndNeedsAValidKey() {
+    func testAttributionDefaultsOnWithoutSavingAChoiceAndNeedsAValidKey() throws {
         for configuration in [nil, AppsFlyerConfiguration(developerKey: "unit-test-only-not-an-account-key")] {
-            let defaults = makeDefaults()
+            let defaults = try makeGameDefaults()
             let recorder = RecordingInstallAttributionTransport()
-            let attribution = makeService(recorder, defaults: defaults, configuration: configuration)
-            let firebase = RecordingPurchaseAnalyticsTransport()
-            let analytics = AnalyticsService(
-                defaults: defaults, transport: firebase,
-                runtime: AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false),
-                attribution: attribution
-            )
+            let attribution = try makeService(recorder, defaults: defaults, configuration: configuration)
+            let firebase = RecordingAnalyticsTransport()
+            let analytics = firebase.makeService(defaults, attribution: attribution)
             analytics.configure()
-            XCTAssertTrue(firebase.actions.contains("collection:true"))
+            XCTAssertTrue(firebase.actions.contains(.collection(true)))
             XCTAssertTrue(attribution.isEnabled)
             XCTAssertNil(defaults.object(forKey: AppsFlyerAttributionService.consentDefaultsKey))
             XCTAssertEqual(recorder.actions, configuration == nil ? [] : ["initialize"])
             analytics.setEnabled(false)
             recorder.signalReady()
-            XCTAssertTrue(firebase.actions.contains("collection:false"))
+            XCTAssertTrue(firebase.actions.contains(.collection(false)))
             XCTAssertEqual(recorder.actions, configuration == nil ? [] : ["initialize", "stop"])
         }
     }
 
-    func testQueuedReadinessCannotSurviveWithdrawalAndImmediateReenable() {
+    func testQueuedReadinessCannotSurviveWithdrawalAndImmediateReenable() throws {
         let recorder = RecordingInstallAttributionTransport()
-        let service = makeService(recorder)
+        let service = try makeService(recorder)
         let readiness = AttributionSessionReadiness()
         service.setEnabled(true)
         service.setUsageAnalyticsEnabled(true)
@@ -177,17 +169,10 @@ final class AppsFlyerAttributionTests: XCTestCase {
         defaults: UserDefaults? = nil,
         configuration: AppsFlyerConfiguration? = AppsFlyerConfiguration(developerKey: "unit-test-only-not-an-account-key"),
         runtime: AnalyticsRuntime = AnalyticsRuntime(arguments: [], environment: [:], isDebugBuild: false)
-    ) -> AppsFlyerAttributionService {
+    ) throws -> AppsFlyerAttributionService {
         // The fixture configuration only reaches a recorder, never the real SDK.
-        AppsFlyerAttributionService(defaults: defaults ?? makeDefaults(), configuration: configuration,
-                                   transport: recorder, runtime: runtime)
-    }
-
-    private func makeDefaults() -> UserDefaults {
-        let name = "AppsFlyerAttributionTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
-        return defaults
+        try AppsFlyerAttributionService(defaults: defaults ?? makeGameDefaults(), configuration: configuration,
+                                       transport: recorder, runtime: runtime)
     }
 }
 #endif

@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 @MainActor
-final class AppsFlyerAttributionService: ObservableObject, InstallAttributionConsentUpdating {
+final class AppsFlyerAttributionService: ObservableObject {
     static let shared = AppsFlyerAttributionService(
         defaults: .standard, configuration: AppsFlyerConfiguration(bundle: .main),
         transport: AppsFlyerAttributionTransport(), runtime: .current
@@ -12,21 +12,18 @@ final class AppsFlyerAttributionService: ObservableObject, InstallAttributionCon
     @Published private(set) var isEnabled: Bool
     let isAvailable: Bool
     private let defaults: UserDefaults
-    private let configuration: AppsFlyerConfiguration?
     private let transport: any InstallAttributionTransport
-    private let runtime: AnalyticsRuntime
     private var usageAnalyticsEnabled = false
-    private enum State { case idle, collecting, stopped }
-    private var state = State.idle
+    private enum State { case suppressed, idle(AppsFlyerConfiguration), collecting, stopped }
+    private var state = State.suppressed
 
     init(defaults: UserDefaults, configuration: AppsFlyerConfiguration?,
          transport: any InstallAttributionTransport, runtime: AnalyticsRuntime) {
         self.defaults = defaults
-        self.configuration = configuration
         self.transport = transport
-        self.runtime = runtime
         isEnabled = SharingPreference.installAttribution.isEnabled(in: defaults)
         isAvailable = configuration != nil
+        if runtime.allowsCollection, let configuration { state = .idle(configuration) }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -41,26 +38,20 @@ final class AppsFlyerAttributionService: ObservableObject, InstallAttributionCon
     }
 
     private func applyChoice() {
-        guard runtime.allowsCollection, isEnabled, usageAnalyticsEnabled,
-              let configuration else {
-            if state == .collecting {
-                state = .stopped
-                transport.stop()
-            }
-            return
-        }
-        switch state {
-        case .collecting: return
-        case .stopped:
-            state = .collecting
-            // AppsFlyer's stop(false) resumes the SDK. Do not also call start here.
-            transport.resume()
-        case .idle:
+        switch (isEnabled && usageAnalyticsEnabled, state) {
+        case (true, .idle(let configuration)):
             state = .collecting
             transport.initialize(configuration: configuration) { [weak self] in
-                guard let self, self.state == .collecting else { return }
+                guard let self, case .collecting = self.state else { return }
                 self.transport.startSession()
             }
+        case (true, .stopped):
+            state = .collecting
+            transport.resume() // Resuming already starts a session.
+        case (false, .collecting):
+            state = .stopped
+            transport.stop()
+        default: break
         }
     }
 }

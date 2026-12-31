@@ -18,15 +18,18 @@ struct MazeMotionTimeline {
     var isMoving: Bool { !moves.isEmpty }
 
     mutating func reset(position cell: GridCell, painted: Set<GridCell>) {
-        moves.removeAll(keepingCapacity: true)
-        elapsed = 0
-        remainingDuration = 0
-        playbackRate = 1
-        finalMovePlaybackRate = 1
-        continuationStart = nil
-        crossedCells = 0
-        position = SIMD2(Float(cell.column), Float(cell.row))
-        self.painted = painted
+        self = Self(position: SIMD2(Float(cell.column), Float(cell.row)), painted: painted)
+    }
+
+    private func fraction(of move: MazeSceneMove) -> Double {
+        // Only the final turn eases to a stop. A queued move continues linearly
+        // from the visible position at the moment the next turn arrived.
+        if let start = continuationStart {
+            let progress = (elapsed - start.elapsed) / (move.duration - start.elapsed)
+            return start.fraction + (1 - start.fraction) * progress
+        }
+        let time = elapsed / move.duration
+        return time + time * time * (1 - time)
     }
 
     mutating func enqueue(_ move: MazeSceneMove) {
@@ -36,12 +39,7 @@ struct MazeMotionTimeline {
             // turn is visibly moving within two frames at 120 Hz during bursts.
             playbackRate = max(playbackRate, remainingDuration / Self.maximumQueuedStartDelay)
             finalMovePlaybackRate = max(1, move.duration / (0.10 - Self.maximumQueuedStartDelay))
-            if continuationStart == nil {
-                // Rebase from the visible eased position. Switching straight
-                // to linear progress would rewind a slide already in flight.
-                let time = elapsed / current.duration
-                continuationStart = (elapsed, time + time * time * (1 - time))
-            }
+            if continuationStart == nil { continuationStart = (elapsed, fraction(of: current)) }
         }
         moves.append(move)
         remainingDuration += move.duration
@@ -67,16 +65,7 @@ struct MazeMotionTimeline {
             // Floating-point remainder must not cost another whole display
             // frame after the ball has effectively reached its destination.
             if move.duration - elapsed < 0.000000001 { elapsed = move.duration }
-            let timeFraction = min(1, elapsed / move.duration)
-            let fraction: Double
-            if let continuationStart {
-                // A queued turn continues through the wall contact without
-                // braking to zero. Only the final move eases into its stop.
-                let progress = (elapsed - continuationStart.elapsed) / (move.duration - continuationStart.elapsed)
-                fraction = continuationStart.fraction + (1 - continuationStart.fraction) * progress
-            } else {
-                fraction = timeFraction + timeFraction * timeFraction * (1 - timeFraction)
-            }
+            let fraction = fraction(of: move)
             let origin = SIMD2(Float(move.origin.column), Float(move.origin.row))
             let target = SIMD2(Float(move.position.column), Float(move.position.row))
             let next = origin + (target - origin) * Float(fraction)
@@ -92,7 +81,7 @@ struct MazeMotionTimeline {
                 }
                 crossedCells = reached
             }
-            if timeFraction >= 1 {
+            if elapsed >= move.duration {
                 painted.formUnion(move.painted)
                 update.wallImpactDirection = target - origin
                 if move.isComplete { update.completedAt = move.position }
@@ -102,7 +91,7 @@ struct MazeMotionTimeline {
                 continuationStart = moves.count - consumed > 1 ? (0, 0) : nil
             }
         }
-        if consumed > 0 { moves.removeFirst(consumed) }
+        moves.removeFirst(consumed)
         if moves.isEmpty {
             remainingDuration = 0
             playbackRate = 1

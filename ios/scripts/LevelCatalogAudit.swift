@@ -30,10 +30,8 @@ package enum LevelCatalogAudit {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         process.arguments = reverse ? ["--snapshot", "--reverse"] : ["--snapshot"]
-        var environment = ProcessInfo.processInfo.environment
-        environment.removeValue(forKey: "SWIFT_DETERMINISTIC_HASHING")
-        if deterministicHashing { environment["SWIFT_DETERMINISTIC_HASHING"] = "1" }
-        process.environment = environment
+        process.environment = ProcessInfo.processInfo.environment
+        process.environment?["SWIFT_DETERMINISTIC_HASHING"] = deterministicHashing ? "1" : nil
         let pipe = Pipe()
         process.standardOutput = pipe
         try process.run()
@@ -48,8 +46,8 @@ package enum LevelCatalogAudit {
     }
 
     static func describe(_ level: MazeLevel) -> String {
-        let cells = level.openCells.sorted().map { "\($0.row),\($0.column)" }.joined(separator: ";")
-        let coins = level.coinCells.sorted().map { "\($0.row),\($0.column)" }.joined(separator: ";")
+        let cells = EngineAudit.coordinates(level.openCells)
+        let coins = EngineAudit.coordinates(level.coinCells)
         let route = level.solution.map(\.rawValue).joined(separator: ",")
         return "\(level.mode.rawValue)|\(level.number)|\(level.width)x\(level.height)|\(level.start.row),\(level.start.column)|\(cells)|\(coins)|\(route)|\(level.moveLimit ?? -1)|\(level.timeLimit ?? -1)"
     }

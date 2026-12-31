@@ -1,11 +1,11 @@
 import XCTest
 
+@MainActor
 final class PrivacySettingsUITests: XCTestCase {
-    @MainActor
     func testInstantRewardsAndAdFreeSettingsInTestFlight() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        let testFlight = ["--simulate-testflight", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        let testFlight = ["--simulate-testflight"] + englishLocale
         app.launchArguments = testFlight + ["--uitesting", "--ui-test-level", "6"]
         app.launchEnvironment["PRISM_GAME_CENTER_STATE"] = "offline"
         app.launch()
@@ -28,12 +28,10 @@ final class PrivacySettingsUITests: XCTestCase {
         app.buttons["coinShopDone"].tap()
 
         // Relaunch with normal ad configuration and without the UI test hint shortcut.
-        app.terminate()
-        app.launchArguments = testFlight
-        app.launch()
+        app.relaunch(arguments: testFlight)
         XCTAssertTrue(wallet.waitForExistence(timeout: 15))
         XCTAssertEqual(wallet.label, "100 coins")
-        XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level 6")
+        XCTAssertEqual(app.levelTitle.label, "Level 6")
         func tapReward(_ identifier: String) {
             let button = app.buttons[identifier]
             XCTAssertTrue(button.waitForExistence(timeout: 5))
@@ -45,16 +43,14 @@ final class PrivacySettingsUITests: XCTestCase {
                     evaluatedWith: app.staticTexts["playInstructions"])
         waitForExpectations(timeout: 5)
         tapReward("reward_skip")
-        XCTAssertEqual(app.staticTexts["levelTitle"].label, "Level 7")
+        XCTAssertEqual(app.levelTitle.label, "Level 7")
         XCTAssertEqual(wallet.label, "100 coins")
 
         // Before the first swipe, the clock is stationary.
-        let modes = app.segmentedControls["modePicker"]
+        let modes = app.modePicker
         modes.buttons["Time Rush"].tap()
         let clock = app.staticTexts["timeRemaining"]
-        let parts = clock.label.split(separator: ":").compactMap { Int($0) }
-        guard parts.count == 2 else { return XCTFail("Unexpected clock: \(clock.label)") }
-        let extended = parts[0] * 60 + parts[1] + 30
+        let extended = remainingSeconds(app) + 30
         tapReward("reward_extraTime")
         XCTAssertEqual(clock.label, String(format: "%02d:%02d", extended / 60, extended % 60))
 
@@ -71,7 +67,6 @@ final class PrivacySettingsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["manageAdPrivacy"].exists)
     }
 
-    @MainActor
     func testAnalyticsAndAttributionOptOutsPersistAcrossLaunches() {
         let app = XCUIApplication()
         // Exercise the normal launch path. The old usage prompt skipped --uitesting.
@@ -91,11 +86,9 @@ final class PrivacySettingsUITests: XCTestCase {
             XCTAssertEqual(analytics.value as? String, "1")
         }
         set(analytics, enabled: false)
-        app.terminate()
 
         // Resetting game progress must leave the privacy settings intact.
-        app.launchArguments = ["--uitesting"]
-        app.launch()
+        app.relaunch(arguments: ["--uitesting"])
         openPrivacySettings(app)
         XCTAssertEqual(analytics.value as? String, "0")
         capture(app, "Independent sharing settings")
@@ -105,7 +98,6 @@ final class PrivacySettingsUITests: XCTestCase {
         }
     }
 
-    @MainActor
     private func openPrivacySettings(_ app: XCUIApplication) {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 20))
         app.buttons["Settings"].tap()
@@ -113,7 +105,6 @@ final class PrivacySettingsUITests: XCTestCase {
         XCTAssertFalse(app.switches["Share saved and future crash reports"].exists)
     }
 
-    @MainActor
     private func reveal(_ toggle: XCUIElement, in app: XCUIApplication, scrollingUp: Bool) {
         for _ in 0..<8 where !toggle.exists || !toggle.isHittable {
             if scrollingUp { app.swipeUp() } else { app.swipeDown() }
@@ -121,7 +112,6 @@ final class PrivacySettingsUITests: XCTestCase {
         XCTAssertTrue(toggle.exists && toggle.isHittable)
     }
 
-    @MainActor
     private func set(_ toggle: XCUIElement, enabled: Bool) {
         if (toggle.value as? String == "1") != enabled {
             toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()

@@ -1,26 +1,30 @@
 import Foundation
 import OSLog
 
-/// Every hardware property belongs to `queue`, including normalized callbacks.
-/// Each foreground session and hardware instance rejects stale native events.
+/// Each engine starts once. All mutations and native callbacks run on the worker queue.
 final class MazeHapticEngineWorker: @unchecked Sendable {
-    private enum Intent {
-        case idle
-        case rolling
-        case completion(requestedAt: TimeInterval)
+    private enum Intent: Equatable, Sendable {
+        case idle, rolling, completion(requestedAt: TimeInterval)
+    }
+
+    private struct Engine {
+        let id = UUID()
+        let hardware: any MazeHapticHardware
+        var ready = false
+    }
+
+    private enum Event: Sendable {
+        case prepare, request(Intent), stop, suspend
+        case started(UUID, Error?), interrupted(UUID)
     }
 
     private let queue: DispatchQueue
     private let makeHardware: @Sendable () throws -> any MazeHapticHardware
     private let uptime: @Sendable () -> TimeInterval
     private let logger = Logger(subsystem: "com.jonluca.prismroll", category: "Haptics")
-    private var hardware: (any MazeHapticHardware)?
-    private var hardwareID: UUID?
-    private var startID: UUID?
+    private var engine: Engine?
     private var sessionID: UUID?
     private var intent = Intent.idle
-    private var ready = false
-    private var rolling = false
     private var onAvailability: (@Sendable (UUID, MazeHapticAvailability) -> Void)?
     private var onInterruption: (@Sendable (UUID) -> Void)?
 
@@ -40,160 +44,95 @@ final class MazeHapticEngineWorker: @unchecked Sendable {
         }
     }
 
-    func prepare(sessionID: UUID) {
-        queue.async {
-            if self.sessionID != sessionID {
-                self.releaseHardware()
-                self.intent = .idle
-                self.sessionID = sessionID
-            }
-            self.ensureStarted()
-        }
-    }
+    func prepare(sessionID: UUID) { send(.prepare, sessionID) }
+    func stop(sessionID: UUID) { send(.stop, sessionID) }
+    func suspend(sessionID: UUID) { send(.suspend, sessionID) }
+    func shutdown() { queue.async { self.reset(nil) } }
 
     func setRolling(_ rolling: Bool, sessionID: UUID) {
-        queue.async {
-            guard self.sessionID == sessionID else { return }
-            if rolling {
-                // A failed request may be retried on the next rolling interval,
-                // never on every display frame of this same interval.
-                if case .rolling = self.intent { return }
-                self.intent = .rolling
-                self.ensureStarted()
-            } else {
-                self.intent = .idle
-                self.stopRolling()
-            }
-        }
+        send(.request(rolling ? .rolling : .idle), sessionID)
     }
 
     func playCompletion(sessionID: UUID) {
-        let requestedAt = uptime()
+        send(.request(.completion(requestedAt: uptime())), sessionID)
+    }
+
+    private func send(_ event: Event, _ sessionID: UUID) {
         queue.async {
+            if case .prepare = event, self.sessionID != sessionID { self.reset(sessionID) }
             guard self.sessionID == sessionID else { return }
-            self.stopRolling()
-            self.intent = .completion(requestedAt: requestedAt)
-            self.ensureStarted()
+            do { try self.handle(event, sessionID) }
+            catch { self.fail(error) }
         }
     }
 
-    func stop(sessionID: UUID) {
-        queue.async {
-            guard self.sessionID == sessionID else { return }
-            self.intent = .idle
-            do {
-                try self.hardware?.stopPlayers()
-                self.rolling = false
-            } catch { self.fail(error, operation: "stop players") }
+    private func handle(_ event: Event, _ sessionID: UUID) throws {
+        switch event {
+        case .suspend:
+            return reset(nil)
+        case .stop:
+            intent = .idle
+            try engine?.hardware.stopPlayers()
+            return
+        case .interrupted(let id):
+            guard engine?.id == id else { return }
+            reset(sessionID)
+            onAvailability?(sessionID, .unavailable)
+            onInterruption?(sessionID)
+            return
+        case .prepare:
+            guard engine == nil else { return }
+        case .started(let id, let error):
+            guard let engine, engine.id == id, !engine.ready else { return }
+            if let error { throw error }
+            try engine.hardware.preparePlayers()
+            self.engine?.ready = true
+            onAvailability?(sessionID, .ready)
+        case .request(let next):
+            if intent == .rolling {
+                // A failed roll retries on the next interval, never on every frame.
+                guard next != .rolling else { return }
+                if let engine, engine.ready {
+                    do { try engine.hardware.stopRolling() }
+                    catch { fail(error) }
+                }
+            }
+            intent = next
+            guard next != .idle else { return }
         }
+        try playOrStart(sessionID)
     }
 
-    func suspend(sessionID: UUID) {
-        queue.async {
-            if self.sessionID == sessionID { self.endSession() }
-        }
-    }
-
-    func shutdown() {
-        queue.async { self.endSession() }
-    }
-
-    private func endSession() {
-        sessionID = nil
-        intent = .idle
-        releaseHardware()
-    }
-
-    private func ensureStarted() {
-        guard let sessionID else { return }
-        if ready {
-            playCurrentIntent()
+    private func playOrStart(_ sessionID: UUID) throws {
+        guard let engine else {
+            let engine = Engine(hardware: try makeHardware())
+            self.engine = engine
+            let id = engine.id
+            engine.hardware.setInterruptionHandler { [weak self] in self?.send(.interrupted(id), sessionID) }
+            onAvailability?(sessionID, .preparing)
+            engine.hardware.start { [weak self] in self?.send(.started(id, $0), sessionID) }
             return
         }
-        guard startID == nil else { return }
-        do {
-            if hardware == nil {
-                let hardware = try makeHardware()
-                let hardwareID = UUID()
-                hardware.setInterruptionHandler { [weak self] in
-                    self?.queue.async { [weak self] in self?.interrupted(hardwareID: hardwareID) }
-                }
-                self.hardware = hardware
-                self.hardwareID = hardwareID
-            }
-            guard let hardware, let hardwareID else { return }
-            let startID = UUID()
-            self.startID = startID
-            onAvailability?(sessionID, .preparing)
-            hardware.start { [weak self] error in
-                self?.queue.async { [weak self] in
-                    guard let self, self.sessionID == sessionID,
-                          self.hardwareID == hardwareID, self.startID == startID,
-                          let hardware = self.hardware else { return }
-                    self.startID = nil
-                    if let error {
-                        self.fail(error, operation: "start engine")
-                        return
-                    }
-                    do {
-                        try hardware.preparePlayers()
-                        self.ready = true
-                        self.onAvailability?(sessionID, .ready)
-                        self.playCurrentIntent()
-                    } catch { self.fail(error, operation: "prepare players") }
-                }
-            }
-        } catch { fail(error, operation: "create engine") }
+        guard engine.ready else { return }
+        switch intent {
+        case .idle: break
+        case .rolling: try engine.hardware.startRolling()
+        case .completion(let time):
+            intent = .idle
+            if uptime() - time < 0.15 { try engine.hardware.playCompletion() }
+        }
     }
 
-    private func playCurrentIntent() {
-        guard let hardware else { return }
-        do {
-            switch intent {
-            case .idle:
-                break
-            case .rolling:
-                guard !rolling else { return }
-                try hardware.startRolling()
-                rolling = true
-            case .completion(let requestedAt):
-                intent = .idle
-                guard uptime() - requestedAt < 0.15 else { return }
-                try hardware.playCompletion()
-            }
-        } catch { fail(error, operation: "play pattern") }
-    }
-
-    private func stopRolling() {
-        guard rolling else { return }
-        do {
-            try hardware?.stopRolling()
-            rolling = false
-        } catch { fail(error, operation: "stop rolling") }
-    }
-
-    private func interrupted(hardwareID: UUID) {
-        guard self.hardwareID == hardwareID, let sessionID else { return }
-        intent = .idle
-        releaseHardware()
-        onAvailability?(sessionID, .unavailable)
-        onInterruption?(sessionID)
-    }
-
-    private func fail(_ error: Error, operation: String) {
-        logger.error("Haptic \(operation, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-        if case .completion = intent { intent = .idle }
-        releaseHardware()
+    private func fail(_ error: Error) {
+        logger.error("Haptic playback failed: \(String(describing: error), privacy: .public)")
+        reset(sessionID, intent: intent == .rolling ? .rolling : .idle)
         if let sessionID { onAvailability?(sessionID, .unavailable) }
     }
 
-    private func releaseHardware() {
-        let previous = hardware
-        hardware = nil
-        hardwareID = nil
-        startID = nil
-        ready = false
-        rolling = false
-        previous?.shutdown()
+    private func reset(_ sessionID: UUID?, intent: Intent = .idle) {
+        self.sessionID = sessionID
+        self.intent = intent
+        engine?.hardware.shutdown()
+        engine = nil
     }
 }

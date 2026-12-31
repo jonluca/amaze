@@ -26,9 +26,9 @@ struct ProgressData: Codable, Equatable, Sendable {
     private var dailyChallenges = DailyStreak()
 
     private struct LevelRecord: Codable, Equatable, Sendable {
-        var bestMoves: Int
-        var hasOptimalCompletion: Bool
-        var board: RecordedBoard?
+        let bestMoves: Int
+        let hasOptimalCompletion: Bool
+        let board: RecordedBoard?
     }
 
     private struct RecordedBoard: Codable, Equatable, Sendable {
@@ -47,40 +47,39 @@ struct ProgressData: Codable, Equatable, Sendable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case points, endlessLevel, challengeLevel, timedLevel, ownedSkinIDs, selectedSkinID
-        case hapticsEnabled, soundEnabled, completedLevels, claimedMilestoneIDs
-        case perfectFeedbackEnabled, directionButtonsEnabled, tutorialDismissed
-        case rewardedLevelKeys, bonusLevelKeys, collectedCoinKeys, collectedCoinCounts, completedDailyChallengeIDs
-        case levelRecords
-        case receivedCoinTransactionIDs, pendingLegacySkinMilestoneReward
-        case dailyLogin, dailyChallenges
-    }
-
     init() {}
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        points = try values.decodeIfPresent(Int.self, forKey: .points) ?? 0
-        endlessLevel = try values.decodeIfPresent(Int.self, forKey: .endlessLevel) ?? 1
-        challengeLevel = try values.decodeIfPresent(Int.self, forKey: .challengeLevel) ?? 1
-        timedLevel = try values.decodeIfPresent(Int.self, forKey: .timedLevel) ?? 1
-        ownedSkinIDs = try values.decodeIfPresent([String].self, forKey: .ownedSkinIDs) ?? ["coral"]
-        selectedSkinID = try values.decodeIfPresent(String.self, forKey: .selectedSkinID) ?? "coral"
-        hapticsEnabled = try values.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
-        soundEnabled = try values.decodeIfPresent(Bool.self, forKey: .soundEnabled) ?? true
-        perfectFeedbackEnabled = try values.decodeIfPresent(Bool.self, forKey: .perfectFeedbackEnabled) ?? true
-        directionButtonsEnabled = try values.decodeIfPresent(Bool.self, forKey: .directionButtonsEnabled) ?? false
-        tutorialDismissed = try values.decodeIfPresent(Bool.self, forKey: .tutorialDismissed) ?? false
-        rewardedLevelKeys = try values.decodeIfPresent(Set<String>.self, forKey: .rewardedLevelKeys) ?? []
-        levelRecords = try values.decodeIfPresent([String: LevelRecord].self, forKey: .levelRecords) ?? [:]
-        bonusLevelKeys = try values.decodeIfPresent(Set<String>.self, forKey: .bonusLevelKeys) ?? []
+        // Missing fields keep the same defaults as a new save. Type errors still throw.
+        func restore<T: Decodable>(_ key: CodingKeys, _ field: inout T) throws {
+            if let value = try values.decodeIfPresent(T.self, forKey: key) { field = value }
+        }
+        try restore(.points, &points)
+        try restore(.endlessLevel, &endlessLevel)
+        try restore(.challengeLevel, &challengeLevel)
+        try restore(.timedLevel, &timedLevel)
+        try restore(.ownedSkinIDs, &ownedSkinIDs)
+        try restore(.selectedSkinID, &selectedSkinID)
+        try restore(.hapticsEnabled, &hapticsEnabled)
+        try restore(.soundEnabled, &soundEnabled)
+        try restore(.perfectFeedbackEnabled, &perfectFeedbackEnabled)
+        try restore(.directionButtonsEnabled, &directionButtonsEnabled)
+        try restore(.tutorialDismissed, &tutorialDismissed)
+        try restore(.rewardedLevelKeys, &rewardedLevelKeys)
+        try restore(.levelRecords, &levelRecords)
+        try restore(.bonusLevelKeys, &bonusLevelKeys)
+        try restore(.claimedMilestoneIDs, &claimedMilestoneIDs)
+        try restore(.receivedCoinTransactionIDs, &receivedCoinTransactionIDs)
+        try restore(.collectedCoinKeys, &collectedCoinKeys)
+        try restore(.completedDailyChallengeIDs, &completedDailyChallengeIDs)
+        try restore(.dailyLogin, &dailyLogin)
+        try restore(.dailyChallenges, &dailyChallenges)
+
         completedLevels = try values.decodeIfPresent(Int.self, forKey: .completedLevels) ?? rewardedLevelKeys.count
-        claimedMilestoneIDs = try values.decodeIfPresent(Set<String>.self, forKey: .claimedMilestoneIDs) ?? []
-        receivedCoinTransactionIDs = try values.decodeIfPresent(Set<String>.self, forKey: .receivedCoinTransactionIDs) ?? []
+        let legacy = MilestoneChallenge.legacyBallCollector
         pendingLegacySkinMilestoneReward = try values.decodeIfPresent(Bool.self, forKey: .pendingLegacySkinMilestoneReward)
-            ?? (Set(ownedSkinIDs).count >= 4 && !claimedMilestoneIDs.contains("skin-collector"))
-        collectedCoinKeys = try values.decodeIfPresent(Set<String>.self, forKey: .collectedCoinKeys) ?? []
+            ?? (legacy.isComplete(in: self) && !claimedMilestoneIDs.contains(legacy.id))
         if let counts = try values.decodeIfPresent([String: Int].self, forKey: .collectedCoinCounts) {
             collectedCoinCounts = counts
         } else {
@@ -91,9 +90,6 @@ struct ProgressData: Codable, Equatable, Sendable {
                 collectedCoinCounts[String(key[..<separator]), default: 0] += 1
             }
         }
-        completedDailyChallengeIDs = try values.decodeIfPresent(Set<String>.self, forKey: .completedDailyChallengeIDs) ?? []
-        dailyLogin = try values.decodeIfPresent(DailyStreak.self, forKey: .dailyLogin) ?? DailyStreak()
-        dailyChallenges = try values.decodeIfPresent(DailyStreak.self, forKey: .dailyChallenges) ?? DailyStreak()
     }
 
     static let dailyRewards = [25, 30, 35, 40, 45, 50, 55]
@@ -103,10 +99,14 @@ struct ProgressData: Codable, Equatable, Sendable {
     var dailyChallengeStreak: Int { dailyChallenges.count }
 
     var currentMilestones: [MilestoneChallenge] {
-        var milestones = MilestoneChallenge.current(in: self)
-        if pendingLegacySkinMilestoneReward && !claimedMilestoneIDs.contains("skin-collector") {
-            milestones.append(.legacyBallCollector)
+        let legacy = MilestoneChallenge.legacyBallCollector
+        var milestones = MilestoneChallenge.Track.allCases.map { track in
+            // An older save can claim a later tier before an earlier one.
+            var tier = 0
+            while claimedMilestoneIDs.contains(MilestoneChallenge.make(track: track, tier: tier).id) { tier += 1 }
+            return MilestoneChallenge.make(track: track, tier: tier)
         }
+        if pendingLegacySkinMilestoneReward && !claimedMilestoneIDs.contains(legacy.id) { milestones.append(legacy) }
         return milestones
     }
 
@@ -133,11 +133,15 @@ struct ProgressData: Codable, Equatable, Sendable {
         return levelRecords[completionKey(number: number, mode: mode)]?.bestMoves
     }
 
-    /// Shared scores must describe the exact geometry included in the link.
+    /// Shared scores and proofs require a matching board, including its start.
+    private func record(for level: MazeLevel) -> LevelRecord? {
+        guard let record = levelRecords[completionKey(for: level)],
+              let board = record.board, board == RecordedBoard(level) else { return nil }
+        return record
+    }
+
     func bestMoves(for level: MazeLevel) -> Int? {
-        guard level.mode != .timed, let board = RecordedBoard(level),
-              let record = levelRecords[completionKey(for: level)], record.board == board else { return nil }
-        return record.bestMoves
+        level.mode == .timed ? nil : record(for: level)?.bestMoves
     }
 
     func hasOptimalCompletion(number: Int, mode: GameMode) -> Bool {
@@ -154,11 +158,8 @@ struct ProgressData: Codable, Equatable, Sendable {
         return levelRecords[key]?.hasOptimalCompletion == true
     }
 
-    /// A proof belongs to its exact board, including the starting position.
     func optimalMoves(for level: MazeLevel) -> Int? {
-        guard hasCompleted(level), let board = RecordedBoard(level),
-              let record = levelRecords[completionKey(for: level)],
-              record.hasOptimalCompletion, record.board == board else { return nil }
+        guard hasCompleted(level), let record = record(for: level), record.hasOptimalCompletion else { return nil }
         return record.bestMoves
     }
 
@@ -174,15 +175,10 @@ struct ProgressData: Codable, Equatable, Sendable {
             key += ":stage:\(stageIndex)"
         }
         let board = RecordedBoard(run.level)
-        var record = levelRecords[key].flatMap { $0.board == board ? $0 : nil }
-            ?? LevelRecord(bestMoves: run.moves, hasOptimalCompletion: false, board: board)
-        if optimality == .optimal {
-            record.bestMoves = run.moves
-        } else if !record.hasOptimalCompletion {
-            record.bestMoves = min(record.bestMoves, run.moves)
-        }
-        record.hasOptimalCompletion = record.hasOptimalCompletion || optimality == .optimal
-        levelRecords[key] = record
+        let proved = optimality == .optimal
+        if !proved, let saved = levelRecords[key], saved.board == board,
+           saved.hasOptimalCompletion || saved.bestMoves <= run.moves { return }
+        levelRecords[key] = LevelRecord(bestMoves: run.moves, hasOptimalCompletion: proved, board: board)
     }
 
     func hasClaimedAdBonus(level: MazeLevel) -> Bool {
@@ -199,33 +195,31 @@ struct ProgressData: Codable, Equatable, Sendable {
     mutating func completeLevel(_ level: MazeLevel) -> Int {
         let key = completionKey(for: level)
         guard rewardedLevelKeys.insert(key).inserted else { return 0 }
-        if completedLevels < Int.max { completedLevels += 1 }
+        completedLevels = min(completedLevels, Int.max - 1) + 1
         unlockNextLevel(after: level)
         let award = points > Int.max - 50 ? Int.max - points : 50
         points += award
         return award
     }
 
-    func unlockedLevel(in mode: GameMode) -> Int {
+    private func levelPath(in mode: GameMode) -> WritableKeyPath<Self, Int> {
         switch mode {
-        case .endless: endlessLevel
-        case .challenge: challengeLevel
-        case .timed: timedLevel
+        case .endless: \.endlessLevel
+        case .challenge: \.challengeLevel
+        case .timed: \.timedLevel
         }
     }
 
+    func unlockedLevel(in mode: GameMode) -> Int { self[keyPath: levelPath(in: mode)] }
+
     mutating func unlockNextLevel(after level: MazeLevel) {
-        let nextLevel = level.number == Int.max ? Int.max : level.number + 1
-        switch level.mode {
-        case .endless: endlessLevel = max(endlessLevel, nextLevel)
-        case .challenge: challengeLevel = max(challengeLevel, nextLevel)
-        case .timed: timedLevel = max(timedLevel, nextLevel)
-        }
+        let path = levelPath(in: level.mode)
+        self[keyPath: path] = max(self[keyPath: path], min(level.number, Int.max - 1) + 1)
     }
 
     /// Legacy saves can include stage or malformed keys. Only canonical positive
     /// level IDs count towards the journey, milestones and Game Center.
-    private func completionKeys(in mode: GameMode) -> some Sequence<String> {
+    private func completionKeys(in mode: GameMode) -> some Collection<String> {
         let prefix = "\(mode.rawValue):"
         return rewardedLevelKeys.lazy.filter { key in
             guard key.hasPrefix(prefix) else { return false }
@@ -236,7 +230,7 @@ struct ProgressData: Codable, Equatable, Sendable {
     }
 
     func completedLevelCount(in mode: GameMode) -> Int {
-        completionKeys(in: mode).reduce(0) { count, _ in count + 1 }
+        completionKeys(in: mode).count
     }
 
     func completionCounts(in mode: GameMode) -> (total: Int, perfect: Int) {
@@ -278,23 +272,21 @@ struct ProgressData: Codable, Equatable, Sendable {
     }
 
     func dailyRewardAmount(at date: Date = Date(), calendar: Calendar = .current) -> Int {
-        dailyReward(for: dailyLogin.nextCount(at: date, calendar: calendar))
+        dailyReward(at: date, calendar: calendar)?.amount ?? 0
     }
 
-    private func dailyReward(for streak: Int?) -> Int {
-        guard let streak, streak > 0 else { return 0 }
-        let award = Self.dailyRewards[min(streak, Self.dailyRewards.count) - 1]
-        return points <= Int.max - award ? award : 0
+    private func dailyReward(at date: Date, calendar: Calendar) -> (streak: DailyStreak, amount: Int)? {
+        guard let next = dailyLogin.claiming(at: date, calendar: calendar) else { return nil }
+        let amount = Self.dailyRewards[min(next.count, Self.dailyRewards.count) - 1]
+        return points <= Int.max - amount ? (next, amount) : nil
     }
 
     @discardableResult
     mutating func claimDailyReward(at date: Date = Date(), calendar: Calendar = .current) -> Int {
-        var updated = dailyLogin
-        let award = dailyReward(for: updated.claim(at: date, calendar: calendar))
-        guard award > 0 else { return 0 }
-        dailyLogin = updated
-        points += award
-        return award
+        guard let reward = dailyReward(at: date, calendar: calendar) else { return 0 }
+        dailyLogin = reward.streak
+        points += reward.amount
+        return reward.amount
     }
 
     func dailyChallengeCurrentStreak(at date: Date = Date(), calendar: Calendar = .current) -> Int {
@@ -314,24 +306,21 @@ struct ProgressData: Codable, Equatable, Sendable {
     mutating func completeDailyChallenge(
         _ challenge: DailyChallenge, at date: Date = Date(), calendar: Calendar = .current
     ) -> Int {
-        guard points <= Int.max - challenge.reward, challenge.id == DailyCalendar.dayID(for: date, calendar: calendar),
-              !completedDailyChallengeIDs.contains(challenge.id),
-              dailyChallenges.claim(at: date, calendar: calendar) != nil else { return 0 }
-        completedDailyChallengeIDs.insert(challenge.id)
+        guard points <= Int.max - challenge.reward,
+              let next = dailyChallenges.claiming(at: date, calendar: calendar), challenge.id == next.lastDayID,
+              completedDailyChallengeIDs.insert(challenge.id).inserted else { return 0 }
+        dailyChallenges = next
         points += challenge.reward
         return challenge.reward
     }
 
     @discardableResult
     mutating func claimMilestone(id: String) -> Int {
-        guard !claimedMilestoneIDs.contains(id),
-              let milestone = currentMilestones.first(where: { $0.id == id }),
-              milestone.isComplete(in: self) else { return 0 }
-        let balance = points.addingReportingOverflow(milestone.reward)
-        guard !balance.overflow else { return 0 }
-        claimedMilestoneIDs.insert(id)
-        points = balance.partialValue
-        if id == "skin-collector" { pendingLegacySkinMilestoneReward = false }
+        guard let milestone = currentMilestones.first(where: { $0.id == id }),
+              milestone.isComplete(in: self), points <= Int.max - milestone.reward,
+              claimedMilestoneIDs.insert(id).inserted else { return 0 }
+        points += milestone.reward
+        if case .legacyBallCollector = milestone { pendingLegacySkinMilestoneReward = false }
         return milestone.reward
     }
 
@@ -348,13 +337,11 @@ struct ProgressData: Codable, Equatable, Sendable {
     @discardableResult
     mutating func purchaseSkin(_ skin: BallSkin) -> Bool {
         guard let item = BallSkin.catalog.first(where: { $0.id == skin.id }) else { return false }
-        if ownedSkinIDs.contains(item.id) {
-            selectedSkinID = item.id
-            return true
+        if !ownedSkinIDs.contains(item.id) {
+            guard points >= item.price else { return false }
+            points -= item.price
+            ownedSkinIDs.append(item.id)
         }
-        guard points >= item.price else { return false }
-        points -= item.price
-        ownedSkinIDs.append(item.id)
         selectedSkinID = item.id
         return true
     }

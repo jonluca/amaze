@@ -41,7 +41,7 @@ final class GameDifficultyCompatibilityTests: XCTestCase {
         XCTAssertEqual(store.run.level, canonicalClassic)
         XCTAssertEqual(store.run.moves, 0)
         XCTAssertEqual(store.run.hintDirection, canonicalClassic.solution.first)
-        for direction in store.run.level.solution { store.move(direction) }
+        playSolution(store)
         XCTAssertTrue(store.advanceCompletedLevel(for: store.runID))
         XCTAssertEqual(store.run.level.number, 6)
         XCTAssertGreaterThan(store.run.level.width, classic.level.width)
@@ -74,8 +74,7 @@ final class GameDifficultyCompatibilityTests: XCTestCase {
         XCTAssertTrue(store.advanceCompletedLevel(for: store.runID))
         store.openDaily(replayCompleted: true)
         XCTAssertEqual(store.run.level, oldDaily.level)
-        for direction in store.run.level.solution { store.move(direction) }
-        XCTAssertTrue(store.run.isComplete)
+        playSolution(store)
         XCTAssertEqual(store.progress.points, 100)
         XCTAssertTrue(store.progress.hasCompletedDailyChallenge(daily))
     }
@@ -114,9 +113,7 @@ final class GameDifficultyCompatibilityTests: XCTestCase {
         XCTAssertEqual(progressAfterMaze.points, progress.points)
         XCTAssertEqual(progressAfterMaze.timedLevel, progress.timedLevel)
         let relaunched = GameStore(defaults: defaults, uptime: { 0 })
-        XCTAssertEqual(relaunched.run, restored.run)
-        XCTAssertEqual(relaunched.timeRushSession, restored.timeRushSession)
-        XCTAssertEqual(relaunched.clock, restored.clock)
+        assertRound(relaunched, run: restored.run, session: restored.timeRushSession, clock: restored.clock)
         restored.replay()
         XCTAssertEqual(restored.timeRushMazeNumber, 1)
         XCTAssertEqual(restored.run.level, canonicalCourse.levels[0])

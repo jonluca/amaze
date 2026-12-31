@@ -1,14 +1,10 @@
 import Foundation
 
-/// Run `swift run --package-path ios/EnginePackage -c release
-/// MazeClassicSeedCatalogGenerator` to generate the current seed catalog, or add
-/// --check to verify it. Then run MazePerfectCountCatalogGenerator
-/// --regenerate-changed followed by --check to update and verify exact proofs.
-/// Each level selects the first variation, starting at zero, that meets the
-/// normal difficulty gates and has a cell layout unused by earlier levels.
+/// Select the first deterministic variation per level that passes difficulty
+/// checks and has a shape unused by any earlier level.
 package enum MazeClassicSeedCatalogGenerator {
     private typealias Grid = MazeCatalogGrid
-    private static let levelCount = Grid.levelCount
+    private typealias CatalogError = Grid.CatalogError
 
     private struct Selection: Codable {
         let number: Int
@@ -16,97 +12,58 @@ package enum MazeClassicSeedCatalogGenerator {
         let grid: Grid
     }
 
-    private struct Catalog: Codable {
-        let schemaVersion: Int
-        let catalog: String
-        let coordinateEncoding: String
-        let entries: [Selection]
-
-        init(_ entries: [Selection]) {
-            schemaVersion = 1
-            catalog = Grid.catalog
-            coordinateEncoding = Grid.coordinateEncoding
-            self.entries = entries
-        }
-    }
-
-    private struct GenerationError: Error, CustomStringConvertible {
-        let description: String
-    }
-
     package static func main() throws {
         let arguments = Array(CommandLine.arguments.dropFirst())
         guard arguments.isEmpty || arguments == ["--check"] else {
-            throw GenerationError(description: "Usage: MazeClassicSeedCatalogGenerator [--check]")
+            throw CatalogError("Usage: MazeClassicSeedCatalogGenerator [--check]")
         }
-        let checking = arguments == ["--check"]
-        let ios = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let sourceURL = ios.appendingPathComponent("PrismRoll/Core/MazeClassicBoardSeeds.swift")
-        let catalogURL = ios.appendingPathComponent("Validation/PerfectCounts/classic-seeds-1-1000.json")
+        let checking = !arguments.isEmpty
+        let sourceURL = Grid.ios.appendingPathComponent("PrismRoll/Core/MazeClassicBoardSeeds.swift")
+        let catalogURL = Grid.ios.appendingPathComponent("Validation/PerfectCounts/classic-seeds-1-1000.json")
         let started = ContinuousClock.now
-        var occupiedShapes: Set<[Int]> = []
-        var selections: [Selection] = []
-        for number in 1...levelCount {
-            let difficulty = MazeDifficulty(number: number, mode: .endless)
-            var variation: UInt64 = 0
-            while true {
-                let candidate = MazeLevel.generateProcedural(number: number, mode: .endless,
-                                                            difficultyNumber: number, variation: variation)
-                let grid = Grid(candidate)
-                if !occupiedShapes.contains(grid.shape),
-                   let accepted = MazeLayout.candidate(cells: candidate.openCells, difficulty: difficulty,
-                                                       preferredStart: candidate.start),
-                   accepted.cells == candidate.openCells {
-                    occupiedShapes.insert(grid.shape)
-                    selections.append(Selection(number: number, variation: variation, grid: grid))
-                    if variation != 0 || number.isMultiple(of: 100) {
-                        progress("Level \(number): selected variation \(variation); \(selections.count)/\(levelCount) unique boards")
-                    }
-                    break
+        var shapes: Set<[Int]> = []
+        let selections = try (1...Grid.levelCount).map { number in
+            for variation in UInt64.min...UInt64.max {
+                guard let grid = candidate(number, variation), shapes.insert(grid.shape).inserted else { continue }
+                if variation != 0 || number.isMultiple(of: 100) {
+                    Grid.progress("Level \(number): selected variation \(variation); \(shapes.count)/\(Grid.levelCount) unique boards")
                 }
-                guard variation < UInt64.max else {
-                    throw GenerationError(description: "Exhausted deterministic variations for level \(number)")
-                }
-                variation += 1
+                return Selection(number: number, variation: variation, grid: grid)
             }
+            throw CatalogError("Exhausted deterministic variations for level \(number)")
         }
 
-        var verifiedShapes: Set<[Int]> = []
+        var verified: Set<[Int]> = []
         for selection in selections {
-            let level = MazeLevel.generateProcedural(number: selection.number, mode: .endless,
-                                                    difficultyNumber: selection.number, variation: selection.variation)
-            let grid = Grid(level)
-            guard grid == selection.grid, verifiedShapes.insert(grid.shape).inserted,
-                  let accepted = MazeLayout.candidate(cells: level.openCells,
-                                                       difficulty: MazeDifficulty(number: level.number, mode: .endless),
-                                                       preferredStart: level.start),
-                  accepted.cells == level.openCells else {
-                throw GenerationError(description: "Invalid, repeated, or nondeterministic board at level \(selection.number)")
+            guard candidate(selection.number, selection.variation) == selection.grid,
+                  verified.insert(selection.grid.shape).inserted else {
+                throw CatalogError("Invalid, repeated, or nondeterministic board at level \(selection.number)")
             }
         }
-        guard verifiedShapes == occupiedShapes, verifiedShapes.count == levelCount else {
-            throw GenerationError(description: "Incomplete unique Classic catalog")
+        guard verified == shapes, verified.count == Grid.levelCount else {
+            throw CatalogError("Incomplete unique Classic catalog")
         }
 
         let source = generatedSwift(selections)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let catalog = try encoder.encode(Catalog(selections))
+        let catalog = try Grid.Artifact(proofMethod: nil, entries: selections).encoded()
         if checking {
             guard try String(contentsOf: sourceURL, encoding: .utf8) == source,
                   try Data(contentsOf: catalogURL) == catalog else {
-                throw GenerationError(description: "Seed catalog does not match deterministic sequential generation")
+                throw CatalogError("Seed catalog does not match deterministic sequential generation")
             }
         } else {
-            try FileManager.default.createDirectory(at: catalogURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try catalog.write(to: catalogURL, options: .atomic)
-            try Data(source.utf8).write(to: sourceURL, options: .atomic)
+            try Grid.write(catalog, to: catalogURL)
+            try Grid.write(Data(source.utf8), to: sourceURL)
         }
-        let duration = started.duration(to: .now).components
-        let seconds = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
-        progress(String(format: "%@ %d unique Classic boards, all meeting the existing difficulty gates; %.3fs",
-                        checking ? "Verified" : "Generated", levelCount, seconds))
+        Grid.progress(String(format: "%@ %d unique Classic boards, all meeting the existing difficulty gates; %.3fs",
+                             checking ? "Verified" : "Generated", Grid.levelCount, started.duration(to: .now) / .seconds(1)))
+    }
+
+    private static func candidate(_ number: Int, _ variation: UInt64) -> Grid? {
+        let level = MazeLevel.generateProcedural(number: number, mode: .endless, difficultyNumber: number, variation: variation)
+        let difficulty = MazeDifficulty(number: number, mode: .endless)
+        let accepted = MazeLayout.candidate(cells: level.openCells, difficulty: difficulty, preferredStart: level.start)
+        return accepted?.cells == level.openCells ? Grid(level) : nil
     }
 
     private static func generatedSwift(_ selections: [Selection]) -> String {
@@ -122,9 +79,5 @@ package enum MazeClassicSeedCatalogGenerator {
         }
         lines += ["        default: return 0", "        }", "    }", "}", ""]
         return lines.joined(separator: "\n")
-    }
-
-    private static func progress(_ message: String) {
-        FileHandle.standardOutput.write(Data((message + "\n").utf8))
     }
 }

@@ -1,27 +1,18 @@
-import CoreHaptics
-
 /// Owns gameplay intent. Hardware preparation never runs on the swipe path.
 @MainActor
 final class MazeHapticPlayer {
+    private enum Playback { case idle, rolling, completed }
+
     private let output: any MazeHapticOutput
     private var enabled = true
     private var active = false
-    private var rolling = false
-    private var completionPlayed = false
+    private var playback = Playback.idle
+    private var canPlay: Bool { enabled && active && playback != .completed }
 
     init(output: (any MazeHapticOutput)? = nil) {
-        if let output {
-            self.output = output
-        } else if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
-            self.output = CoreMazeHapticOutput()
-        } else {
-            self.output = UIKitMazeHapticOutput()
-        }
-        self.output.onInterruption = { [weak self] in
-            // A fresh displayed-motion frame may restart a roll. Never replay a
-            // completion or infer movement from the interrupted engine's state.
-            self?.rolling = false
-        }
+        self.output = output ?? CoreMazeHapticOutput()
+        // Only a new motion frame can resume an interrupted roll.
+        self.output.onInterruption = { [weak self] in self?.endRoll() }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -37,36 +28,28 @@ final class MazeHapticPlayer {
     }
 
     func prepare() {
-        guard enabled, active else { return }
-        output.prepare()
+        if enabled && active { output.prepare() }
     }
 
-    /// Call with the displayed motion state, including each idle frame.
     func setRolling(_ rolling: Bool) {
-        let shouldRoll = rolling && enabled && active && !completionPlayed
-        guard self.rolling != shouldRoll else { return }
-        self.rolling = shouldRoll
-        output.setRolling(shouldRoll)
+        guard canPlay, rolling != (playback == .rolling) else { return }
+        playback = rolling ? .rolling : .idle
+        output.setRolling(rolling)
     }
 
     func playCompletion() {
-        guard enabled, active, !completionPlayed else { return }
-        completionPlayed = true
-        rolling = false
+        guard canPlay else { return }
+        playback = .completed
         output.setRolling(false)
         output.playCompletion()
     }
 
-    /// Reduce Motion presents accepted moves instantly rather than rolling.
     func playStep() {
-        guard enabled, active, !completionPlayed else { return }
-        output.playStep()
+        if canPlay { output.playStep() }
     }
 
-    /// Starts a new visual run without replaying the previous run's feedback.
     func reset() {
-        completionPlayed = false
-        rolling = false
+        playback = .idle
         output.stop()
     }
 
@@ -75,8 +58,12 @@ final class MazeHapticPlayer {
         suspend()
     }
 
+    private func endRoll() {
+        if playback == .rolling { playback = .idle }
+    }
+
     private func suspend() {
-        rolling = false
+        endRoll()
         output.suspend()
     }
 }

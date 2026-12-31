@@ -10,6 +10,7 @@ final class MazeDifficultyTests: XCTestCase {
     func testPackedSlidesMatchCellPathsAcrossAllWordAndRowBoundaries() throws {
         let cells = Set((0..<256).map { GridCell(row: $0 / 16, column: $0 % 16) })
         let graph = try XCTUnwrap(MazeSlideGraph(cells))
+        XCTAssertEqual(MazeSolver.directionOrder.map(\.slot), [0, 1, 2, 3])
         for cell in cells {
             let index = cell.row * 16 + cell.column
             for (slot, direction) in MazeSolver.directionOrder.enumerated() {

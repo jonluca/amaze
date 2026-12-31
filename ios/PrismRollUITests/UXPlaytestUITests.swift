@@ -1,39 +1,38 @@
 import XCTest
 
+@MainActor
 final class UXPlaytestUITests: XCTestCase {
-    @MainActor
-    func testJourneyContinuesAndRestartProtectsPaintedPaths() {
+    func testJourneyContinuesAndRestartProtectsPaintedPaths() throws {
         let app = launchGame()
-        moveWithHint(app)
-        let board = app.otherElements["mazeBoard"]
+        try app.moveWithHint()
+        let board = app.mazeBoard
         let painted = board.value as? String
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        XCTAssertEqual(app.moveCount, "1 move")
 
         app.tabBars.buttons["Levels"].tap()
         app.buttons["journeyLevel_1"].tap()
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        XCTAssertEqual(app.moveCount, "1 move")
         XCTAssertEqual(board.value as? String, painted)
 
         app.buttons["Restart level"].tap()
         XCTAssertTrue(app.alerts.buttons.matching(identifier: "cancelRestart").firstMatch.waitForExistence(timeout: 3))
         app.alerts.buttons.matching(identifier: "cancelRestart").firstMatch.tap()
         XCTAssertEqual(board.value as? String, painted)
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        XCTAssertEqual(app.moveCount, "1 move")
 
         app.buttons["Restart level"].tap()
         app.alerts.buttons.matching(identifier: "confirmRestart").firstMatch.tap()
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "0 moves")
+        XCTAssertEqual(app.moveCount, "0 moves")
         XCTAssertNotEqual(board.value as? String, painted)
-        moveWithHint(app)
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        try app.moveWithHint()
+        XCTAssertEqual(app.moveCount, "1 move")
         capture(app, "journey-resume-and-restart")
     }
 
-    @MainActor
-    func testRestartPromptPausesTimeRush() {
+    func testRestartPromptPausesTimeRush() throws {
         let app = launchGame()
-        app.segmentedControls["modePicker"].buttons["Time Rush"].tap()
-        moveWithHint(app)
+        app.modePicker.buttons["Time Rush"].tap()
+        try app.moveWithHint()
         app.buttons["Restart round"].tap()
         XCTAssertTrue(app.alerts.buttons.matching(identifier: "cancelRestart").firstMatch.waitForExistence(timeout: 3))
         let remaining = app.staticTexts["timeRemaining"].label
@@ -42,36 +41,33 @@ final class UXPlaytestUITests: XCTestCase {
         noCountdown.isInverted = true
         XCTAssertEqual(XCTWaiter.wait(for: [noCountdown], timeout: 2), .completed)
         app.alerts.buttons.matching(identifier: "cancelRestart").firstMatch.tap()
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
-        let counting = XCTNSPredicateExpectation(predicate: paused, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [counting], timeout: 3), .completed)
+        XCTAssertEqual(app.moveCount, "1 move")
+        assertClockResumes(app, from: remaining)
     }
 
-    @MainActor
-    func testDailyReplayStartsANewRunWithoutPayingTwice() {
+    func testDailyReplayStartsANewRunWithoutPayingTwice() throws {
         let app = launchGame()
         app.tabBars.buttons["Challenges"].tap()
         app.buttons["playDaily"].tap()
-        app.solveMaze()
-        let coins = app.buttons.matching(identifier: "pointsBalance").firstMatch.label
+        try app.solveMaze()
+        let coins = app.wallet.label
         XCTAssertTrue(coins.contains("100"))
         app.tabBars.buttons["Challenges"].tap()
         XCTAssertEqual(app.buttons["playDaily"].label, "Replay daily maze")
         app.buttons["playDaily"].tap()
         XCTAssertFalse(app.buttons["nextLevel"].exists)
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "0 moves")
-        app.solveMaze()
-        XCTAssertEqual(app.buttons.matching(identifier: "pointsBalance").firstMatch.label, coins)
+        XCTAssertEqual(app.moveCount, "0 moves")
+        try app.solveMaze()
+        XCTAssertEqual(app.wallet.label, coins)
         capture(app, "daily-replayed-without-duplicate-coins")
     }
 
-    @MainActor
     func testSkinPurchaseCancellationAndEquippingStayInCollection() {
         let app = launchGame(extra: ["--ui-test-coins", "500"])
         app.tabBars.buttons["Collection"].tap()
         let skin = app.buttons["skin_mint"]
         XCTAssertTrue(skin.waitForExistence(timeout: 3))
-        let wallet = app.buttons.matching(identifier: "pointsBalance").firstMatch
+        let wallet = app.wallet
         skin.tap()
         app.alerts.buttons.matching(identifier: "cancelSkinUnlock").firstMatch.tap()
         XCTAssertTrue(wallet.label.contains("500"))
@@ -88,34 +84,28 @@ final class UXPlaytestUITests: XCTestCase {
         capture(app, "collection-unlock-and-equip")
     }
 
-    @MainActor
-    func testLargeTextKeepsAllModesPlayableAndUnavailableRewardsHidden() {
+    func testLargeTextKeepsAllModesPlayableAndUnavailableRewardsHidden() throws {
         let app = launchGame(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
-        let board = app.otherElements["mazeBoard"]
+        let board = app.mazeBoard
         XCTAssertGreaterThan(board.frame.height, 100)
-        for mode in ["Classic", "Time Rush", "Limited Moves"] {
+        let cases = [("Classic", "free hint", "reward_skip"), ("Time Rush", "watch ad", "reward_extraTime"),
+                     ("Limited Moves", "watch ad", "reward_extraMoves")]
+        for (mode, hintLabel, hiddenReward) in cases {
             let controls = app.scrollViews["accessiblePlayControls"]
             if controls.exists {
-                for _ in 0..<4 where !app.segmentedControls["modePicker"].isHittable { controls.swipeDown() }
+                for _ in 0..<4 where !app.modePicker.isHittable { controls.swipeDown() }
             }
-            app.segmentedControls["modePicker"].buttons[mode].tap()
+            app.modePicker.buttons[mode].tap()
             let hint = app.buttons["reward_hint"]
             if controls.exists {
                 for _ in 0..<4 where !hint.isHittable { controls.swipeUp() }
             }
             XCTAssertTrue(hint.isHittable)
-            XCTAssertTrue(hint.label.lowercased().contains(mode == "Classic" ? "free hint" : "watch ad"))
-            let secondID = mode == "Classic" ? "reward_skip" : mode == "Time Rush" ? "reward_extraTime" : "reward_extraMoves"
-            XCTAssertFalse(app.buttons[secondID].exists)
-            moveWithHint(app)
+            XCTAssertTrue(hint.label.lowercased().contains(hintLabel))
+            XCTAssertFalse(app.buttons[hiddenReward].exists)
+            try app.moveWithHint()
             XCTAssertTrue(board.isHittable)
         }
         capture(app, "large-text-play")
-    }
-
-    @MainActor
-    private func moveWithHint(_ app: XCUIApplication) {
-        app.buttons["reward_hint"].tap()
-        app.otherElements["mazeBoard"].followHint(app.staticTexts["playInstructions"].label)
     }
 }

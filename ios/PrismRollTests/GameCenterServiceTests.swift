@@ -5,6 +5,19 @@ import UIKit
 
 @MainActor
 final class GameCenterServiceTests: XCTestCase {
+    func testSwitchingPlayersCancelsOnlyThePreviousBatch() {
+        let service = GameCenterService(runtime: .suppressed)
+        service.player = .init(id: "first", alias: "A")
+        let batch = Task { @MainActor in }
+        service.reporting = batch
+        service.player?.achievements = .withBanners
+        XCTAssertFalse(batch.isCancelled)
+        service.player = .init(id: "second", alias: "B")
+        XCTAssertTrue(batch.isCancelled)
+        XCTAssertFalse(service.isSyncing)
+        XCTAssertEqual(service.player?.achievements, .deferred)
+    }
+
     func testSuppressedRuntimeDoesNotAuthenticateOrWriteProgress() {
         let service = GameCenterService(runtime: .suppressed)
         service.observe(.init(classicCompleted: 50))

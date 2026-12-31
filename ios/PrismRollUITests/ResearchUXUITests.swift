@@ -1,8 +1,8 @@
 import XCTest
 
+@MainActor
 final class ResearchUXUITests: XCTestCase {
-    @MainActor
-    func testSoundAndHapticsCanBeDisabledIndependentlyAndPersist() {
+    func testSoundAndHapticsCanBeDisabledIndependentlyAndPersist() throws {
         let app = launch()
         app.buttons["Settings"].tap()
         let sound = app.switches["soundToggle"]
@@ -18,15 +18,11 @@ final class ResearchUXUITests: XCTestCase {
         XCTAssertEqual(haptics.value as? String, "0")
         XCTAssertEqual(sound.value as? String, "0")
         capture(app, "sound-and-haptics-disabled")
-        app.navigationBars["Settings"].buttons["Done"].tap()
+        app.settingsDone.tap()
 
-        app.buttons["reward_hint"].tap()
-        app.otherElements["mazeBoard"].followHint(app.staticTexts["playInstructions"].label)
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
-        app.terminate()
-        app.launchArguments = ["--no-ads"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        try app.moveWithHint()
+        XCTAssertEqual(app.moveCount, "1 move")
+        app.restoreGame()
         app.buttons["Settings"].tap()
         XCTAssertTrue(sound.waitForExistence(timeout: 3))
         XCTAssertEqual(sound.value as? String, "0")
@@ -40,63 +36,31 @@ final class ResearchUXUITests: XCTestCase {
         XCTAssertEqual(sound.value as? String, "1")
     }
 
-    @MainActor
-    func testCoinShopFreezesTimerAndResumesTheSameRun() {
+    func testCoinShopFreezesTimerAndResumesTheSameRun() throws {
         let app = launch()
-        app.segmentedControls["modePicker"].buttons["Time Rush"].tap()
-        app.buttons["reward_hint"].tap()
-        let board = app.otherElements["mazeBoard"]
-        board.followHint(app.staticTexts["playInstructions"].label)
-        let paintedBoard = board.value as? String
-        let stage = app.staticTexts["timeRushStage"].label
-        let beforeShop = remainingSeconds(app)
-        app.buttons["pointsBalance"].tap()
-        let done = app.buttons["coinShopDone"]
-        XCTAssertTrue(done.waitForExistence(timeout: 3))
-        let unexpectedlyDismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in !done.exists }, object: nil
-        )
-        unexpectedlyDismissed.isInverted = true
-        XCTAssertEqual(XCTWaiter.wait(for: [unexpectedlyDismissed], timeout: 2), .completed)
-        capture(app, "coin-shop-freezes-time-rush")
-        done.tap()
-        let afterShop = remainingSeconds(app)
-        XCTAssertGreaterThanOrEqual(afterShop, beforeShop - 1,
-                                    "The coin shop must pause the budget, allowing one second for modal gestures")
-        XCTAssertLessThanOrEqual(afterShop, beforeShop)
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
-        XCTAssertEqual(app.staticTexts["timeRushStage"].label, stage)
-        XCTAssertEqual(board.value as? String, paintedBoard)
-        let afterShopText = String(format: "%02d:%02d", afterShop / 60, afterShop % 60)
-        let resumes = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", afterShopText),
-            object: app.staticTexts["timeRemaining"]
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [resumes], timeout: 3), .completed)
+        app.modePicker.buttons["Time Rush"].tap()
+        try app.moveWithHint()
+        assertTimerPauses(in: app, opening: app.buttons["pointsBalance"], closing: app.buttons["coinShopDone"],
+                          screenshot: "coin-shop-freezes-time-rush")
     }
 
-    @MainActor
-    func testFirstMazeTipsAndFreeHintsWorkWithoutDebugHintBypass() {
+    func testFirstMazeTipsAndFreeHintsWorkWithoutDebugHintBypass() throws {
         let app = launch()
         XCTAssertTrue(app.buttons["reward_hint"].label.contains("Free hint"))
         XCTAssertTrue(app.staticTexts["Roll to the wall"].exists)
         app.buttons["hideTutorial"].tap()
         XCTAssertFalse(app.buttons["hideTutorial"].exists)
-        app.terminate()
-        app.launchArguments = ["--no-ads"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        app.restoreGame()
         XCTAssertFalse(app.buttons["hideTutorial"].exists)
-        app.buttons["reward_hint"].tap()
-        app.otherElements["mazeBoard"].followHint(app.staticTexts["playInstructions"].label)
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        try app.moveWithHint()
+        XCTAssertEqual(app.moveCount, "1 move")
         XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertFalse(app.buttons["reward_skip"].exists)
         XCTAssertFalse(app.buttons["reward_hint"].label.lowercased().contains("no ad"))
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        XCTAssertEqual(app.moveCount, "1 move")
         capture(app, "free-first-maze-hint")
         for mode in ["Time Rush", "Limited Moves"] {
-            app.segmentedControls["modePicker"].buttons[mode].tap()
+            app.modePicker.buttons[mode].tap()
             XCTAssertFalse(app.buttons["reward_hint"].exists)
             XCTAssertFalse(app.buttons["reward_extraTime"].exists)
             XCTAssertFalse(app.buttons["reward_extraMoves"].exists)
@@ -104,44 +68,14 @@ final class ResearchUXUITests: XCTestCase {
         capture(app, "unavailable-rewards-hidden")
     }
 
-    @MainActor
-    func testSettingsFreezesTimerAndResumesTheSameRun() {
+    func testSettingsFreezesTimerAndResumesTheSameRun() throws {
         let app = launch()
-        app.segmentedControls["modePicker"].buttons["Time Rush"].tap()
-        app.buttons["reward_hint"].tap()
-        let board = app.otherElements["mazeBoard"]
-        board.followHint(app.staticTexts["playInstructions"].label)
-        let paintedBoard = board.value as? String
-        let stage = app.staticTexts["timeRushStage"].label
-        let beforeSettings = remainingSeconds(app)
-        app.buttons["Settings"].tap()
-        let done = app.navigationBars["Settings"].buttons["Done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 3))
-        // The underlying clock can be hidden from accessibility while a native
-        // sheet is open. Observe that the sheet stays open, then compare budgets.
-        let unexpectedlyDismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in !done.exists }, object: nil
-        )
-        unexpectedlyDismissed.isInverted = true
-        XCTAssertEqual(XCTWaiter.wait(for: [unexpectedlyDismissed], timeout: 2), .completed)
-        capture(app, "settings-freezes-time-rush")
-        done.tap()
-        let afterSettings = remainingSeconds(app)
-        XCTAssertGreaterThanOrEqual(afterSettings, beforeSettings - 1,
-                                    "Settings must freeze the budget; allow one second for opening and closing gestures")
-        XCTAssertLessThanOrEqual(afterSettings, beforeSettings)
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
-        XCTAssertEqual(app.staticTexts["timeRushStage"].label, stage)
-        XCTAssertEqual(board.value as? String, paintedBoard)
-        let afterSettingsText = String(format: "%02d:%02d", afterSettings / 60, afterSettings % 60)
-        let resumes = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", afterSettingsText),
-            object: app.staticTexts["timeRemaining"]
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [resumes], timeout: 3), .completed)
+        app.modePicker.buttons["Time Rush"].tap()
+        try app.moveWithHint()
+        assertTimerPauses(in: app, opening: app.buttons["Settings"], closing: app.settingsDone,
+                          screenshot: "settings-freezes-time-rush")
     }
 
-    @MainActor
     func testNativeDirectionButtonsAvoidDoubleMovesAndPersist() {
         let app = launch()
         app.buttons["hideTutorial"].tap()
@@ -155,38 +89,30 @@ final class ResearchUXUITests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "1")
         app.buttons["Done"].tap()
         let button = app.buttons["direction_\(direction)"]
-        if let controls = visibleControls(app) {
+        let controls = app.scrollViews["accessiblePlayControls"]
+        if controls.exists {
             for _ in 0..<4 where !button.isHittable { controls.swipeUp() }
         }
         button.tap()
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move", "A tap must not also trigger the global swipe handler")
+        XCTAssertEqual(app.moveCount, "1 move", "A tap must not also trigger the global swipe handler")
         button.tap()
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        XCTAssertEqual(app.moveCount, "1 move")
         XCTAssertEqual(app.staticTexts["playInstructions"].label, "Wall ahead. Try another direction.")
         app.buttons["Settings"].tap()
-        XCTAssertTrue(app.navigationBars["Settings"].buttons["Done"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.settingsDone.waitForExistence(timeout: 3))
         app.swipeUp()
-        app.navigationBars["Settings"].buttons["Done"].tap()
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
-        app.terminate()
-        app.launchArguments = ["--no-ads"]
-        app.launch()
+        app.settingsDone.tap()
+        XCTAssertEqual(app.moveCount, "1 move")
+        app.relaunch()
         XCTAssertTrue(app.buttons["direction_up"].waitForExistence(timeout: 15))
-        XCTAssertEqual(app.staticTexts["moveCount"].label, "1 move")
+        XCTAssertEqual(app.moveCount, "1 move")
         capture(app, "native-direction-buttons")
     }
 
-    @MainActor
     private func launch() -> XCUIApplication {
         let app = launchGame()
         XCTAssertFalse(app.buttons["pauseGame"].exists)
         XCTAssertFalse(app.progressIndicators["Maze painted"].exists)
         return app
-    }
-
-    @MainActor
-    private func visibleControls(_ app: XCUIApplication) -> XCUIElement? {
-        let controls = app.scrollViews["accessiblePlayControls"]
-        return controls.exists ? controls : nil
     }
 }

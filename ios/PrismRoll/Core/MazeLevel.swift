@@ -80,61 +80,13 @@ struct MazeLevel: Codable, Equatable, Sendable {
         let difficultyNumber = max(1, difficultyNumber)
         let difficulty = MazeDifficulty(number: difficultyNumber, mode: mode)
         let size = difficulty.size
-        let salt: UInt64
-        switch mode {
-        case .endless: salt = 0x505249534D524F4C
-        case .challenge: salt = 0x4348414C4C454E47
-        case .timed: salt = 0x54494D4552555348
+        let salt: UInt64 = switch mode {
+        case .endless: 0x505249534D524F4C
+        case .challenge: 0x4348414C4C454E47
+        case .timed: 0x54494D4552555348
         }
-        var seed = UInt64(number) &* 0x9E3779B97F4A7C15 ^ salt
-        if variation != 0 { seed ^= variation &* 0xD1B54A32D192ED03 }
-        var random = SeededGenerator(seed: seed)
-        var selected: MazeLayout?
-        var bestScore = Int.min
-        var qualifyingCandidates = 0
-        let baseline = size > 5 ? MazeFallbackLayouts.make(
-            size: size, orientation: random.integer(lessThan: 8),
-            variant: random.integer(lessThan: MazeFallbackLayouts.variantCount(size: size))
-        ) : nil
-
-        // Pack one board in four words. Keep the original draw count and order
-        // even when a mutation hits the start or a previously drawn cell.
-        let baselineMask = baseline.flatMap { MazeRouteState.mask(for: $0.cells) }
-        for attempt in 0..<(size == 5 ? 48 : 32) {
-            var mask = SIMD4<UInt64>.zero
-            var preferredStart: GridCell?
-            if attempt >= 4, !attempt.isMultiple(of: 4), let baseline, let baselineMask {
-                preferredStart = baseline.start
-                for _ in 0..<(1 + random.integer(lessThan: 3)) {
-                    let row = random.integer(lessThan: size)
-                    let column = random.integer(lessThan: size)
-                    guard row != baseline.start.row || column != baseline.start.column else { continue }
-                    let index = row * 16 + column
-                    mask[index / 64] |= UInt64(1) << (index % 64)
-                }
-                mask ^= baselineMask
-            } else {
-                let density = [66, 72, 78, 74][attempt % 4]
-                for row in 0..<size {
-                    var bits: UInt64 = 0
-                    for column in 0..<size {
-                        if random.integer(lessThan: 100) < density { bits |= UInt64(1) << column }
-                    }
-                    mask[row / 4] |= bits << ((row % 4) * 16)
-                }
-            }
-            guard let layout = MazeLayout.candidate(mask: mask, difficulty: difficulty,
-                                                     preferredStart: preferredStart, excluding: baselineMask)
-            else { continue }
-            qualifyingCandidates += 1
-            let score = difficulty.score(layout)
-            if score > bestScore {
-                bestScore = score
-                selected = layout
-            }
-            if attempt >= 11 && qualifyingCandidates >= (size == 5 ? 3 : 2) { break }
-        }
-        let board = selected ?? baseline ?? MazeFallbackLayouts.make(size: size, orientation: random.integer(lessThan: 8))
+        let seed = UInt64(number) &* 0x9E3779B97F4A7C15 ^ salt ^ (variation &* 0xD1B54A32D192ED03)
+        let board = MazeLayout.generate(difficulty: difficulty, seed: seed)
         if mode == .endless {
             return classicLevel(number: number, size: size, cells: board.cells, start: board.start, route: board.route)
         }

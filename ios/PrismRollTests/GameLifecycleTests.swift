@@ -5,138 +5,119 @@ import XCTest
 
 @MainActor
 final class GameLifecycleTests: XCTestCase {
+    private let referenceDate = Date(timeIntervalSince1970: 1_788_696_000)
+
+    private func startTimeRush(_ clock: GameClock, defaults: UserDefaults? = nil,
+                               file: StaticString = #filePath, line: UInt = #line) throws -> GameStore {
+        let store = makeGameStore(try defaults ?? makeGameDefaults(), uptime: clock.now)
+        store.switchMode(.timed)
+        store.move(try XCTUnwrap(store.run.hintDirection, file: file, line: line))
+        return store
+    }
+
     func testTimerStartsOnFirstValidMoveAndUsesElapsedTime() throws {
-        let defaults = try makeGameDefaults()
-        var elapsed = 100.0
-        let store = makeGameStore(defaults, uptime: { elapsed })
+        let clock = GameClock(100)
+        let store = makeGameStore(try makeGameDefaults(), uptime: clock.now)
         store.switchMode(.timed)
         let initial = try XCTUnwrap(store.clock?.remainingSeconds)
-        elapsed += 100
-        store.tick()
+        clock.tick(store, after: 100)
         XCTAssertEqual(store.clock?.remainingSeconds, initial)
         XCTAssertFalse(store.clockRunning)
         store.move(try XCTUnwrap(store.run.hintDirection))
         XCTAssertTrue(store.clockRunning)
-        elapsed += 2.5
-        store.tick()
+        clock.tick(store, after: 2.5)
         XCTAssertEqual(try XCTUnwrap(store.clock?.remainingSeconds), initial - 2.5, accuracy: 0.001)
     }
 
     func testTimerOnlyRedrawsWhenTheDisplayedSecondChanges() throws {
-        var elapsed = 0.0
-        let store = makeGameStore(try makeGameDefaults(), uptime: { elapsed })
-        store.switchMode(.timed)
-        store.move(try XCTUnwrap(store.run.hintDirection))
+        let clock = GameClock()
+        let store = try startTimeRush(clock)
         let initial = try XCTUnwrap(store.clock?.remainingSeconds)
         var changes = 0
         let subscription = store.objectWillChange.sink { changes += 1 }
         defer { subscription.cancel() }
         for tick in 1...9 {
-            elapsed = Double(tick) / 10
+            clock.elapsed = Double(tick) / 10
             store.tick()
         }
         XCTAssertEqual(changes, 0)
         XCTAssertEqual(try XCTUnwrap(store.clock?.remainingSeconds), initial - 0.9, accuracy: 0.001)
-        elapsed = 1.1
+        clock.elapsed = 1.1
         store.tick()
         XCTAssertEqual(changes, 1)
     }
 
     func testBackgroundHiddenAndModalTimeDoNotConsumeCountdown() throws {
-        let defaults = try makeGameDefaults()
-        var elapsed = 0.0
-        let store = makeGameStore(defaults, uptime: { elapsed })
-        store.switchMode(.timed)
-        store.move(try XCTUnwrap(store.run.hintDirection))
+        let clock = GameClock()
+        let store = try startTimeRush(clock)
         let initial = try XCTUnwrap(store.clock?.remainingSeconds)
-        elapsed += 1
-        store.setActivity(active: false)
-        elapsed += 100
-        store.setActivity(active: true)
-        elapsed += 1
-        store.setActivity(visible: false)
-        elapsed += 100
-        store.setActivity(visible: true)
-        elapsed += 1
-        store.setActivity(modal: true)
-        elapsed += 100
-        store.setActivity(modal: false)
+        for pause in [GamePause.inactive, .hidden, .modal] {
+            clock.elapsed += 1
+            pause.set(true, on: store)
+            clock.elapsed += 100
+            pause.set(false, on: store)
+        }
         XCTAssertEqual(try XCTUnwrap(store.clock?.remainingSeconds), initial - 3, accuracy: 0.001)
-        elapsed += 2
-        store.tick()
+        clock.tick(store, after: 2)
         XCTAssertEqual(try XCTUnwrap(store.clock?.remainingSeconds), initial - 5, accuracy: 0.001)
     }
 
     func testRewardPresentationPausesTimerAndBlocksMovesUntilDismissal() throws {
-        let defaults = try makeGameDefaults()
-        var elapsed = 0.0
-        let store = makeGameStore(defaults, uptime: { elapsed })
-        store.switchMode(.timed)
-        store.move(try XCTUnwrap(store.run.hintDirection))
+        let clock = GameClock()
+        let store = try startTimeRush(clock)
         let before = store.run
         let initial = try XCTUnwrap(store.clock?.remainingSeconds)
         store.beginReward()
-        elapsed += 120
-        store.tick()
+        clock.tick(store, after: 120)
         store.move(try XCTUnwrap(store.run.hintDirection))
         XCTAssertEqual(store.run, before)
         XCTAssertEqual(store.clock?.remainingSeconds, initial)
         store.finishReward() // An early close grants nothing.
         XCTAssertNil(store.hint)
-        elapsed += 1
-        store.tick()
+        clock.tick(store, after: 1)
         XCTAssertEqual(try XCTUnwrap(store.clock?.remainingSeconds), initial - 1, accuracy: 0.001)
     }
 
     func testEarnedTimeRewardRevivesExpiredRunOnlyOnce() throws {
-        let defaults = try makeGameDefaults()
-        var elapsed = 0.0
-        let store = makeGameStore(defaults, uptime: { elapsed })
-        store.switchMode(.timed)
-        store.move(try XCTUnwrap(store.run.hintDirection))
-        elapsed += 1_000
-        store.tick()
+        let clock = GameClock()
+        let store = try startTimeRush(clock)
+        clock.tick(store, after: 1_000)
         XCTAssertTrue(store.isFailed)
-        let request = try XCTUnwrap(store.rewardRequest(.extraTime))
+        let request = try XCTUnwrap(store.rewardHandler(for: .extraTime))
         store.beginReward()
-        elapsed += 100
-        store.applyReward(request)
-        store.applyReward(request)
+        clock.elapsed += 100
+        request(.video)
+        request(.video)
         XCTAssertEqual(store.clock?.remainingSeconds, 30)
         XCTAssertEqual(store.clock?.rewardedExtensions, 1)
         XCTAssertFalse(store.isFailed)
         XCTAssertFalse(store.clockRunning, "An earned callback must not resume the clock while the ad is still open")
         store.finishReward()
-        elapsed += 1
-        store.tick()
+        clock.tick(store, after: 1)
         XCTAssertEqual(store.clock?.remainingSeconds, 29)
     }
 
     func testExpiredCountdownCannotOfferHintBeforeNextUITick() throws {
-        let defaults = try makeGameDefaults()
-        var elapsed = 0.0
-        let store = makeGameStore(defaults, uptime: { elapsed })
-        store.switchMode(.timed)
-        store.move(try XCTUnwrap(store.run.hintDirection))
-        elapsed += 1_000
-        XCTAssertNil(store.rewardRequest(.hint), "Ad eligibility must refresh elapsed time before promising a usable hint")
+        let clock = GameClock()
+        let store = try startTimeRush(clock)
+        clock.elapsed += 1_000
+        XCTAssertNil(store.rewardHandler(for: .hint), "Ad eligibility must refresh elapsed time before promising a usable hint")
         XCTAssertTrue(store.isFailed)
-        XCTAssertNotNil(store.rewardRequest(.extraTime))
+        XCTAssertNotNil(store.rewardHandler(for: .extraTime))
     }
 
     func testStaleRewardCannotAffectReplayedOrDifferentModeRun() throws {
-        let defaults = try makeGameDefaults()
-        let store = makeGameStore(defaults)
+        let store = try makeGameStore()
         store.switchMode(.timed)
-        let request = try XCTUnwrap(store.rewardRequest(.extraTime))
+        let request = try XCTUnwrap(store.rewardHandler(for: .extraTime))
         store.replay()
         let resetClock = store.clock
-        store.applyReward(request)
+        request(.video)
         XCTAssertEqual(store.clock, resetClock)
-        let otherRequest = try XCTUnwrap(store.rewardRequest(.skip))
+        let otherRequest = try XCTUnwrap(store.rewardHandler(for: .skip))
         store.switchMode(.challenge)
         let challenge = store.run
-        store.applyReward(otherRequest)
+        otherRequest(.video)
         XCTAssertEqual(store.run, challenge)
         XCTAssertEqual(store.progress.challengeLevel, 1)
         XCTAssertEqual(store.progress.timedLevel, 1)
@@ -146,16 +127,16 @@ final class GameLifecycleTests: XCTestCase {
         let store = try makeGameStore()
         let ready = await store.prepareOptimalHint()
         XCTAssertTrue(ready)
-        let stale = try XCTUnwrap(store.rewardRequest(.hint))
+        let stale = try XCTUnwrap(store.rewardHandler(for: .hint))
         store.move(try XCTUnwrap(store.run.hintDirection))
-        store.applyReward(stale)
+        stale(.video)
         XCTAssertNil(store.hint)
         let nextReady = await store.prepareOptimalHint()
         XCTAssertTrue(nextReady)
-        let request = try XCTUnwrap(store.rewardRequest(.hint))
+        let request = try XCTUnwrap(store.rewardHandler(for: .hint))
         store.beginReward()
         XCTAssertNil(store.hint)
-        store.applyReward(request)
+        request(.video)
         XCTAssertEqual(store.hint, store.run.hintDirection)
         XCTAssertNotNil(store.hint)
         store.finishReward()
@@ -165,13 +146,13 @@ final class GameLifecycleTests: XCTestCase {
         let store = try makeGameStore()
         store.switchMode(.challenge)
         let initialMoves = try XCTUnwrap(store.run.remainingMoves)
-        let moves = try XCTUnwrap(store.rewardRequest(.extraMoves))
-        store.applyReward(moves)
-        store.applyReward(moves)
+        let moves = try XCTUnwrap(store.rewardHandler(for: .extraMoves))
+        moves(.video)
+        moves(.video)
         XCTAssertEqual(store.run.remainingMoves, initialMoves + 3)
-        let skip = try XCTUnwrap(store.rewardRequest(.skip))
-        store.applyReward(skip)
-        store.applyReward(skip)
+        let skip = try XCTUnwrap(store.rewardHandler(for: .skip))
+        skip(.video)
+        skip(.video)
         XCTAssertEqual(store.run.level.number, 2)
         XCTAssertEqual(store.progress.challengeLevel, 2)
         XCTAssertEqual(store.progress.points, 0)
@@ -180,42 +161,36 @@ final class GameLifecycleTests: XCTestCase {
 
     func testExpiryPersistsEvenWhenLessThanOneSecondWasLeft() throws {
         let defaults = try makeGameDefaults()
-        var elapsed = 0.0
-        let store = makeGameStore(defaults, uptime: { elapsed })
-        store.switchMode(.timed)
-        store.move(try XCTUnwrap(store.run.hintDirection))
-        elapsed = try XCTUnwrap(store.clock).remainingSeconds - 0.25
+        let clock = GameClock()
+        let store = try startTimeRush(clock, defaults: defaults)
+        clock.elapsed = try XCTUnwrap(store.clock).remainingSeconds - 0.25
         store.tick()
         XCTAssertFalse(store.isFailed)
-        elapsed += 0.25
-        store.tick()
+        clock.tick(store, after: 0.25)
         XCTAssertTrue(store.isFailed)
-        XCTAssertTrue(GameStore(defaults: defaults, uptime: { elapsed }).isFailed)
+        XCTAssertTrue(GameStore(defaults: defaults, uptime: clock.now).isFailed)
     }
 
     func testTimerRelaunchRestoresRemainingTimeWithoutChargingOfflineDuration() throws {
         let defaults = try makeGameDefaults()
-        var elapsed = 0.0
-        let store = makeGameStore(defaults, uptime: { elapsed })
-        store.switchMode(.timed)
-        store.move(try XCTUnwrap(store.run.hintDirection))
-        elapsed += 3.25
+        let clock = GameClock()
+        let store = try startTimeRush(clock, defaults: defaults)
+        clock.elapsed += 3.25
         store.setActivity(active: false)
         let remaining = try XCTUnwrap(store.clock?.remainingSeconds)
-        elapsed += 10_000
-        let restored = GameStore(defaults: defaults, uptime: { elapsed })
+        clock.elapsed += 10_000
+        let restored = GameStore(defaults: defaults, uptime: clock.now)
         restored.tick()
         XCTAssertEqual(restored.run, store.run)
         XCTAssertEqual(restored.clock?.remainingSeconds, remaining)
         XCTAssertEqual(restored.mode, .timed)
-        elapsed += 1
-        restored.tick()
+        clock.tick(restored, after: 1)
         XCTAssertEqual(try XCTUnwrap(restored.clock?.remainingSeconds), remaining - 1, accuracy: 0.001)
     }
 
     func testDailyClaimIsOncePerDayAcrossRelaunchAndStreakResetsAfterMiss() throws {
         let defaults = try makeGameDefaults()
-        var date = Date(timeIntervalSince1970: 1_788_696_000)
+        var date = referenceDate
         let store = makeGameStore(defaults, now: { date })
         store.claimDaily()
         let first = store.progress.points
@@ -224,11 +199,11 @@ final class GameLifecycleTests: XCTestCase {
         let restored = GameStore(defaults: defaults, now: { date })
         XCTAssertEqual(restored.dailyReward, 0)
         XCTAssertEqual(restored.currentStreak, 1)
-        date = Calendar.current.date(byAdding: .day, value: 1, to: date)!
+        date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: date))
         restored.claimDaily()
         XCTAssertEqual(restored.currentStreak, 2)
         XCTAssertGreaterThan(restored.progress.points, first)
-        date = Calendar.current.date(byAdding: .day, value: 2, to: date)!
+        date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 2, to: date))
         restored.claimDaily()
         XCTAssertEqual(restored.currentStreak, 1)
     }
@@ -238,11 +213,10 @@ final class GameLifecycleTests: XCTestCase {
         let store = makeGameStore(defaults)
         store.move(try XCTUnwrap(store.run.hintDirection))
         let solo = store.run
-        store.openDuel(seed: 1, id: "test-duel")
-        XCTAssertNil(store.rewardRequest(.hint))
-        XCTAssertNil(store.rewardRequest(.skip))
-        for direction in store.run.level.solution { store.move(direction) }
-        XCTAssertTrue(store.run.isComplete)
+        store.openDuel(seed: 1)
+        XCTAssertNil(store.rewardHandler(for: .hint))
+        XCTAssertNil(store.rewardHandler(for: .skip))
+        playSolution(store)
         XCTAssertEqual(store.progress.points, 0)
         XCTAssertEqual(store.progress.completedLevels, 0)
         store.endSpecialSession()
@@ -252,11 +226,9 @@ final class GameLifecycleTests: XCTestCase {
 
     func testMidnightTickRefreshesDailyClaimWithoutNavigation() throws {
         let defaults = try makeGameDefaults()
-        let calendar = Calendar.current
-        let midnight = try XCTUnwrap(calendar.date(byAdding: .day, value: 1,
-            to: calendar.startOfDay(for: Date(timeIntervalSince1970: 1_788_696_000))))
+        let midnight = try XCTUnwrap(Calendar.current.dateInterval(of: .day, for: referenceDate)).end
         var date = midnight.addingTimeInterval(-1)
-        let store = makeGameStore(defaults, now: { date }, uptime: { 0 })
+        let store = makeGameStore(defaults, now: { date })
         store.claimDaily()
         let oldDay = store.dailyChallenge.id
         let solo = store.run
@@ -279,11 +251,9 @@ final class GameLifecycleTests: XCTestCase {
 
     func testMidnightSwipeRetiresDailyWithoutMovingRestoredSoloRun() throws {
         let defaults = try makeGameDefaults()
-        let calendar = Calendar.current
-        let midnight = try XCTUnwrap(calendar.date(byAdding: .day, value: 1,
-            to: calendar.startOfDay(for: Date(timeIntervalSince1970: 1_788_696_000))))
+        let midnight = try XCTUnwrap(Calendar.current.dateInterval(of: .day, for: referenceDate)).end
         var date = midnight.addingTimeInterval(-1)
-        let store = makeGameStore(defaults, now: { date }, uptime: { 0 })
+        let store = makeGameStore(defaults, now: { date })
         store.switchMode(.timed)
         store.move(try XCTUnwrap(store.run.hintDirection))
         let solo = store.run
@@ -292,7 +262,7 @@ final class GameLifecycleTests: XCTestCase {
         store.openDaily()
         let expiredRunID = store.runID
         let expiredDaily = store.dailyChallenge
-        let staleReward = try XCTUnwrap(store.rewardRequest(.extraMoves))
+        let staleReward = try XCTUnwrap(store.rewardHandler(for: .extraMoves))
 
         date = midnight.addingTimeInterval(1)
         store.move(legalSoloDirection)
@@ -304,7 +274,7 @@ final class GameLifecycleTests: XCTestCase {
         XCTAssertNotNil(store.notice)
         XCTAssertEqual(store.progress.points, 0)
         XCTAssertFalse(store.progress.hasCompletedDailyChallenge(expiredDaily))
-        store.applyReward(staleReward)
+        staleReward(.video)
         XCTAssertEqual(store.run, solo)
 
         store.tick() // Calendar refresh -> special-session exit -> save must not recurse.
@@ -317,20 +287,25 @@ final class GameLifecycleTests: XCTestCase {
 
     func testMidnightRewardRequestCannotTargetReplacementSoloMaze() throws {
         let defaults = try makeGameDefaults()
-        let calendar = Calendar.current
-        let midnight = try XCTUnwrap(calendar.date(byAdding: .day, value: 1,
-            to: calendar.startOfDay(for: Date(timeIntervalSince1970: 1_788_696_000))))
+        let midnight = try XCTUnwrap(Calendar.current.dateInterval(of: .day, for: referenceDate)).end
         var date = midnight.addingTimeInterval(-1)
-        let store = makeGameStore(defaults, now: { date }, uptime: { 0 })
+        let store = makeGameStore(defaults, now: { date })
         let solo = store.run
         store.openDaily()
         date = midnight.addingTimeInterval(1)
 
-        XCTAssertNil(store.rewardRequest(.hint), "The daily hint button must not start an ad for a different replacement maze")
+        XCTAssertNil(store.rewardHandler(for: .hint), "The daily hint button must not start an ad for a different replacement maze")
         XCTAssertFalse(store.isDaily)
         XCTAssertEqual(store.run, solo)
         XCTAssertNil(store.hint)
         XCTAssertNotNil(store.notice)
+    }
+
+    func testDefaultLegacyWalletMigratesWithoutStartingARun() throws {
+        let defaults = try makeGameDefaults()
+        defaults.set(try JSONEncoder().encode(ProgressData()), forKey: "prism.progress")
+        _ = GameStore(defaults: defaults)
+        XCTAssertEqual(try savedSnapshot(defaults).progress, ProgressData())
     }
 
     func testVersionOneProgressAndPartialRunMigrateWithoutDataLoss() throws {

@@ -162,7 +162,7 @@ final class SwipeDirectionTests: XCTestCase {
         XCTAssertFalse(sequence.hasEmitted)
     }
 
-    func testShortHeldHookAndReverseTailsDoNotAddASecondMove() {
+    func testShortHeldHookAndReverseTailsDoNotAddASecondMove() throws {
         let directions: [MoveDirection] = [.right, .down, .left, .up]
         for rotation in 0..<4 {
             for distance: CGFloat in [8, 12, 18] {
@@ -186,7 +186,7 @@ final class SwipeDirectionTests: XCTestCase {
                     }
                     XCTAssertEqual(sequence.consume(samples), [],
                                    "A \(distance)-point hooked tail must remain one swipe (rotation \(rotation), tail \(tail))")
-                    XCTAssertNil(sequence.end(1, at: samples.last!.point))
+                    XCTAssertNil(sequence.end(1, at: try XCTUnwrap(samples.last).point))
                 }
             }
         }

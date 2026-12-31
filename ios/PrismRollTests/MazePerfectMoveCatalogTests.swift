@@ -50,17 +50,16 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
     func testEarlyAndLaterCountsMatchFreshNativeProofs() {
         for number in [8, 72, 101, 137, 142, 150, 250, 432, 500, 777, 938, 999, 1_000] {
             let level = MazeLevel.generate(number: number, mode: .endless)
-            guard case let .optimal(moves, route) = MazeNativeOptimizer.solve(level: level) else {
+            guard case let .optimal(route) = MazeNativeOptimizer.solve(level: level) else {
                 return XCTFail("Missing fresh native proof for level \(number)")
             }
-            XCTAssertEqual(MazePerfectMoveCatalog.minimumMoves(for: level), moves, "Level \(number)")
-            XCTAssertEqual(route.count, moves)
+            XCTAssertEqual(MazePerfectMoveCatalog.minimumMoves(for: level), route.count, "Level \(number)")
         }
     }
 
-    func testCatalogRejectsDifferentGridsStartsDimensionsModesAndOutOfRangeNumbers() {
+    func testCatalogRejectsDifferentGridsStartsDimensionsModesAndOutOfRangeNumbers() throws {
         let canonical = MazeLevel.generate(number: 16, mode: .endless)
-        let anotherCell = canonical.openCells.sorted().first { $0 != canonical.start }!
+        let anotherCell = try XCTUnwrap(canonical.openCells.sorted().first { $0 != canonical.start })
         let altered = [
             copy(canonical, width: canonical.width + 1),
             copy(canonical, height: canonical.height + 1),
@@ -119,17 +118,16 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
         let missingRoute = await cache.cachedSolution(for: level, position: level.start, painted: [level.start])
         XCTAssertNil(missingRoute, "A move count is not a cached route")
 
-        guard case let .optimal(moves, route) = await cache.solution(
+        guard let route = await cache.solution(
             for: level, position: level.start, painted: [level.start]
         ) else { return XCTFail("Missing bundled proof") }
         XCTAssertEqual(recorder.callCount, 0)
-        XCTAssertEqual(moves, 8)
         XCTAssertEqual(route.count, 8)
         var run = MazeRun(level: level)
         for (index, direction) in route.enumerated() {
             run.move(direction)
             let suffix = await cache.cachedSolution(for: level, position: run.position, painted: run.painted)
-            XCTAssertEqual(suffix, .optimal(moves: moves - index - 1, route: Array(route.dropFirst(index + 1))))
+            XCTAssertEqual(suffix, Array(route.dropFirst(index + 1)))
         }
         XCTAssertTrue(run.isComplete)
     }
@@ -145,7 +143,7 @@ final class MazePerfectMoveCatalogTests: XCTestCase {
         run.move(.up)
         XCTAssertEqual(run.position, level.start)
         XCTAssertGreaterThan(run.painted.count, 1)
-        guard case let .optimal(_, route) = await cache.solution(
+        guard let route = await cache.solution(
             for: level, position: run.position, painted: run.painted
         ) else { return XCTFail("Missing current-state proof") }
         XCTAssertEqual(recorder.callCount, 1)

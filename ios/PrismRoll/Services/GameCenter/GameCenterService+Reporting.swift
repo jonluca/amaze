@@ -1,77 +1,51 @@
 @preconcurrency import GameKit
-import Foundation
 
 extension GameCenterService {
     func beginSynchronization() {
-        guard !isSyncing else { return }
-        baselineAttempted = false
-        failedReportResources.removeAll()
-        synchronize()
+        guard !isSyncing, let player, ledger.accounts[player.id] != nil else { return }
+        reporting = Task { [weak self] in await self?.synchronize(player.id) }
     }
 
-    func synchronize() {
-        guard runtime == .live, authenticated, !isSyncing,
-              let playerID = activePlayerID, ledger.accounts[playerID] != nil,
-              sessionIsCurrent(sessionID, playerID: playerID) else { return }
-        let session = sessionID
-        if !baselineLoaded && !baselineAttempted {
-            isSyncing = true
-            baselineAttempted = true
-            GKAchievement.loadAchievements { [weak self] achievements, error in
-                DispatchQueue.main.async {
-                    guard let self, self.sessionIsCurrent(session, playerID: playerID) else { return }
-                    self.isSyncing = false
-                    defer { self.synchronize() }
-                    guard error == nil else {
-                        // A failed achievement fetch must not block leaderboard
-                        // uploads. Retry the baseline on the next external trigger.
-                        return
-                    }
-                    let percentages = Dictionary((achievements ?? []).map { ($0.identifier, $0.percentComplete) },
-                        uniquingKeysWith: max)
-                    self.ledger.mergeRemoteAchievements(percentages, playerID: playerID)
-                    self.persistence.save(self.ledger)
-                    self.baselineLoaded = true
-                }
-            }
-            return
+    private func synchronize(_ id: String) async {
+        // Switching accounts cancels this batch, even if the same account signs back in.
+        func current() -> Bool { !Task.isCancelled && currentPlayerID == id }
+        defer { if !Task.isCancelled { reporting = nil } }
+        guard current() else { return }
+        if player?.achievements == .deferred, let achievements = try? await GKAchievement.loadAchievements() {
+            guard current() else { return }
+            let percentages = Dictionary(achievements.map { ($0.identifier, $0.percentComplete) }, uniquingKeysWith: max)
+            ledger.mergeRemoteAchievements(percentages, playerID: id)
+            player?.achievements = .withBanners
         }
-        guard let operation = ledger.nextOperation(playerID: playerID, allowBanners: baselineLoaded,
-            includeAchievements: baselineLoaded, excludingResources: failedReportResources) else {
-            if ledger.nextOperation(playerID: playerID, allowBanners: false) != nil {
-                reportingFailed()
-            } else {
-                status = "Achievements and scores are up to date."
-            }
-            return
-        }
-        isSyncing = true
-        let completion: @Sendable (Error?) -> Void = { [weak self] error in
-            DispatchQueue.main.async {
-                guard let self, self.sessionIsCurrent(session, playerID: playerID) else { return }
-                self.isSyncing = false
-                defer { self.synchronize() }
-                guard error == nil else {
-                    self.failedReportResources.insert(operation.resourceKey)
-                    return
-                }
-                self.ledger.acknowledge(operation, playerID: playerID)
-                self.persistence.save(self.ledger)
+
+        // A missing achievement baseline still allows leaderboard uploads.
+        guard let player else { return }
+        var failed: Set<String> = []
+        while current(), let operation = ledger.nextOperation(playerID: id, achievements: player.achievements,
+            excludingResources: failed) {
+            do {
+                try await report(operation)
+                guard current() else { return }
+                ledger.acknowledge(operation, playerID: id)
+            } catch {
+                failed.insert(operation.resourceKey)
             }
         }
+        guard current() else { return }
+        status = ledger.nextOperation(playerID: id, achievements: .silent) == nil
+            ? "Achievements and scores are up to date."
+            : "Your progress is saved. Game Center will sync when you reconnect."
+    }
+
+    private func report(_ operation: GameCenterReportOperation) async throws {
         switch operation {
         case let .achievement(id, percent, showBanner):
             let achievement = GKAchievement(identifier: id)
             achievement.percentComplete = percent
             achievement.showsCompletionBanner = showBanner
-            GKAchievement.report([achievement], withCompletionHandler: completion)
+            try await GKAchievement.report([achievement])
         case let .leaderboard(id, score):
-            GKLeaderboard.submitScore(score, context: 0, player: GKLocalPlayer.local,
-                leaderboardIDs: [id], completionHandler: completion)
+            try await GKLeaderboard.submitScore(score, context: 0, player: GKLocalPlayer.local, leaderboardIDs: [id])
         }
-    }
-
-    func reportingFailed() {
-        status = "Your progress is saved. Game Center will sync when you reconnect."
     }
 }

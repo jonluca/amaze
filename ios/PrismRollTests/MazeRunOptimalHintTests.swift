@@ -57,7 +57,7 @@ final class MazeRunOptimalHintTests: XCTestCase {
         for direction in [MoveDirection.up, .right] {
             var run = MazeRun(level: level)
             XCTAssertFalse(run.move(direction).isEmpty)
-            guard case let .optimal(_, route) = await cache.solution(
+            guard let route = await cache.solution(
                 for: level, position: run.position, painted: run.painted
             ) else { return XCTFail("Missing proof for \(direction)") }
             XCTAssertTrue(run.installOptimalRoute(route))

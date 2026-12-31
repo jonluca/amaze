@@ -1,109 +1,84 @@
 import Foundation
 
-struct MilestoneChallenge: Identifiable, Sendable {
+enum MilestoneChallenge: Identifiable, Sendable {
     enum Track: String, CaseIterable, Sendable {
         case levels, timeRush, coins
     }
 
-    let id: String
-    let trackID: String
-    let title: String
-    let subtitle: String
-    /// A nil target is beyond the representable counter range, never a free reward.
-    let target: Int?
-    let reward: Int
-    let icon: String
-    private let track: Track?
+    case tier(Track, UInt)
+    case legacyBallCollector
+
+    static func make(track: Track, tier: Int) -> Self {
+        .tier(track, UInt(clamping: tier))
+    }
+
+    var id: String {
+        switch self {
+        case .legacyBallCollector: "skin-collector"
+        case .tier(.levels, 0): "first-five"
+        case .tier(.levels, 1): "twenty-five"
+        case .tier(.timeRush, 0): "timed-ten"
+        case let .tier(track, tier): "\(track.rawValue):\(tier)"
+        }
+    }
+
+    var trackID: String {
+        guard case let .tier(track, _) = self else { return "legacy-ball-collector" }
+        return track.rawValue
+    }
+
+    var title: String { badge.title }
+    var icon: String { badge.icon }
+    private var badge: (title: String, icon: String) {
+        switch self {
+        case .tier(.levels, _): ("Maze Explorer", "map.fill")
+        case .tier(.timeRush, _): ("Against the Clock", "timer")
+        case .tier(.coins, _): ("Coin Collector", "circle.inset.filled")
+        case .legacyBallCollector: ("Ball Collector", "paintpalette.fill")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .tier(.levels, _): target.map { "Finish \($0.formatted()) levels in any mode" } ?? "Keep finishing levels"
+        case .tier(.timeRush, _): target.map { "Finish \($0.formatted()) Time Rush rounds" } ?? "Keep finishing Time Rush rounds"
+        case .tier(.coins, _): target.map { "Collect \($0.formatted()) coins inside mazes" } ?? "Keep collecting coins inside mazes"
+        case .legacyBallCollector: "Your collection of 4 balls earned a reward"
+        }
+    }
+
+    /// The sequence 25, 50, 100 repeats at powers of ten until the counter overflows.
+    var target: Int? {
+        guard case let .tier(track, tier) = self else { return 4 }
+        if tier == 0 { return track == .levels ? 5 : 10 }
+        var amount = [25, 50, 100][Int((tier - 1) % 3)]
+        for _ in 0..<((tier - 1) / 3) {
+            guard amount <= Int.max / 10 else { return nil }
+            amount *= 10
+        }
+        return amount
+    }
+
+    var reward: Int {
+        switch self {
+        case .legacyBallCollector: 150
+        case .tier(.levels, 0): 75
+        case .tier(.levels, 1): 200
+        case let .tier(track, tier): min(5_000, (track == .coins ? 100 : 200) + Int(min(tier, 50)) * 100)
+        }
+    }
 
     func progress(in data: ProgressData) -> Int {
-        let current: Int
-        switch track {
-        case .levels: current = data.completedLevels
-        case .timeRush: current = data.completedLevelCount(in: .timed)
-        case .coins: current = data.collectedMazeCoinCount
-        case nil: current = Set(data.ownedSkinIDs).count
+        let current = switch self {
+        case .tier(.levels, _): data.completedLevels
+        case .tier(.timeRush, _): data.completedLevelCount(in: .timed)
+        case .tier(.coins, _): data.collectedMazeCoinCount
+        case .legacyBallCollector: Set(data.ownedSkinIDs).count
         }
         return min(target ?? Int.max, max(0, current))
     }
 
     func isComplete(in data: ProgressData) -> Bool {
-        guard let target else { return false }
-        return progress(in: data) >= target
-    }
-
-    static func current(in data: ProgressData) -> [MilestoneChallenge] {
-        Track.allCases.map { track in
-            var tier = 0
-            // Each successful iteration consumes a distinct saved claim ID.
-            // Missing earlier legacy rewards remain claimable, even if a later
-            // milestone was claimed first in a previous version.
-            while data.claimedMilestoneIDs.contains(identifier(for: track, tier: tier)) { tier += 1 }
-            return make(track: track, tier: tier)
-        }
-    }
-
-    static let legacyBallCollector = MilestoneChallenge(
-        id: "skin-collector", trackID: "legacy-ball-collector", title: "Ball Collector",
-        subtitle: "Your collection of 4 balls earned a reward", target: 4, reward: 150,
-        icon: "paintpalette.fill", track: nil
-    )
-
-    static func make(track: Track, tier: Int) -> MilestoneChallenge {
-        let tier = max(0, tier)
-        let target = target(for: track, tier: tier)
-        let amount = target?.formatted()
-        let title: String
-        let subtitle: String
-        let icon: String
-        switch track {
-        case .levels:
-            title = "Maze Explorer"
-            subtitle = amount.map { "Finish \($0) levels in any mode" } ?? "Keep finishing levels"
-            icon = "map.fill"
-        case .timeRush:
-            title = "Against the Clock"
-            subtitle = amount.map { "Finish \($0) Time Rush rounds" } ?? "Keep finishing Time Rush rounds"
-            icon = "timer"
-        case .coins:
-            title = "Coin Collector"
-            subtitle = amount.map { "Collect \($0) coins inside mazes" } ?? "Keep collecting coins inside mazes"
-            icon = "circle.inset.filled"
-        }
-        return MilestoneChallenge(
-            id: identifier(for: track, tier: tier), trackID: track.rawValue, title: title, subtitle: subtitle,
-            target: target, reward: reward(for: track, tier: tier), icon: icon, track: track
-        )
-    }
-
-    private static func identifier(for track: Track, tier: Int) -> String {
-        switch (track, tier) {
-        case (.levels, 0): "first-five"
-        case (.levels, 1): "twenty-five"
-        case (.timeRush, 0): "timed-ten"
-        default: "\(track.rawValue):\(tier)"
-        }
-    }
-
-    private static func target(for track: Track, tier: Int) -> Int? {
-        if tier == 0 { return track == .levels ? 5 : 10 }
-        // 25, 50, 100, then the same three steps at each power of ten.
-        var target = [25, 50, 100][(tier - 1) % 3]
-        let exponent = (tier - 1) / 3
-        // Even 25 * 10^19 exceeds Int64. Avoid looping over a malformed tier.
-        guard exponent < 19 else { return nil }
-        for _ in 0..<exponent {
-            let result = target.multipliedReportingOverflow(by: 10)
-            guard !result.overflow else { return nil }
-            target = result.partialValue
-        }
-        return target
-    }
-
-    private static func reward(for track: Track, tier: Int) -> Int {
-        if track == .levels && tier == 0 { return 75 }
-        if track == .levels && tier == 1 { return 200 }
-        if track == .timeRush && tier == 0 { return 200 }
-        let base = track == .coins ? 100 : 200
-        return min(5_000, base + min(tier, 50) * 100)
+        target == progress(in: data)
     }
 }

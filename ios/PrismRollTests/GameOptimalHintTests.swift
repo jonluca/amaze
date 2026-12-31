@@ -58,7 +58,7 @@ final class GameOptimalHintTests: XCTestCase {
             await solver.waitForRequests(1)
             XCTAssertTrue(store.isPreparingOptimalHint)
             XCTAssertFalse(store.hasOptimalHint)
-            XCTAssertNil(store.rewardRequest(.hint))
+            XCTAssertNil(store.rewardHandler(for: .hint))
 
             store.showHint()
             XCTAssertTrue(store.isHintPending)
@@ -72,7 +72,7 @@ final class GameOptimalHintTests: XCTestCase {
             XCTAssertFalse(store.isHintPending)
             XCTAssertEqual(store.hint, before.level.solution.first)
             XCTAssertTrue(store.run.hintIsOptimal)
-            XCTAssertNotNil(store.rewardRequest(.hint))
+            XCTAssertNotNil(store.rewardHandler(for: .hint))
             XCTAssertEqual(store.run.position, before.position)
             XCTAssertEqual(store.run.painted, before.painted)
             XCTAssertEqual(store.run.moves, before.moves)
@@ -129,7 +129,7 @@ final class GameOptimalHintTests: XCTestCase {
             })
             store.move(deviation)
             XCTAssertFalse(store.hasOptimalHint)
-            XCTAssertNil(store.rewardRequest(.hint))
+            XCTAssertNil(store.rewardHandler(for: .hint))
             await solver.waitForRequests(2)
             let request = await solver.request(at: 1)
             XCTAssertEqual(request.position, store.run.position)
@@ -191,7 +191,7 @@ final class GameOptimalHintTests: XCTestCase {
             XCTAssertFalse(ready)
             XCTAssertFalse(store.hasOptimalHint)
             XCTAssertNil(store.hint)
-            XCTAssertNil(store.rewardRequest(.hint))
+            XCTAssertNil(store.rewardHandler(for: .hint))
             XCTAssertFalse(store.isHintPending)
         }
     }
@@ -215,13 +215,13 @@ final class GameOptimalHintTests: XCTestCase {
         }
 
         private var requests: [Request] = []
-        private var completions: [Int: CheckedContinuation<MazeNativeOptimizer.Result?, Never>] = [:]
+        private var completions: [Int: CheckedContinuation<[MoveDirection]?, Never>] = [:]
         private var observers: [CheckedContinuation<Void, Never>] = []
 
         var requestCount: Int { requests.count }
         func request(at index: Int) -> Request { requests[index] }
 
-        func solve(level: MazeLevel, position: GridCell, painted: Set<GridCell>) async -> MazeNativeOptimizer.Result? {
+        func solve(level: MazeLevel, position: GridCell, painted: Set<GridCell>) async -> [MoveDirection]? {
             await withCheckedContinuation { completion in
                 completions[requests.count] = completion
                 requests.append(Request(level: level, position: position, painted: painted))
@@ -238,7 +238,7 @@ final class GameOptimalHintTests: XCTestCase {
         }
 
         func complete(_ index: Int, route: [MoveDirection]) {
-            completions.removeValue(forKey: index)?.resume(returning: .optimal(moves: route.count, route: route))
+            completions.removeValue(forKey: index)?.resume(returning: route)
         }
 
         func fail(_ index: Int) {

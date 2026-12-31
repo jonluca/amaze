@@ -35,12 +35,11 @@ final class GameplayInputTests: XCTestCase {
     func testUndoStaysWithTheUnfinishedClassicBoard() throws {
         let store = try makeGameStore()
         store.move(.right)
-        store.setActivity(modal: true)
-        store.undoMove()
-        store.setActivity(modal: false)
-        store.beginReward()
-        store.undoMove()
-        store.finishReward()
+        for pause in [GamePause.modal, .reward] {
+            pause.set(true, on: store)
+            store.undoMove()
+            pause.set(false, on: store)
+        }
         XCTAssertEqual(store.run.moves, 1)
         for mode in [GameMode.challenge, .timed] {
             store.switchMode(mode)
@@ -52,15 +51,14 @@ final class GameplayInputTests: XCTestCase {
         store.move(try XCTUnwrap(store.run.hintDirection))
         XCTAssertFalse(store.run.canUndo)
         store.endSpecialSession()
-        store.openDuel(seed: 1, id: "undo-test")
+        store.openDuel(seed: 1)
         store.move(.right)
         XCTAssertFalse(store.run.canUndo)
         store.endSpecialSession()
         XCTAssertTrue(store.canUndo)
         store.replay()
         XCTAssertFalse(store.canUndo)
-        for direction in store.run.level.solution { store.move(direction) }
-        XCTAssertTrue(store.run.isComplete)
+        playSolution(store)
         XCTAssertFalse(store.canUndo)
         store.undoMove()
         XCTAssertTrue(store.run.isComplete)
@@ -70,7 +68,7 @@ final class GameplayInputTests: XCTestCase {
         for isDuel in [false, true] {
             let defaults = try makeGameDefaults()
             let store = makeGameStore(defaults)
-            if isDuel { store.openDuel(seed: 100, id: "input-test") }
+            if isDuel { store.openDuel(seed: 100) }
             let forward = try XCTUnwrap(store.run.hintDirection)
             let backward = forward.opposite
             var expected = store.run
@@ -111,13 +109,9 @@ final class GameplayInputTests: XCTestCase {
         var events: [GameMoveEvent] = []
         let subscription = store.moveEvents.sink { events.append($0) }
         defer { subscription.cancel() }
-        let blocked = try XCTUnwrap(MoveDirection.allCases.first {
-            MazeSolver.path(from: store.run.position, direction: $0, in: store.run.level.openCells).isEmpty
-        })
-        store.move(blocked)
+        store.move(try blockedDirection(in: store))
         XCTAssertTrue(events.isEmpty)
-        for direction in store.run.level.solution { store.move(direction) }
-        XCTAssertTrue(store.run.isComplete)
+        playSolution(store)
         XCTAssertEqual(events.count, store.run.moves)
         XCTAssertEqual(events.filter(\.isComplete).count, 1)
         let completedCount = events.count
@@ -161,21 +155,13 @@ final class GameplayInputTests: XCTestCase {
         let store = try makeGameStore()
         let untouched = store.run
         let direction = try XCTUnwrap(store.run.hintDirection)
-        let beforeHide = store.inputID
-        store.setActivity(visible: false)
-        store.move(direction)
-        store.setActivity(visible: true)
-        store.move(direction, for: beforeHide)
-        let beforeBackground = store.inputID
-        store.setActivity(active: false)
-        store.move(direction)
-        store.setActivity(active: true)
-        store.move(direction, for: beforeBackground)
-        let beforeReward = store.inputID
-        store.beginReward()
-        store.move(direction)
-        store.finishReward()
-        store.move(direction, for: beforeReward)
+        for pause in [GamePause.hidden, .inactive, .reward] {
+            let previous = store.inputID
+            pause.set(true, on: store)
+            store.move(direction)
+            pause.set(false, on: store)
+            store.move(direction, for: previous)
+        }
         store.notice = "A modal alert"
         store.move(direction)
         XCTAssertEqual(store.run, untouched)

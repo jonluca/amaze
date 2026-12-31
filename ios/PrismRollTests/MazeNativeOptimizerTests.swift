@@ -191,9 +191,9 @@ final class MazeNativeOptimizerTests: MazeOptimizerTestCase {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .milliseconds(100))
         let result = MazeNativeOptimizer.solve(level: level, isCancelled: { clock.now >= deadline })
-        if case let .optimal(moves, route) = result {
+        if case let .optimal(route) = result {
             // A future faster solve is also valid; it must still be a proof.
-            XCTAssertEqual(moves, 90)
+            XCTAssertEqual(result.minimum, 90)
             XCTAssertEqual(route.count, 90)
         } else {
             XCTAssertEqual(result, .cancelled)

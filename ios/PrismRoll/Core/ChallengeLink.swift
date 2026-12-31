@@ -2,26 +2,17 @@ import Foundation
 
 enum ChallengeLink {
     static let website = "https://thoughtahead.com/prism-roll/challenge/"
-    private static let directionCodes: [Character: MoveDirection] = ["U": .up, "D": .down, "L": .left, "R": .right]
+    private static let directionCodes = Dictionary(uniqueKeysWithValues: MoveDirection.allCases.map { ($0.challengeCode, $0) })
 
     static func make(level: MazeLevel, title: String, moves: Int? = nil) throws -> SharedChallenge {
-        guard (2...16).contains(level.width), (2...16).contains(level.height),
-              (0..<level.height).contains(level.start.row), (0..<level.width).contains(level.start.column),
-              level.openCells.allSatisfy({ (0..<level.height).contains($0.row) && (0..<level.width).contains($0.column) }),
-              (1...2_048).contains(level.solution.count) else {
+        guard level.openCells.contains(level.start), (1...2_048).contains(level.solution.count),
+              MazeRouteState.mask(for: level.openCells, width: level.width, height: level.height) != nil else {
             throw ChallengeLinkError.invalidPuzzle
         }
         let occupancy = (0..<(level.width * level.height)).map { index in
             level.openCells.contains(GridCell(row: index / level.width, column: index % level.width)) ? "1" : "0"
         }.joined()
-        let route = level.solution.map { direction in
-            switch direction {
-            case .up: "U"
-            case .down: "D"
-            case .left: "L"
-            case .right: "R"
-            }
-        }.joined()
+        let route = String(level.solution.map(\.challengeCode))
         let payload = ChallengePayload(w: level.width, h: level.height,
                                        s: level.start.row * level.width + level.start.column,
                                        o: occupancy, t: title, m: moves, r: route)
@@ -45,9 +36,7 @@ enum ChallengeLink {
             throw ChallengeLinkError.invalidLink
         }
         guard version == "1" else { throw ChallengeLinkError.unsupportedVersion }
-        guard !encoded.isEmpty, encoded.utf8.count <= 6_000,
-              encoded.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0)
-                  || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else {
+        guard encoded.utf8.count <= 6_000, encoded.wholeMatch(of: #/[A-Za-z0-9_-]+/#) != nil else {
             throw ChallengeLinkError.invalidLink
         }
         let base64 = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")

@@ -11,20 +11,14 @@ final class FirebaseAnalyticsTransport: AnalyticsTransport {
 
     init(bundle: Bundle = .main) {
         // Reading the local configuration does not initialize Firebase or contact a server.
-        if let path = bundle.path(forResource: "GoogleService-Info", ofType: "plist"),
-           let options = FirebaseOptions(contentsOfFile: path),
-           options.bundleID == bundle.bundleIdentifier {
-            self.options = options
-        } else {
-            options = nil
-        }
+        let config = bundle.path(forResource: "GoogleService-Info", ofType: "plist")
+            .flatMap { FirebaseOptions(contentsOfFile: $0) }
+        options = config?.bundleID == bundle.bundleIdentifier ? config : nil
     }
 
     func configure() -> Bool {
         guard let options else { return false }
-        if FirebaseApp.app() == nil {
-            FirebaseApp.configure(options: options)
-        }
+        if FirebaseApp.app() == nil { FirebaseApp.configure(options: options) }
         return true
     }
 

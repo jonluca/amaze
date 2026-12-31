@@ -6,24 +6,23 @@ struct DirectionControls: View {
     let onMove: (MoveDirection, UUID) -> Void
 
     var body: some View {
+        let vertical = Group {
+            directionButton(.up, key: .upArrow)
+            directionButton(.down, key: .downArrow)
+        }
+        let horizontal = Group {
+            directionButton(.left, key: .leftArrow)
+            directionButton(.right, key: .rightArrow)
+        }
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                directionButton(.up)
-                directionButton(.down)
-                directionButton(.left)
-                directionButton(.right)
+                vertical
+                horizontal
             }
             .fixedSize(horizontal: true, vertical: false)
-
             VStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    directionButton(.up)
-                    directionButton(.down)
-                }
-                HStack(spacing: 12) {
-                    directionButton(.left)
-                    directionButton(.right)
-                }
+                HStack(spacing: 12) { vertical }
+                HStack(spacing: 12) { horizontal }
             }
         }
         .frame(maxWidth: .infinity)
@@ -33,7 +32,7 @@ struct DirectionControls: View {
         .id(sessionID)
     }
 
-    private func directionButton(_ direction: MoveDirection) -> some View {
+    private func directionButton(_ direction: MoveDirection, key: KeyEquivalent) -> some View {
         let title = direction.rawValue.capitalized
         return Button {
             guard enabled else { return }
@@ -48,19 +47,10 @@ struct DirectionControls: View {
         .buttonStyle(.bordered)
         .buttonRepeatBehavior(.disabled)
         .disabled(!enabled)
-        .keyboardShortcut(key(for: direction), modifiers: [])
+        .keyboardShortcut(key, modifiers: [])
         .accessibilityLabel("Roll \(direction.rawValue)")
         .accessibilityInputLabels([Text(title), Text("Roll \(direction.rawValue)")])
         .accessibilityHint("Roll until a wall stops the ball.")
         .accessibilityIdentifier("direction_\(direction.rawValue)")
-    }
-
-    private func key(for direction: MoveDirection) -> KeyEquivalent {
-        switch direction {
-        case .up: .upArrow
-        case .down: .downArrow
-        case .left: .leftArrow
-        case .right: .rightArrow
-        }
     }
 }

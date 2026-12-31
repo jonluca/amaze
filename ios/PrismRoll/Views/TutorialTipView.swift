@@ -7,10 +7,7 @@ struct TutorialTipView: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        let layout = dynamicTypeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            : AnyLayout(HStackLayout(spacing: 12))
-        layout {
+        AdaptiveRow {
             VStack(alignment: .leading, spacing: 4) {
                 Text(hasMoved ? "Paint every path" : "Roll to the wall")
                     .font(.subheadline.weight(.semibold))

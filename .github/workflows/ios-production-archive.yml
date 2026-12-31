@@ -97,8 +97,8 @@ jobs:
           info = plistlib.loads((app / "Info.plist").read_bytes())
           expected = {
               "CFBundleIdentifier": "com.jonluca.prismroll",
-              "CFBundleShortVersionString": "1.1.5",
-              "CFBundleVersion": "24",
+              "CFBundleShortVersionString": "1.1.6",
+              "CFBundleVersion": "25",
               "CADisableMinimumFrameDurationOnPhone": True,
               "DTXcodeBuild": "17F113",
               "DTSDKName": "iphoneos26.5",
@@ -173,7 +173,7 @@ jobs:
       - name: Upload the unsigned archive
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: PrismRoll-1.1.5-24-xcode26.6-unsigned-${{ github.run_id }}
+          name: PrismRoll-1.1.6-25-xcode26.6-unsigned-${{ github.run_id }}
           path: build/deliverables/
           if-no-files-found: error
           retention-days: 7

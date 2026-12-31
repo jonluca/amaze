@@ -8,24 +8,35 @@ final class MazeSceneCoordinator: NSObject {
     var onSwipe: (MoveDirection) -> Void
     var onReady: (Bool) -> Void = { _ in }
     var onResultReady: () -> Void = {}
-    private(set) var isReady = false
+    private enum Phase: Equatable {
+        case waiting, preparing, firstFrame(MazeFirstFrameObserver), revealing, ready, stopped
+    }
+
+    private struct Readiness: Equatable {
+        let run: UUID?
+        let revision: Int
+        let ready: Bool
+    }
+
+    private struct ResultID: Equatable {
+        let run: UUID?
+        let moves: Int
+    }
+
+    private var phase = Phase.waiting
+    var isReady: Bool { phase == .ready }
     private weak var canvasView: MazeCanvasView?
     private var moveSubscription: AnyCancellable?
     private var transitionSubscription: AnyCancellable?
     private var transitionFromRunID: UUID?
     private var subscribedRunID: UUID?
-    private var preparationRevision: Int?
-    private var firstFrameObserver: MazeFirstFrameObserver?
     private var displayLink: CADisplayLink?
     private var frameClock = MazeFrameClock()
-    private var isStopped = false
     private var isActive = true
-    private var publishedReady: Bool?
-    private var publishedRunID: UUID?
-    private var publishedRevision: Int?
-    private var resultRunID: UUID?
-    private var resultRevision: Int?
-    private var resultMoveCount: Int?
+    private var publishedReadiness: Readiness?
+    private var publishedResult: ResultID?
+    private var readiness: Readiness { Readiness(run: subscribedRunID, revision: renderer.contentRevision, ready: isReady) }
+    private var resultID: ResultID { ResultID(run: subscribedRunID, moves: renderer.acceptedMoveCount) }
     private let haptics: MazeHapticPlayer
     private var completionBeat = MazeCompletionBeat()
     private var receivedMove = false
@@ -81,37 +92,26 @@ final class MazeSceneCoordinator: NSObject {
         if reduceMotion { canvasView?.finishLevelTransition() }
     }
 
-    func bind(_ events: AnyPublisher<GameMoveEvent, Never>?,
-              levelTransitions: AnyPublisher<UUID, Never>? = nil, runID: UUID?) {
-        renderer.consumesMoveEvents = events != nil
-        guard subscribedRunID != runID || (moveSubscription == nil) != (events == nil)
-                || (transitionSubscription == nil) != (levelTransitions == nil) else { return }
-        if subscribedRunID != runID {
-            if transitionFromRunID == nil || transitionFromRunID != subscribedRunID {
-                canvasView?.cancelLevelTransition()
-            }
-            transitionFromRunID = nil
-            haptics.reset()
-            completionBeat = MazeCompletionBeat()
-            receivedMove = false
-        }
-        moveSubscription?.cancel()
-        transitionSubscription?.cancel()
+    func bind(_ events: AnyPublisher<GameMoveEvent, Never>,
+              levelTransitions: AnyPublisher<UUID, Never>? = nil, runID: UUID) {
+        guard subscribedRunID != runID else { return }
+        if transitionFromRunID != subscribedRunID { canvasView?.cancelLevelTransition() }
+        transitionFromRunID = nil
+        haptics.reset()
+        completionBeat = MazeCompletionBeat()
+        receivedMove = false
         subscribedRunID = runID
         // This event arrives before the model swaps mazes. Capturing here
         // preserves the outgoing board regardless of SwiftUI update ordering.
         transitionSubscription = levelTransitions?.sink { [weak self] completedRunID in
-            guard let self, !self.isStopped, self.subscribedRunID == completedRunID,
+            guard let self, self.subscribedRunID == completedRunID,
                   self.isReady, self.renderer.resultReady,
                   self.canvasView?.window != nil, !self.reduceMotion else { return }
             self.transitionFromRunID = completedRunID
             self.canvasView?.beginLevelTransition()
         }
-        moveSubscription = events?.sink { [weak self] event in
-            guard let self else { return }
-            let before = self.renderer.acceptedMoveCount
-            self.renderer.receive(event)
-            guard self.renderer.acceptedMoveCount > before else { return }
+        moveSubscription = events.sink { [weak self] event in
+            guard let self, self.renderer.receive(event) else { return }
             self.receivedMove = true
             // Reduce Motion snaps the ball without a rolling interval. Preserve
             // move feedback independently of that visual accessibility setting.
@@ -131,83 +131,54 @@ final class MazeSceneCoordinator: NSObject {
     func publishResultIfReady() {
         syncHaptics()
         defer { updateDisplayLink() }
-        if !renderer.hasResult {
-            resultRunID = nil
-            resultRevision = nil
-            resultMoveCount = nil
-            return
-        }
-        guard !isStopped, isActive, isReady, renderer.resultReady else { return }
+        guard renderer.hasResult else { publishedResult = nil; return }
+        guard isActive, isReady, renderer.resultReady else { return }
         if receivedMove, renderer.isComplete, completionBeat.begin() {
             renderer.celebrateCompletion()
             haptics.playCompletion()
         }
-        guard !completionBeat.isPlaying, !hasPublishedResult else { return }
-        let runID = subscribedRunID
-        let revision = renderer.contentRevision
-        let moveCount = renderer.acceptedMoveCount
-        let callback = onResultReady
-        // A finished game can still have accepted visual turns to play. Notify
-        // SwiftUI only after those turns settle, outside its update transaction.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isStopped, self.isActive, self.isReady,
-                  self.subscribedRunID == runID, self.renderer.contentRevision == revision,
-                  self.renderer.acceptedMoveCount == moveCount,
-                  self.renderer.resultReady, !self.completionBeat.isPlaying, !self.hasPublishedResult else { return }
-            self.resultRunID = runID
-            self.resultRevision = revision
-            self.resultMoveCount = moveCount
-            callback()
+        let id = resultID
+        guard !completionBeat.isPlaying, publishedResult != id else { return }
+        // A theme swap invalidates a queued callback, but should never publish a
+        // second result for a run that already delivered one.
+        DispatchQueue.main.async { [weak self, revision = renderer.contentRevision, onResultReady] in
+            guard let self, self.isReady, self.isActive, self.renderer.contentRevision == revision,
+                  self.renderer.resultReady, !self.completionBeat.isPlaying,
+                  self.resultID == id, self.publishedResult != id else { return }
+            self.publishedResult = id
+            onResultReady()
         }
     }
 
-    private var hasPublishedResult: Bool {
-        guard resultMoveCount == renderer.acceptedMoveCount else { return false }
-        if let subscribedRunID { return resultRunID == subscribedRunID }
-        return resultRevision == renderer.contentRevision
-    }
-
     func publishReadiness() {
-        guard publishedReady != isReady || publishedRunID != subscribedRunID || publishedRevision != renderer.contentRevision else { return }
-        let ready = isReady
-        let runID = subscribedRunID
-        let revision = renderer.contentRevision
-        let callback = onReady
-        publishedReady = ready
-        publishedRunID = runID
-        publishedRevision = revision
-        // UIViewRepresentable updates may be inside a SwiftUI transaction.
-        // Deliver this UIKit lifecycle event after that transaction completes.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isStopped, self.renderer.contentRevision == revision,
-                  self.subscribedRunID == runID, self.isReady == ready else { return }
-            callback(ready)
+        let state = readiness
+        guard publishedReadiness != state else { return }
+        publishedReadiness = state
+        // Leave the UIViewRepresentable update transaction before notifying SwiftUI.
+        DispatchQueue.main.async { [weak self, onReady] in
+            guard let self, self.phase != .stopped, self.readiness == state else { return }
+            onReady(state.ready)
         }
     }
 
     func stop() {
-        isStopped = true
-        isReady = false
+        phase = .stopped
         haptics.stop()
         canvasView?.cancelLevelTransition()
-        let callback = onReady
-        DispatchQueue.main.async { callback(false) }
+        DispatchQueue.main.async { [onReady] in onReady(false) }
         moveSubscription?.cancel()
         transitionSubscription?.cancel()
         displayLink?.invalidate()
         displayLink = nil
-        firstFrameObserver = nil
         renderer.onPreparationNeeded = nil
         renderer.onResourcesReady = nil
         renderer.stop()
     }
 
     private func beginPreparation() {
-        isReady = false
+        phase = .waiting
         syncHaptics()
         publishReadiness()
-        preparationRevision = nil
-        firstFrameObserver = nil
         frameClock.reset()
         displayLink?.isPaused = true
         canvasView?.sceneView.delegate = nil
@@ -217,19 +188,18 @@ final class MazeSceneCoordinator: NSObject {
     }
 
     private func prepareSceneIfReady() {
-        guard !isStopped, renderer.resourcesReady, let view = canvasView,
-              view.bounds.width > 0, view.bounds.height > 0,
-              preparationRevision != renderer.contentRevision else { return }
+        guard phase == .waiting, renderer.resourcesReady, let view = canvasView,
+              view.bounds.width > 0, view.bounds.height > 0 else { return }
+        phase = .preparing
         let revision = renderer.contentRevision
-        preparationRevision = revision
         // SceneKit uploads resources and compiles its pipelines on its own
         // background preparation thread, before the scene becomes visible.
         view.sceneView.prepare(renderer.preparationResources) { [weak self, weak view] _ in
             DispatchQueue.main.async {
-                guard let self, let view, !self.isStopped,
+                guard let self, let view, self.phase == .preparing,
                       self.renderer.contentRevision == revision else { return }
                 let observer = MazeFirstFrameObserver { [weak self] in self?.receivedFirstFrame(revision: revision) }
-                self.firstFrameObserver = observer
+                self.phase = .firstFrame(observer)
                 view.sceneView.delegate = observer
                 view.sceneView.pointOfView = self.renderer.cameraNode
                 view.sceneView.scene = self.renderer.scene
@@ -239,23 +209,18 @@ final class MazeSceneCoordinator: NSObject {
     }
 
     private func receivedFirstFrame(revision: Int) {
-        guard !isStopped, preparationRevision == revision, renderer.contentRevision == revision, !isReady else { return }
+        guard case .firstFrame = phase, renderer.contentRevision == revision else { return }
+        phase = .revealing
         canvasView?.setPreparing(false)
         canvasView?.sceneView.delegate = nil
-        firstFrameObserver = nil
-        let runID = subscribedRunID
-        canvasView?.revealLevelTransition(reduceMotion: reduceMotion || !isActive) { [weak self] in
-            guard let self, !self.isStopped, self.preparationRevision == revision,
-                  self.renderer.contentRevision == revision, self.subscribedRunID == runID else { return }
-            self.finishRevealingScene()
+        canvasView?.revealLevelTransition(reduceMotion: reduceMotion || !isActive) { [weak self, subscribedRunID] in
+            guard let self, self.phase == .revealing, self.renderer.contentRevision == revision,
+                  self.subscribedRunID == subscribedRunID else { return }
+            self.phase = .ready
+            self.frameClock.reset()
+            self.publishReadiness()
+            self.updatePlayback()
         }
-    }
-
-    private func finishRevealingScene() {
-        isReady = true
-        frameClock.reset()
-        publishReadiness()
-        updatePlayback()
     }
 
     @objc private func advanceFrame(_ link: CADisplayLink) {
@@ -269,7 +234,7 @@ final class MazeSceneCoordinator: NSObject {
     private func syncHaptics() {
         // Warm the engine while the scene prepares, before its first swipe can
         // arrive. Only a ready board with actual motion is allowed to vibrate.
-        let active = !isStopped && isActive && canvasView?.window != nil
+        let active = phase != .stopped && isActive && canvasView?.window != nil
         haptics.setActive(active)
         haptics.setRolling(active && isReady && renderer.pendingMoveCount > 0)
     }

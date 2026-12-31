@@ -32,9 +32,9 @@ final class GameplaySwipeGestureRecognizer: UIGestureRecognizer, UIGestureRecogn
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard isEnabled else { return }
         for touch in touches {
-            guard sequence.begin(ObjectIdentifier(touch), at: touch.location(in: view)) else { continue }
-            strokeSessionID = sessionID
+            sequence.begin(ObjectIdentifier(touch), at: touch.location(in: view))
         }
+        strokeSessionID = sessionID
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -42,14 +42,11 @@ final class GameplaySwipeGestureRecognizer: UIGestureRecognizer, UIGestureRecogn
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard touches.contains(where: { sequence.contains(ObjectIdentifier($0)) }) else { return }
         consumeSamples(from: touches, event: event, ending: true)
-        guard isEnabled, strokeSessionID == sessionID, !sequence.hasActiveContacts else { return }
-        state = sequence.hasEmitted ? .ended : .failed
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard touches.contains(where: { sequence.contains(ObjectIdentifier($0)) }) else { return }
+        guard sequence.hasActiveContacts else { return }
         for touch in touches { sequence.cancel(ObjectIdentifier(touch)) }
         guard !sequence.hasActiveContacts else { return }
         state = sequence.hasEmitted ? .cancelled : .failed
@@ -77,18 +74,20 @@ final class GameplaySwipeGestureRecognizer: UIGestureRecognizer, UIGestureRecogn
         for touch in touches {
             let contact = ObjectIdentifier(touch)
             guard sequence.contains(contact) else { continue }
-            // Use real recorded samples, never predicted positions that may reverse.
-            for sample in event.coalescedTouches(for: touch) ?? [] {
+            func record(_ sample: UITouch) {
                 samples.append(SwipeSample(contact: contact, point: sample.location(in: view), timestamp: sample.timestamp))
             }
-            // Include lift-off even if UIKit omitted it from the coalesced samples.
-            samples.append(SwipeSample(contact: contact, point: touch.location(in: view), timestamp: touch.timestamp))
+            event.coalescedTouches(for: touch)?.forEach(record)
+            record(touch) // Include lift-off even if UIKit omitted it from the history.
         }
+        guard !samples.isEmpty else { return }
         for direction in sequence.consume(samples, ending: ending) {
             guard isEnabled, strokeSessionID == expectedSessionID else { return }
             state = state == .possible ? .began : .changed
             onSwipe(direction, expectedSessionID)
         }
+        guard ending, isEnabled, strokeSessionID == expectedSessionID, !sequence.hasActiveContacts else { return }
+        state = sequence.hasEmitted ? .ended : .failed
     }
 
     private func clearSequence() {

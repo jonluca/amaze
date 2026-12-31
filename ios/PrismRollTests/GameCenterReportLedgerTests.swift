@@ -6,7 +6,7 @@ final class GameCenterReportLedgerTests: XCTestCase {
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 25, perfectCompleted: 1))
         var operations: [GameCenterReportOperation] = []
-        while let operation = ledger.nextOperation(playerID: "first", allowBanners: true) {
+        while let operation = ledger.nextOperation(playerID: "first") {
             operations.append(operation)
             ledger.acknowledge(operation, playerID: "first")
         }
@@ -20,16 +20,16 @@ final class GameCenterReportLedgerTests: XCTestCase {
             case let .leaderboard(_, score): XCTAssertGreaterThan(score, 0)
             }
         }
-        XCTAssertNil(ledger.nextOperation(playerID: "first", allowBanners: true))
+        XCTAssertNil(ledger.nextOperation(playerID: "first"))
     }
 
     func testFailureKeepsOperationQueuedAndRestoresAfterRelaunch() throws {
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 1))
-        let failedOperation = try XCTUnwrap(ledger.nextOperation(playerID: "first", allowBanners: true))
+        let failedOperation = try XCTUnwrap(ledger.nextOperation(playerID: "first"))
         // Failure has no acknowledgement, so the exact operation remains durable.
         let restored = try JSONDecoder().decode(GameCenterReportLedger.self, from: JSONEncoder().encode(ledger))
-        XCTAssertEqual(restored.nextOperation(playerID: "first", allowBanners: true), failedOperation)
+        XCTAssertEqual(restored.nextOperation(playerID: "first"), failedOperation)
     }
 
     func testOlderInflightAcknowledgementDoesNotEraseNewerProgress() throws {
@@ -37,10 +37,10 @@ final class GameCenterReportLedgerTests: XCTestCase {
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 1))
         drain(&ledger, player: "first")
         ledger.observe(.init(classicCompleted: 2), playerID: "first", allowBanners: true)
-        let operation = try XCTUnwrap(ledger.nextOperation(playerID: "first", allowBanners: true))
+        let operation = try XCTUnwrap(ledger.nextOperation(playerID: "first"))
         ledger.observe(.init(classicCompleted: 3), playerID: "first", allowBanners: true)
         ledger.acknowledge(operation, playerID: "first")
-        let newer = try XCTUnwrap(ledger.nextOperation(playerID: "first", allowBanners: true))
+        let newer = try XCTUnwrap(ledger.nextOperation(playerID: "first"))
         guard case let .achievement(id, percent, _) = newer else { return XCTFail("Expected newer achievement progress") }
         XCTAssertEqual(id, GameCenterAchievement.classic25.id)
         XCTAssertEqual(percent, 12)
@@ -50,14 +50,14 @@ final class GameCenterReportLedgerTests: XCTestCase {
     func testAccountSwitchKeepsReportsSeparateAndReturningPlayerSkipsOtherPlayersProgress() {
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 25))
-        let pendingFirst = ledger.nextOperation(playerID: "first", allowBanners: true)
+        let pendingFirst = ledger.nextOperation(playerID: "first")
         ledger.activate(playerID: "second", snapshot: .init(classicCompleted: 25))
-        XCTAssertNil(ledger.nextOperation(playerID: "second", allowBanners: true))
+        XCTAssertNil(ledger.nextOperation(playerID: "second"))
         ledger.observe(.init(classicCompleted: 27), playerID: "second", allowBanners: true)
         XCTAssertEqual(ledger.accounts["second"]?.progress.classicCompleted, 2)
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 27))
         XCTAssertEqual(ledger.accounts["first"]?.progress.classicCompleted, 25)
-        XCTAssertEqual(ledger.nextOperation(playerID: "first", allowBanners: true), pendingFirst)
+        XCTAssertEqual(ledger.nextOperation(playerID: "first"), pendingFirst)
         ledger.observe(.init(classicCompleted: 28), playerID: "first", allowBanners: true)
         XCTAssertEqual(ledger.accounts["first"]?.progress.classicCompleted, 26)
         XCTAssertEqual(ledger.accounts["second"]?.progress.classicCompleted, 2)
@@ -80,11 +80,13 @@ final class GameCenterReportLedgerTests: XCTestCase {
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .empty)
         ledger.observe(.init(classicCompleted: 1), playerID: "first", allowBanners: true)
-        XCTAssertEqual(ledger.nextOperation(playerID: "first", allowBanners: true),
+        XCTAssertEqual(ledger.nextOperation(playerID: "first", achievements: .silent),
+            .achievement(id: GameCenterAchievement.firstMaze.id, percent: 100, showBanner: false))
+        XCTAssertEqual(ledger.nextOperation(playerID: "first"),
             .achievement(id: GameCenterAchievement.firstMaze.id, percent: 100, showBanner: true))
         ledger.mergeRemoteAchievements([GameCenterAchievement.firstMaze.id: 100], playerID: "first")
         XCTAssertFalse(ledger.accounts["first"]?.bannerEligibleAchievements.contains(GameCenterAchievement.firstMaze.id) ?? true)
-        guard case let .achievement(id, _, showBanner) = ledger.nextOperation(playerID: "first", allowBanners: true) else {
+        guard case let .achievement(id, _, showBanner) = ledger.nextOperation(playerID: "first") else {
             return XCTFail("Expected partial next achievement")
         }
         XCTAssertNotEqual(id, GameCenterAchievement.firstMaze.id)
@@ -102,7 +104,7 @@ final class GameCenterReportLedgerTests: XCTestCase {
     func testForeignObservationAndLateOldAccountAcknowledgementCannotAffectActiveAccount() throws {
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 5))
-        let operation = try XCTUnwrap(ledger.nextOperation(playerID: "first", allowBanners: true))
+        let operation = try XCTUnwrap(ledger.nextOperation(playerID: "first"))
         ledger.activate(playerID: "second", snapshot: .init(classicCompleted: 5))
         ledger.observe(.init(classicCompleted: 99), playerID: "first", allowBanners: true)
         ledger.acknowledge(operation, playerID: "first")
@@ -116,7 +118,7 @@ final class GameCenterReportLedgerTests: XCTestCase {
         let persistence = GameCenterReportPersistence(defaults: defaults)
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 7))
-        let operation = try XCTUnwrap(ledger.nextOperation(playerID: "first", allowBanners: true))
+        let operation = try XCTUnwrap(ledger.nextOperation(playerID: "first"))
         ledger.acknowledge(operation, playerID: "first")
         persistence.save(ledger)
         XCTAssertEqual(persistence.load(), ledger)
@@ -125,11 +127,10 @@ final class GameCenterReportLedgerTests: XCTestCase {
     func testFailedResourceDoesNotBlockOthersOrLoopWithinBatch() throws {
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 5))
-        let failed = try XCTUnwrap(ledger.nextOperation(playerID: "first", allowBanners: true))
+        let failed = try XCTUnwrap(ledger.nextOperation(playerID: "first"))
         let excluded = Set([failed.resourceKey])
         var successfulOperations = 0
-        while let operation = ledger.nextOperation(playerID: "first", allowBanners: true,
-            excludingResources: excluded) {
+        while let operation = ledger.nextOperation(playerID: "first", excludingResources: excluded) {
             XCTAssertNotEqual(operation.resourceKey, failed.resourceKey)
             ledger.acknowledge(operation, playerID: "first")
             successfulOperations += 1
@@ -137,18 +138,17 @@ final class GameCenterReportLedgerTests: XCTestCase {
         }
         XCTAssertGreaterThan(successfulOperations, 0)
         XCTAssertEqual(ledger.accounts["first"]?.reportedScores[GameCenterLeaderboard.classicCompleted.id], 5)
-        XCTAssertEqual(ledger.nextOperation(playerID: "first", allowBanners: true), failed)
+        XCTAssertEqual(ledger.nextOperation(playerID: "first"), failed)
     }
 
     func testMissingAchievementBaselineStillAllowsLeaderboardReports() throws {
         var ledger = GameCenterReportLedger()
         ledger.activate(playerID: "first", snapshot: .init(classicCompleted: 5))
-        let score = try XCTUnwrap(ledger.nextOperation(playerID: "first", allowBanners: false,
-            includeAchievements: false))
+        let score = try XCTUnwrap(ledger.nextOperation(playerID: "first", achievements: .deferred))
         XCTAssertEqual(score, .leaderboard(id: GameCenterLeaderboard.classicCompleted.id, score: 5))
         ledger.acknowledge(score, playerID: "first")
-        XCTAssertNil(ledger.nextOperation(playerID: "first", allowBanners: false, includeAchievements: false))
-        XCTAssertNotNil(ledger.nextOperation(playerID: "first", allowBanners: false))
+        XCTAssertNil(ledger.nextOperation(playerID: "first", achievements: .deferred))
+        XCTAssertNotNil(ledger.nextOperation(playerID: "first", achievements: .silent))
     }
 
     func testRegressedLocalCountDoesNotEarnDuplicateProgressWhenRestored() {
@@ -175,7 +175,7 @@ final class GameCenterReportLedgerTests: XCTestCase {
     }
 
     private func drain(_ ledger: inout GameCenterReportLedger, player: String) {
-        while let operation = ledger.nextOperation(playerID: player, allowBanners: false) {
+        while let operation = ledger.nextOperation(playerID: player, achievements: .silent) {
             ledger.acknowledge(operation, playerID: player)
         }
     }

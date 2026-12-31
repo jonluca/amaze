@@ -15,9 +15,9 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Sound", isOn: Binding(get: { store.progress.soundEnabled }, set: store.setSound))
+                    Toggle("Sound", isOn: Binding(get: { store.progress.soundEnabled }, set: { store.setSound($0) }))
                         .accessibilityIdentifier("soundToggle")
-                    Toggle("Haptics", isOn: Binding(get: { store.progress.hapticsEnabled }, set: store.setHaptics))
+                    Toggle("Haptics", isOn: Binding(get: { store.progress.hapticsEnabled }, set: { store.setHaptics($0) }))
                         .accessibilityIdentifier("hapticsToggle")
                 } header: {
                     Text("Sound & haptics")
@@ -27,7 +27,7 @@ struct SettingsView: View {
                 Section("Controls") {
                     Toggle("Direction buttons", isOn: Binding(
                         get: { store.progress.directionButtonsEnabled },
-                        set: store.setDirectionButtons
+                        set: { store.setDirectionButtons($0) }
                     ))
                     .accessibilityIdentifier("directionButtonsToggle")
                     Text("Tap a direction instead of swiping. Each tap rolls to a wall. Named buttons support Voice Control and Switch Control; arrow keys work while the controls are shown during play.")
@@ -36,7 +36,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Show extra moves", isOn: Binding(
                         get: { store.progress.perfectFeedbackEnabled },
-                        set: store.setPerfectFeedback
+                        set: { store.setPerfectFeedback($0) }
                     ))
                     .accessibilityIdentifier("perfectFeedbackToggle")
                 } header: {
@@ -54,10 +54,8 @@ struct SettingsView: View {
                     Label("Claim your daily reward and return tomorrow to grow your streak.", systemImage: "flame")
                 }.font(.subheadline)
                 Section("Game Center") {
-                    Button(action: onShowGameCenter) {
-                        Label("Achievements & leaderboards", systemImage: "trophy")
-                    }
-                    .accessibilityIdentifier("openGameCenter")
+                    Button("Achievements & leaderboards", systemImage: "trophy", action: onShowGameCenter)
+                        .accessibilityIdentifier("openGameCenter")
                     Text("Earn achievements, compare completed mazes with friends, and keep your best scores on Game Center.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -70,7 +68,7 @@ struct SettingsView: View {
                             Button {
                                 Task { await purchases.purchase() }
                             } label: {
-                                purchaseLayout {
+                                AdaptiveRow {
                                     Label("Remove between-level ads", systemImage: "sparkles")
                                         .fixedSize(horizontal: false, vertical: true)
                                     if dynamicTypeSize < .xxLarge { Spacer(minLength: 8) }
@@ -85,7 +83,7 @@ struct SettingsView: View {
                         }
                         Text(purchases.status).font(.caption).foregroundStyle(.secondary)
                             .accessibilityIdentifier("purchaseStatus")
-                        purchaseLayout {
+                        AdaptiveRow {
                             Button("Restore purchases") { Task { await purchases.restore() } }
                                 .disabled(purchases.isBusy)
                                 .accessibilityIdentifier("restorePurchases")
@@ -102,25 +100,19 @@ struct SettingsView: View {
                     }
                 }
                 Section(ads.allowsAdvertising ? "Privacy & ads" : "Privacy") {
-                    Toggle("Share usage analytics", isOn: Binding(
-                        get: { analytics.isEnabled }, set: analytics.setEnabled
-                    ))
-                    .disabled(!analytics.isAvailable)
-                    .accessibilityIdentifier("analyticsToggle")
+                    Toggle("Share usage analytics", isOn: Binding(get: { analytics.isEnabled }, set: { analytics.setEnabled($0) }))
+                        .disabled(!analytics.isAvailable)
+                        .accessibilityIdentifier("analyticsToggle")
                     Text("Usage analytics is on by default. Prism Roll shares gameplay, feature use, and purchase activity with Google Analytics while this setting is on. Analytics does not receive your name, email, Game Center identity, or advertising identifier.")
                         .font(.caption).foregroundStyle(.secondary)
                     if attribution.isAvailable {
-                        Toggle("Share install attribution", isOn: Binding(
-                            get: { attribution.isEnabled }, set: attribution.setEnabled
-                        ))
-                        .disabled(!analytics.isEnabled && !attribution.isEnabled)
-                        .accessibilityIdentifier("attributionToggle")
+                        Toggle("Share install attribution", isOn: Binding(get: { attribution.isEnabled }, set: { attribution.setEnabled($0) }))
+                            .disabled(!analytics.isEnabled && !attribution.isEnabled)
+                            .accessibilityIdentifier("attributionToggle")
                         Text("Install attribution is on by default. AppsFlyer receives install and session details, campaign attribution, app and device information, IP address, and an installation identifier. Advertising and vendor identifiers, personalized ads, and sharing with ad partners are disabled. Turning off this setting or usage analytics stops new AppsFlyer measurement.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    NavigationLink {
-                        PrivacyPolicyView()
-                    } label: {
+                    NavigationLink(destination: PrivacyPolicyView()) {
                         Label("Privacy policy", systemImage: "hand.raised")
                     }
                     .accessibilityIdentifier("privacyPolicy")
@@ -137,7 +129,7 @@ struct SettingsView: View {
                             .font(.subheadline)
                         if ads.privacyForm != nil {
                             Button("Manage ad privacy", action: ads.presentPrivacyOptions)
-                                .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || ads.isUpdatingConsent)
+                                .disabled(ads.isBusy || ads.isUpdatingConsent)
                                 .accessibilityIdentifier("manageAdPrivacy")
                         }
                         Text(ads.statusMessage).font(.caption).foregroundStyle(.secondary)
@@ -156,11 +148,5 @@ struct SettingsView: View {
         }
         .preferredColorScheme(.dark)
         .task { await purchases.load() }
-    }
-
-    private var purchaseLayout: AnyLayout {
-        dynamicTypeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            : AnyLayout(HStackLayout(spacing: 12))
     }
 }

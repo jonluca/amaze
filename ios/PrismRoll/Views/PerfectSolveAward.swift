@@ -9,10 +9,12 @@ struct PerfectSolveAward: View {
     private let bronze = Color(hex: "B86B21")
 
     var body: some View {
+        let visible = revealed || reduceMotion
+        let score = moves == 1 ? "1 move" : "\(moves) moves"
         VStack(spacing: 18) {
             medal
-                .scaleEffect(revealed || reduceMotion ? 1 : 0.72)
-                .rotationEffect(.degrees(revealed || reduceMotion ? 0 : -12))
+                .scaleEffect(visible ? 1 : 0.72)
+                .rotationEffect(.degrees(visible ? 0 : -12))
             VStack(spacing: 8) {
                 Text("PERFECT SOLVE")
                     .font(.caption.weight(.heavy))
@@ -22,7 +24,7 @@ struct PerfectSolveAward: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(moves == 1 ? "1 move · Best possible" : "\(moves) moves · Best possible")
+                Text("\(score) · Best possible")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(highlight.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
@@ -33,29 +35,24 @@ struct PerfectSolveAward: View {
         .padding(.vertical, 28)
         .frame(maxWidth: 340)
         .background {
-            RoundedRectangle(cornerRadius: 30)
-                .fill(Palette.background.opacity(0.96))
+            let panel = RoundedRectangle(cornerRadius: 30)
+            panel.fill(Palette.background.opacity(0.96))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 30)
-                        .fill(LinearGradient(colors: [Palette.gold.opacity(0.12), .clear],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 30)
-                        .strokeBorder(LinearGradient(colors: [highlight.opacity(0.65), Palette.gold.opacity(0.12)],
-                                                     startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                    panel.fill(diagonal([Palette.gold.opacity(0.12), .clear]))
+                    panel.strokeBorder(diagonal([highlight.opacity(0.65), Palette.gold.opacity(0.12)]))
                 }
                 .shadow(color: .black.opacity(0.3), radius: 24, y: 12)
         }
-        .opacity(revealed || reduceMotion ? 1 : 0)
+        .opacity(visible ? 1 : 0)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Perfect solve. \(moves == 1 ? "1 move" : "\(moves) moves"). Best possible.")
+        .accessibilityLabel("Perfect solve. \(score). Best possible.")
         .accessibilityIdentifier("perfectSolveAward")
-        .onAppear {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8)) {
-                revealed = true
-            }
-        }
+        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: revealed)
+        .onAppear { revealed = true }
+    }
+
+    private func diagonal(_ colors: [Color]) -> LinearGradient {
+        LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     private var medal: some View {
@@ -72,11 +69,8 @@ struct PerfectSolveAward: View {
             .foregroundStyle(LinearGradient(colors: [highlight, bronze], startPoint: .top, endPoint: .bottom))
             ForEach([-1.0, 1.0], id: \.self) { side in
                 Path { path in
-                    path.move(to: CGPoint(x: 0, y: 0))
-                    path.addLine(to: CGPoint(x: 30, y: 0))
-                    path.addLine(to: CGPoint(x: 30, y: 66))
-                    path.addLine(to: CGPoint(x: 15, y: 55))
-                    path.addLine(to: CGPoint(x: 0, y: 66))
+                    path.addLines([.zero, CGPoint(x: 30, y: 0), CGPoint(x: 30, y: 66),
+                                   CGPoint(x: 15, y: 55), CGPoint(x: 0, y: 66)])
                     path.closeSubpath()
                 }
                 .fill(LinearGradient(colors: [Palette.violet, Color(hex: "6551BF")], startPoint: .top, endPoint: .bottom))
@@ -85,15 +79,11 @@ struct PerfectSolveAward: View {
                 .offset(x: side * 18, y: 45)
             }
             Circle()
-                .fill(LinearGradient(colors: [highlight, Palette.gold, bronze], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(diagonal([highlight, Palette.gold, bronze]))
                 .frame(width: 102, height: 102)
                 .overlay {
                     Circle().strokeBorder(highlight.opacity(0.9), lineWidth: 2).padding(4)
-                }
-                .overlay {
-                    Circle().strokeBorder(bronze.opacity(0.6), lineWidth: 1).padding(10)
-                }
-                .overlay {
+                    Circle().strokeBorder(bronze.opacity(0.6)).padding(10)
                     Image(systemName: "star.fill")
                         .font(.system(size: 41, weight: .semibold))
                         .foregroundStyle(LinearGradient(colors: [Color(hex: "9C581C"), Color(hex: "D79132")],

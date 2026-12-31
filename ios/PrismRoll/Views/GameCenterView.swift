@@ -12,23 +12,19 @@ struct GameCenterView: View {
                 Text(gameCenter.status)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityIdentifier("gameCenterStatus")
-                if !gameCenter.authenticated {
-                    Button("Check sign-in status", action: gameCenter.retry)
-                        .accessibilityIdentifier("signInGameCenter")
-                } else {
-                    Button("Sync progress", action: gameCenter.retry)
-                        .disabled(gameCenter.isSyncing)
-                        .accessibilityIdentifier("gameCenterSync")
-                }
+                let (title, id) = gameCenter.authenticated
+                    ? ("Sync progress", "gameCenterSync")
+                    : ("Check sign-in status", "signInGameCenter")
+                Button(title, action: gameCenter.retry)
+                    .disabled(gameCenter.authenticated && gameCenter.isSyncing)
+                    .accessibilityIdentifier(id)
             } footer: {
                 Text("Keep playing offline. Saved achievements and scores sync when Game Center is available. Your mazes, coins, and collection stay on this device.")
             }
 
             Section {
-                Button {
+                Button("Compare scores", systemImage: "list.number") {
                     gameCenter.showDashboard(.leaderboards)
-                } label: {
-                    Label("Compare scores", systemImage: "list.number")
                 }
                 .accessibilityIdentifier("gameCenterLeaderboards")
                 ForEach(GameCenterLeaderboard.allCases) { leaderboard in
@@ -57,15 +53,11 @@ struct GameCenterView: View {
             }
 
             Section {
-                Button {
+                Button("View Game Center achievements", systemImage: "trophy") {
                     gameCenter.showDashboard(.achievements)
-                } label: {
-                    Label("View Game Center achievements", systemImage: "trophy")
                 }
                 .accessibilityIdentifier("gameCenterAchievements")
-                ForEach(GameCenterAchievement.allCases) { achievement in
-                    achievementRow(achievement)
-                }
+                ForEach(GameCenterAchievement.allCases, content: achievementRow)
             } header: {
                 Text("Achievements")
             } footer: {

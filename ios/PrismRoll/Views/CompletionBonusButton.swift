@@ -22,7 +22,7 @@ struct CompletionBonusButton: View {
                     .frame(minHeight: 44)
             }
             .buttonStyle(.borderless)
-            .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || store.isRewardPending)
+            .disabled(ads.isBusy || store.isRewardPending)
             .accessibilityLabel("\(mode == .timed ? "Round" : "Level") \(number) bonus, 50 coins\(ads.instantRewards ? "" : ", Watch ad")")
             .accessibilityHint(ads.instantRewards ? "Adds 50 coins to your balance." : "Watch a video ad to receive this reward.")
             .accessibilityIdentifier("completionBonus_\(mode.rawValue)_\(number)")

@@ -2,7 +2,7 @@
 struct MazeSolver {
     // This tie order is part of numbered level identity. Keep it independent of
     // the declaration order of MoveDirection cases used by UI and input code.
-    static let directionOrder: [MoveDirection] = [.up, .down, .left, .right]
+    static let directionOrder = MoveDirection.allCases.sorted { $0.slot < $1.slot }
 
     static func slides(from position: GridCell, in openCells: Set<GridCell>) -> [MazeSlide] {
         directionOrder.compactMap { direction in
@@ -122,14 +122,20 @@ struct MazeSolver {
 
 /// Compact replay snapshots double as exact cache keys for optimal suffixes.
 struct MazeRouteState: Hashable, Sendable {
-    private(set) var position: GridCell
+    private(set) var stop: Int
     private(set) var painted: SIMD4<UInt64>
+
+    var position: GridCell { GridCell(row: stop / 16, column: stop % 16) }
+
+    init(stop: Int, painted: SIMD4<UInt64>) {
+        self.stop = stop
+        self.painted = painted
+    }
 
     init?(position: GridCell, painted: Set<GridCell>) {
         guard (0..<16).contains(position.row), (0..<16).contains(position.column),
               let mask = Self.mask(for: painted) else { return nil }
-        self.position = position
-        self.painted = mask
+        self.init(stop: position.maskIndex, painted: mask)
     }
 
     static func mask(for cells: Set<GridCell>, width: Int = 16, height: Int = 16) -> SIMD4<UInt64>? {
@@ -147,16 +153,23 @@ struct MazeRouteState: Hashable, Sendable {
         mask[0].nonzeroBitCount + mask[1].nonzeroBitCount + mask[2].nonzeroBitCount + mask[3].nonzeroBitCount
     }
 
-    static func cells(in mask: SIMD4<UInt64>) -> Set<GridCell> {
-        var cells = Set<GridCell>(minimumCapacity: cellCount(in: mask))
-        for lane in 0..<4 {
+    /// Iterate only set cells, in row-major or reverse row-major order.
+    @inline(__always)
+    static func forEachCell(in mask: SIMD4<UInt64>, reverse: Bool = false, _ visit: (Int) -> Void) {
+        for index in 0..<4 {
+            let lane = reverse ? 3 - index : index
             var bits = mask[lane]
             while bits != 0 {
-                let id = lane * 64 + bits.trailingZeroBitCount
-                cells.insert(GridCell(row: id / 16, column: id % 16))
-                bits &= bits - 1
+                let bit = reverse ? 63 - bits.leadingZeroBitCount : bits.trailingZeroBitCount
+                visit(lane * 64 + bit)
+                bits &= ~(UInt64(1) << bit)
             }
         }
+    }
+
+    static func cells(in mask: SIMD4<UInt64>) -> Set<GridCell> {
+        var cells = Set<GridCell>(minimumCapacity: cellCount(in: mask))
+        forEachCell(in: mask) { cells.insert(GridCell(row: $0 / 16, column: $0 % 16)) }
         return cells
     }
 
@@ -170,7 +183,7 @@ struct MazeRouteState: Hashable, Sendable {
             return true
         }
         guard let destination else { return false }
-        position = destination
+        stop = destination.maskIndex
         return true
     }
 }
@@ -210,19 +223,12 @@ struct MazeSlideGraph {
         var edges = [Edge?](repeating: nil, count: 256 * 4)
         @inline(__always)
         func sweep(_ sources: SIMD4<UInt64>, slot: Int, step: Int) {
-            for index in 0..<4 {
-                let lane = step < 0 ? index : 3 - index
-                var word = sources[lane]
-                while word != 0 {
-                    let bit = step < 0 ? word.trailingZeroBitCount : 63 - word.leadingZeroBitCount
-                    let cell = lane * 64 + bit
-                    let next = cell + step
-                    let path = edges[next * 4 + slot]
-                    var mask = path?.mask ?? .zero
-                    mask[next / 64] |= UInt64(1) << (next % 64)
-                    edges[cell * 4 + slot] = Edge(destination: path?.destination ?? next, mask: mask)
-                    word &= ~(UInt64(1) << bit)
-                }
+            MazeRouteState.forEachCell(in: sources, reverse: step > 0) { cell in
+                let next = cell + step
+                let path = edges[next * 4 + slot]
+                var mask = path?.mask ?? .zero
+                mask[next / 64] |= UInt64(1) << (next % 64)
+                edges[cell * 4 + slot] = Edge(destination: path?.destination ?? next, mask: mask)
             }
         }
         // Slots follow MazeSolver.directionOrder.
@@ -296,13 +302,8 @@ struct MazeSlideGraph {
             // corridor interior ends at an endpoint reachable from the
             // earlier (top or left) endpoint, so skipping these roots leaves
             // the DFS tie order intact. If all cells are isolated, use all.
-            for lane in 0..<4 {
-                var pending = stops[lane]
-                while pending != 0 {
-                    let node = lane * 64 + pending.trailingZeroBitCount
-                    if discovery[node] == -1 { visit(node) }
-                    pending &= pending &- 1
-                }
+            MazeRouteState.forEachCell(in: stops) { node in
+                if discovery[node] == -1 { visit(node) }
             }
         }
         return (best, bestStart)

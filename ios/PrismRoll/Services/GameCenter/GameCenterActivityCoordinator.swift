@@ -1,80 +1,73 @@
 import Combine
 @preconcurrency import GameKit
 
-/// Keeps Games app launches queued until the app can safely change its play context.
+/// Queue a Games launch until the app can safely change play context.
 @MainActor
 final class GameCenterActivityCoordinator: NSObject, ObservableObject {
-    @Published private(set) var pendingDestination: GameCenterActivityDestination?
+    // Bind the iOS 26 methods when GameKit supplies the activity. Older systems
+    // can store this value without referencing an unavailable framework type.
+    private struct Activity {
+        let destination: GameCenterActivityDestination
+        let start, pause, resume, end: () -> Void
+        var playing = true
+    }
+
+    @Published private var pending: Activity?
+    private var active: Activity?
     private var registered = false
-    private var isPlaying = false
-    private var pendingActivity: AnyObject?
-    private var activeActivity: AnyObject?
-    private var activeDestination: GameCenterActivityDestination?
+    var pendingDestination: GameCenterActivityDestination? { pending?.destination }
 
     func start() {
         guard #available(iOS 26.0, *), GameCenterRuntime.current == .live, !registered else { return }
-        // Register before authentication so a cold Games app launch has a listener.
+        // Register before authentication to receive cold launches.
         GKLocalPlayer.local.register(self)
         registered = true
     }
 
     func setAuthenticated(_ authenticated: Bool) {
-        guard #available(iOS 26.0, *) else { return }
-        if authenticated {
-            start()
-        } else {
-            (pendingActivity as? GKGameActivity)?.end()
-            pendingDestination = nil
-            pendingActivity = nil
-            finish()
-        }
+        guard !authenticated else { start(); return }
+        pending?.end()
+        pending = nil
+        finish()
     }
 
     @available(iOS 26.0, *)
     func receive(_ activity: GKGameActivity) -> Bool {
         guard registered, GKLocalPlayer.local.isAuthenticated,
-              let destination = GameCenterActivityDestination(identifier: activity.activityDefinition.identifier) else {
-            return false
-        }
-        if let replaced = pendingActivity as? GKGameActivity { replaced.end() }
-        pendingActivity = activity
-        pendingDestination = destination
+              let destination = GameCenterActivityDestination(identifier: activity.activityDefinition.identifier)
+        else { return false }
+        pending?.end()
+        pending = Activity(destination: destination, start: activity.start, pause: activity.pause,
+                           resume: activity.resume, end: activity.end)
         return true
     }
 
     func didLaunchPendingActivity() {
-        guard #available(iOS 26.0, *), let pending = pendingActivity as? GKGameActivity else { return }
+        guard let pending else { return }
         finish()
-        activeDestination = pendingDestination
-        activeActivity = pending
-        pendingActivity = nil
-        pendingDestination = nil
+        active = pending
+        self.pending = nil
         pending.start()
-        isPlaying = true
     }
 
     func setPlaying(_ playing: Bool) {
-        guard #available(iOS 26.0, *), playing != isPlaying,
-              let activity = activeActivity as? GKGameActivity else { return }
-        isPlaying = playing
-        if playing { activity.resume() } else { activity.pause() }
+        guard let active, active.playing != playing else { return }
+        self.active?.playing = playing
+        if playing { active.resume() } else { active.pause() }
     }
 
-    func setContext(mode: GameMode, isDaily: Bool, isDuel: Bool) {
-        guard let destination = activeDestination else { return }
-        let matches: Bool
-        switch destination {
-        case .classic: matches = mode == .endless && !isDaily && !isDuel
-        case .timeRush: matches = mode == .timed && !isDaily && !isDuel
-        case .daily: matches = isDaily && !isDuel
+    func setContext(_ session: GameStore.Session, mode: GameMode) {
+        let current: GameCenterActivityDestination? = switch (session, mode) {
+        case (.daily, _): .daily
+        case (.solo, .endless): .classic
+        case (.solo, .timed): .timeRush
+        case (.solo, .challenge), (.duel, _): nil
         }
-        if !matches { finish() }
+        if active?.destination != current { finish() }
     }
 
     func finish() {
-        if #available(iOS 26.0, *), let activity = activeActivity as? GKGameActivity { activity.end() }
-        isPlaying = false
-        activeActivity = nil
-        activeDestination = nil
+        active?.end()
+        active = nil
     }
 }

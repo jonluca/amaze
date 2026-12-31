@@ -24,10 +24,10 @@ final class AdPrivacyTests: XCTestCase {
 
     func testAdFreshnessUsesTheLoadClock() {
         let start = Date()
-        let ad = LoadedAd(ad: "test", loadedAt: start)
-        XCTAssertFalse(ad.isFresh(at: start.addingTimeInterval(-1)))
-        XCTAssertTrue(ad.isFresh(at: start.addingTimeInterval(3299)))
-        XCTAssertFalse(ad.isFresh(at: start.addingTimeInterval(3300)))
+        let inventory = AdInventory.ready("test", loadedAt: start)
+        XCTAssertNil(inventory.ad(at: start.addingTimeInterval(-1)))
+        XCTAssertEqual(inventory.ad(at: start.addingTimeInterval(3299)), "test")
+        XCTAssertNil(inventory.ad(at: start.addingTimeInterval(3300)))
     }
 
     func testUnknownDistributionCannotGrantInstantRewards() async {
@@ -37,7 +37,7 @@ final class AdPrivacyTests: XCTestCase {
             checks += 1
             return checks == 1 ? .unknown : .testFlight
         })
-        await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
+        await waitForCompletion(ads.$privacyActivity, .refreshing, action: ads.prepare)
         XCTAssertFalse(ads.allowsAdvertising)
         XCTAssertFalse(ads.canOfferReward)
         var dismissed = 0
@@ -46,7 +46,7 @@ final class AdPrivacyTests: XCTestCase {
         ads.prepare()
         XCTAssertFalse(ads.isUpdatingConsent)
         now.addTimeInterval(30)
-        await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
+        await waitForCompletion(ads.$privacyActivity, .refreshing, action: ads.prepare)
         XCTAssertTrue(ads.instantRewards)
         XCTAssertEqual(checks, 2)
     }
@@ -62,7 +62,7 @@ final class AdPrivacyTests: XCTestCase {
         let ads = AdService(configuration: AdConfiguration(rewardedUnitID: "test", interstitialUnitID: "test"),
                             privacy: privacy, checkDistribution: { checks += 1; return .testFlight })
         var continued = 0
-        await waitForCompletion(ads.$isUpdatingConsent) {
+        await waitForCompletion(ads.$privacyActivity, .refreshing) {
             ads.prepare()
             ads.prepare()
             XCTAssertFalse(ads.allowsAdvertising)
@@ -86,7 +86,7 @@ final class AdPrivacyTests: XCTestCase {
         XCTAssertTrue(ads.canOfferReward)
         for placement in [AdService.RewardedPlacement.gameplay, .completionBonus, .coinShop] {
             var callbacks = [String]()
-            ads.requestReward(placement: placement, onReward: { callbacks.append($0) },
+            ads.requestReward(placement: placement, onReward: { callbacks.append($0.rawValue) },
                               onDismiss: { callbacks.append("dismiss") })
             XCTAssertEqual(callbacks, ["testflight", "dismiss"])
             XCTAssertFalse(ads.isPresenting)
@@ -109,7 +109,7 @@ final class AdPrivacyTests: XCTestCase {
         )
         let ads = AdService(configuration: AdConfiguration(rewardedUnitID: "test", interstitialUnitID: "test"),
                             privacy: privacy, checkDistribution: { .appStore })
-        await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
+        await waitForCompletion(ads.$privacyActivity, .refreshing, action: ads.prepare)
         XCTAssertTrue(ads.allowsAdvertising)
         XCTAssertFalse(ads.canOfferReward)
         XCTAssertEqual(ads.privacyForm, .consent)
@@ -123,11 +123,11 @@ final class AdPrivacyTests: XCTestCase {
         XCTAssertEqual(refreshes, 1)
         XCTAssertTrue(presentations.isEmpty)
 
-        await waitForCompletion(ads.$isPrivacyFormPresenting, action: ads.presentPrivacyOptions)
+        await waitForCompletion(ads.$privacyActivity, .presenting, action: ads.presentPrivacyOptions)
         XCTAssertEqual(presentations, [.consent])
         XCTAssertEqual(ads.privacyForm, .options)
         XCTAssertEqual(ads.rewardedAvailability, .unavailable)
-        await waitForCompletion(ads.$isPrivacyFormPresenting, action: ads.presentPrivacyOptions)
+        await waitForCompletion(ads.$privacyActivity, .presenting, action: ads.presentPrivacyOptions)
         XCTAssertEqual(presentations, [.consent, .options])
     }
 
@@ -140,15 +140,16 @@ final class AdPrivacyTests: XCTestCase {
         )
         let ads = AdService(configuration: AdConfiguration(rewardedUnitID: "test", interstitialUnitID: "test"),
                             privacy: privacy, checkDistribution: { .appStore })
-        await waitForCompletion(ads.$isUpdatingConsent, action: ads.prepare)
+        await waitForCompletion(ads.$privacyActivity, .refreshing, action: ads.prepare)
         XCTAssertNil(ads.privacyForm)
         XCTAssertFalse(ads.isPrivacyFormPresenting)
         XCTAssertEqual(ads.rewardedAvailability, .unavailable)
     }
 
-    private func waitForCompletion(_ busy: Published<Bool>.Publisher, action: () -> Void) async {
+    private func waitForCompletion(_ activity: Published<AdPrivacy.Activity?>.Publisher, _ expected: AdPrivacy.Activity,
+                                   action: () -> Void) async {
         let finished = expectation(description: "Privacy action finished")
-        let observer = busy.dropFirst().first(where: { !$0 }).sink { _ in finished.fulfill() }
+        let observer = activity.drop(while: { $0 != expected }).first(where: { $0 == nil }).sink { _ in finished.fulfill() }
         defer { observer.cancel() }
         action()
         await fulfillment(of: [finished], timeout: 3)

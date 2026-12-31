@@ -39,8 +39,7 @@ final class HapticIntegrationTests: XCTestCase {
         let runID = UUID()
         coordinator.bind(events.eraseToAnyPublisher(), runID: runID)
         var run = MazeRun(level: .generate(number: 1, mode: .endless))
-        coordinator.renderer.update(level: run.level, position: run.position, painted: run.painted,
-                                    skin: BallSkin.catalog[0], isComplete: false, resetID: runID)
+        coordinator.renderer.update(run, skin: BallSkin.catalog[0], resetID: runID)
 
         let first = try moveEvent(run: &run, runID: runID)
         events.send(first)

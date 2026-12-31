@@ -30,20 +30,43 @@ final class AdExperienceTests: XCTestCase {
 
     func testRetryBackoffAppliesOnlyToFailureAndSuccessfulAdsCanRefillImmediately() {
         let date = Date(timeIntervalSince1970: 1_000)
-        var retry = AdLoadRetryPolicy()
-        XCTAssertTrue(retry.canAttempt(at: date))
-        retry.succeeded()
-        XCTAssertTrue(retry.canAttempt(at: date), "Consuming a successfully loaded ad must not impose a failure cooldown")
-        retry.failed(at: date)
+        var inventory = AdInventory<String>.empty
+        XCTAssertTrue(inventory.canLoad(at: date))
+        inventory = .ready("video", loadedAt: date)
+        XCTAssertFalse(inventory.canLoad(at: date))
+        inventory.invalidate()
+        XCTAssertTrue(inventory.canLoad(at: date), "Consuming a successfully loaded ad must not impose a failure cooldown")
+        inventory = .failed(at: date)
+        inventory.invalidate()
         for second in 0..<30 {
-            XCTAssertFalse(retry.canAttempt(at: date.addingTimeInterval(Double(second))))
+            XCTAssertFalse(inventory.canLoad(at: date.addingTimeInterval(Double(second))))
         }
-        XCTAssertTrue(retry.canAttempt(at: date.addingTimeInterval(30)))
-        retry.succeeded()
-        XCTAssertTrue(retry.canAttempt(at: date.addingTimeInterval(30)))
-        retry.failed(at: date.addingTimeInterval(40))
-        XCTAssertFalse(retry.canAttempt(at: date.addingTimeInterval(60)))
-        XCTAssertTrue(retry.canAttempt(at: date.addingTimeInterval(70)))
+        XCTAssertTrue(inventory.canLoad(at: date.addingTimeInterval(30)))
+        inventory = .ready("video", loadedAt: date.addingTimeInterval(30))
+        inventory.invalidate()
+        XCTAssertTrue(inventory.canLoad(at: date.addingTimeInterval(30)))
+        inventory = .failed(at: date.addingTimeInterval(40))
+        XCTAssertFalse(inventory.canLoad(at: date.addingTimeInterval(60)))
+        XCTAssertTrue(inventory.canLoad(at: date.addingTimeInterval(70)))
+    }
+
+    func testInvalidatingAnInFlightAdAllowsImmediateReplacement() {
+        let task = Task<Void, Never> {}
+        var inventory = AdInventory<String>.loading(task)
+        XCTAssertFalse(inventory.canLoad(at: Date()))
+        inventory.invalidate()
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertTrue(inventory.canLoad(at: Date()))
+    }
+
+    func testRewardBeforeFirstCompletionDoesNotShortenLaunchGrace() {
+        let date = Date()
+        var frequency = InterstitialFrequencyPolicy()
+        frequency.presentedAd()
+        frequency.dismissedAd(at: date)
+        XCTAssertFalse(frequency.completedLevel(at: date))
+        for _ in 0..<6 { XCTAssertFalse(frequency.completedLevel(at: date.addingTimeInterval(180))) }
+        XCTAssertTrue(frequency.completedLevel(at: date.addingTimeInterval(180)))
     }
 
     func testFirstInterstitialRequiresBothEightCompletionsAndThreeMinuteGrace() {

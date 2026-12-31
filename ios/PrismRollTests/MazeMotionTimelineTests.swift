@@ -174,7 +174,7 @@ final class MazeMotionTimelineTests: XCTestCase {
                 XCTAssertLessThanOrEqual(elapsed, 0.10 + 1 / fps + 0.000001, "Burst length must not create a long animation queue")
                 XCTAssertFalse(timeline.isMoving)
                 XCTAssertEqual(distance, Float(count * 4), accuracy: 0.001, "Revisited paths still need their complete movement")
-                XCTAssertEqual(timeline.painted, moves.last!.painted)
+                XCTAssertEqual(timeline.painted, try XCTUnwrap(moves.last).painted)
                 var seen: Set<GridCell> = [moves[0].origin]
                 let expectedPaint = moves.flatMap(\.path).filter { seen.insert($0).inserted }
                 XCTAssertEqual(paintedInOrder, expectedPaint, "Catch-up reordered or dropped a painted tile")
@@ -208,13 +208,13 @@ final class MazeMotionTimelineTests: XCTestCase {
                     settled = nowSettled
                 }
                 XCTAssertEqual(settled, moves.count)
-                XCTAssertEqual(timeline.painted, moves.last!.painted)
-                XCTAssertLessThanOrEqual(elapsed - arrivals.last!, 0.10 + 1 / fps + 0.000001)
+                XCTAssertEqual(timeline.painted, try XCTUnwrap(moves.last).painted)
+                XCTAssertLessThanOrEqual(elapsed - (try XCTUnwrap(arrivals.last)), 0.10 + 1 / fps + 0.000001)
             }
         }
     }
 
-    func testNewestQueuedMoveStartsWithinOneProMotionInterval() {
+    func testNewestQueuedMoveStartsWithinOneProMotionInterval() throws {
         for count in [2, 8, 32, 128] {
             for length in [1, 4, 10] {
                 let moves = squareMoves(count: count, length: length)
@@ -224,7 +224,7 @@ final class MazeMotionTimelineTests: XCTestCase {
 
                 _ = timeline.advance(by: 1.0 / 120 + 0.000001)
                 XCTAssertEqual(timeline.pendingMoveCount, 1, "Older swipes delayed the newest turn")
-                let final = moves.last!
+                let final = try XCTUnwrap(moves.last)
                 let origin = SIMD2<Float>(Float(final.origin.column), Float(final.origin.row))
                 XCTAssertGreaterThan(simd_distance(timeline.position, origin), 0, "The newest move has not started")
                 // Catching up must leave the latest swipe visibly rolling.
@@ -290,7 +290,7 @@ final class MazeMotionTimelineTests: XCTestCase {
             }
             for _ in 0..<12 { _ = timeline.advance(by: 1 / fps) }
             XCTAssertFalse(timeline.isMoving)
-            XCTAssertEqual(timeline.painted, moves.last!.painted)
+            XCTAssertEqual(timeline.painted, try XCTUnwrap(moves.last).painted)
         }
     }
 

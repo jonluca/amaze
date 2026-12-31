@@ -4,21 +4,32 @@ import Combine
 /// A real two-player Game Center race. Single-player gameplay never depends on this service.
 @MainActor
 final class DuelService: NSObject, ObservableObject {
+    private enum Connection {
+        case idle, searching(GKMatchmakerViewController), connected(GKMatch, peerID: String)
+    }
+
+    private static let incompatible = "Both players need a compatible version of Prism Roll."
+    private static let interrupted = "The duel connection was interrupted. Try a new match."
+
     @Published private(set) var status = "Sign in to Game Center to race a friend."
-    @Published private(set) var isMatching = false
     @Published private(set) var opponentName = "Opponent"
-    @Published private(set) var opponentProgress = 0.0
-    @Published private(set) var matchID: String?
-    @Published private(set) var didWin: Bool?
-
-    var onStart: ((Int, String) -> Void)?
-    private var currentMatch: GKMatch?
-    private var matchmakingController: GKMatchmakerViewController?
-    private var session: DuelSession?
-    private var handshake = DuelHandshake()
+    @Published private var connection = Connection.idle
+    @Published private var session: DuelSession?
+    private var handshake = DuelHandshake.waiting
     private var listeningForInvites = false
+    var onStart: ((Int) -> Void)?
 
-    var isPlaying: Bool { matchID != nil && didWin == nil }
+    var opponentProgress: Double { session?.opponentProgress ?? 0 }
+    var matchID: String? { session?.phase == .ready ? nil : session?.id }
+    var isPlaying: Bool { session?.phase == .playing }
+    var isMatching: Bool {
+        if case .idle = connection { return false }
+        return matchID == nil
+    }
+    var didWin: Bool? {
+        guard case .finished(let winner) = session?.phase else { return nil }
+        return winner == .local
+    }
 
     func findMatch() {
         guard !isMatching, !isPlaying else { return }
@@ -34,7 +45,6 @@ final class DuelService: NSObject, ObservableObject {
         let request = GKMatchRequest()
         request.minPlayers = 2
         request.maxPlayers = 2
-        // Change this when the level generator or wire protocol changes.
         request.playerGroup = DuelHandshake.version
         guard let controller = GKMatchmakerViewController(matchRequest: request) else {
             status = "Game Center matchmaking is unavailable."
@@ -44,108 +54,90 @@ final class DuelService: NSObject, ObservableObject {
     }
 
     func cancel() {
-        let wasActive = isMatching || isPlaying
+        status = isMatching || isPlaying ? "Duel ended. Your solo progress is saved." : "Ready for a new match."
         disconnect()
-        status = wasActive ? "Duel ended. Your solo progress is saved." : "Ready for a new match."
     }
 
     func sendProgress(painted: Int, total: Int, moves: Int) {
-        guard var state = session, state.accepts(painted: painted, total: total, moves: moves),
-              painted >= state.localPainted, moves >= state.localMoves else { return }
-        state.total = total
-        state.localPainted = painted
-        state.localMoves = moves
-        session = state
-        send(.progress(id: state.id, painted: painted, total: total, moves: moves))
+        guard let id = session?.id, session?.record(.local, painted: painted, total: total, moves: moves) == true else { return }
+        send(.progress(id: id, painted: painted, total: total, moves: moves))
     }
 
     func submitCompletion() {
-        guard let state = session, state.started, state.winnerID == nil,
-              state.total > 0, state.localPainted == state.total else { return }
-        if state.isHost { resolveWinner(state.localID) }
-        else if send(.finish(id: state.id)) { status = "Maze complete — waiting for the result…" }
+        guard let session, session.completed(.local) else { return }
+        if session.isHost { finish(.local) }
+        else if send(.finish(id: session.id)) { status = "Maze complete — waiting for the result…" }
     }
 
     func receive(_ data: Data, senderID: String, matchIdentity: ObjectIdentifier) {
-        guard let match = currentMatch, ObjectIdentifier(match) == matchIdentity, match.players.count == 1,
-              match.players.first?.gamePlayerID == senderID,
-              data.count <= 1_024,
+        guard case let .connected(match, peer) = connection, ObjectIdentifier(match) == matchIdentity,
+              peer == senderID, match.players.count == 1, data.count <= 1_024,
               let message = try? JSONDecoder().decode(DuelMessage.self, from: data) else { return }
-        let wasCompatible = handshake.isCompatible
-        guard handshake.accepts(message) else {
-            endWithError("Both players need a compatible version of Prism Roll.")
-            return
-        }
+        let wasCompatible = handshake == .compatible
+        guard handshake.accepts(message) else { disconnect(Self.incompatible); return }
+        let local = session?.localID ?? GKLocalPlayer.local.gamePlayerID
         switch message {
         case .hello:
-            // Each side acknowledges its first compatible hello once. This
-            // also reaches a peer whose delegate missed the initial greeting.
+            // Acknowledge once in case the peer's delegate missed our initial greeting.
             if !wasCompatible, !send(.hello(version: DuelHandshake.version)) { return }
-            prepareHostSession()
-        case .setup(let id, let proposedSeed):
-            receiveSetup(id: id, proposedSeed: proposedSeed, from: senderID)
+            guard local < senderID, matchID == nil else { return }
+            let round = session ?? DuelSession(id: UUID().uuidString, seed: Int.random(in: 1...1_000_000),
+                                               localID: local, opponentID: senderID)
+            session = round
+            send(.setup(id: round.id, seed: round.seed))
+        case .setup(let id, let seed):
+            guard senderID < local, UUID(uuidString: id) != nil, (1...1_000_000).contains(seed),
+                  matchID == nil else { return }
+            if let session, session.id != id || session.seed != seed { return }
+            session = DuelSession(id: id, seed: seed, localID: local, opponentID: senderID)
+            send(.ready(id: id))
         case .ready(let id):
-            guard let state = session, state.id == id, state.isHost, !state.started else { return }
-            if send(.start(id: id)) { startRound() }
+            startRound(id, asHost: true)
         case .start(let id):
-            guard let state = session, state.id == id, !state.isHost,
-                  state.hostID == senderID else { return }
-            startRound()
+            startRound(id, asHost: false)
         case .progress(let id, let painted, let total, let moves):
-            receiveProgress(id: id, painted: painted, total: total, moves: moves)
+            guard id == matchID else { return }
+            session?.record(.opponent, painted: painted, total: total, moves: moves)
         case .finish(let id):
-            guard let state = session, state.id == id, state.isHost, state.started,
-                  state.total > 0, state.opponentPainted == state.total else { return }
-            resolveWinner(senderID)
+            guard let session, session.id == id, session.isHost, session.completed(.opponent) else { return }
+            finish(.opponent)
         case .result(let id, let winner):
-            guard let state = session, state.id == id, !state.isHost, state.started,
-                  state.hostID == senderID,
-                  winner == state.localID || winner == state.opponentID else { return }
-            finish(winner: winner)
+            guard let session, session.id == id, !session.isHost,
+                  winner == session.localID || winner == session.opponentID else { return }
+            finish(winner == session.localID ? .local : .opponent)
         }
     }
 
     func accept(_ match: GKMatch, from controller: GKMatchmakerViewController) {
-        guard matchmakingController === controller else { match.disconnect(); return }
-        controller.dismiss(animated: true)
-        matchmakingController = nil
-        guard match.players.count == 1, match.expectedPlayerCount == 0,
-              match.players[0].gamePlayerID != GKLocalPlayer.local.gamePlayerID else {
+        guard case .searching(let active) = connection, active === controller else { match.disconnect(); return }
+        guard match.players.count == 1, match.expectedPlayerCount == 0, let peer = match.players.first,
+              peer.gamePlayerID != GKLocalPlayer.local.gamePlayerID else {
             match.disconnect()
-            endWithError("A two-player match could not be established.")
+            disconnect("A two-player match could not be established.")
             return
         }
-        handshake = DuelHandshake()
-        currentMatch = match
+        controller.dismiss(animated: true)
+        connection = .connected(match, peerID: peer.gamePlayerID)
         match.delegate = self
-        opponentName = match.players[0].displayName
+        opponentName = peer.displayName
         status = "Preparing the same maze for both players…"
         send(.hello(version: DuelHandshake.version))
     }
 
     func matchmakingEnded(_ controller: GKMatchmakerViewController, error: Error?) {
-        guard matchmakingController === controller else { return }
-        endWithError(error == nil ? "Matchmaking cancelled." : "Game Center could not find a match. Try again.")
+        guard case .searching(let active) = connection, active === controller else { return }
+        disconnect(error == nil ? "Matchmaking cancelled." : "Game Center could not find a match. Try again.")
     }
 
-    func peerDisconnected(id: String, matchIdentity: ObjectIdentifier) {
-        guard let match = currentMatch, ObjectIdentifier(match) == matchIdentity,
-              match.players.contains(where: { $0.gamePlayerID == id })
-                || id == session?.opponentID else { return }
-        endWithError("Your opponent disconnected. No result was awarded.")
-    }
-
-    func connectionFailed(matchIdentity: ObjectIdentifier) {
-        guard let match = currentMatch, ObjectIdentifier(match) == matchIdentity else { return }
-        endWithError("The duel connection was interrupted. Try a new match.")
+    func connectionFailed(matchIdentity: ObjectIdentifier, peer: String? = nil) {
+        guard case let .connected(match, peerID) = connection, ObjectIdentifier(match) == matchIdentity,
+              peer == nil || peer == peerID else { return }
+        disconnect(peer == nil ? Self.interrupted : "Your opponent disconnected. No result was awarded.")
     }
 
     func acceptedInvite(_ invite: GKInvite) {
         guard !isMatching, !isPlaying else { return }
-        guard invite.playerGroup == UInt(DuelHandshake.version) else {
-            status = "Both players need a compatible version of Prism Roll."
-            return
-        }
+        guard invite.playerGroup == UInt(DuelHandshake.version) else { status = Self.incompatible; return }
         guard let controller = GKMatchmakerViewController(invite: invite) else { return }
         presentMatchmaker(controller)
     }
@@ -156,105 +148,60 @@ final class DuelService: NSObject, ObservableObject {
             return
         }
         disconnect()
-        matchmakingController = controller
+        connection = .searching(controller)
         controller.matchmakerDelegate = self
-        isMatching = true
         status = "Finding another player…"
         presenter.present(controller, animated: true)
     }
 
-    private func prepareHostSession() {
-        guard handshake.isCompatible, let match = currentMatch, let opponent = match.players.first else { return }
-        let local = GKLocalPlayer.local.gamePlayerID
-        let host = min(local, opponent.gamePlayerID)
-        guard host == local else { return }
-        if session == nil {
-            session = DuelSession(id: UUID().uuidString, seed: Int.random(in: 1...1_000_000),
-                localID: local, opponentID: opponent.gamePlayerID, hostID: host)
-        }
-        guard let state = session, !state.started else { return }
-        send(.setup(id: state.id, seed: state.seed))
-    }
-
-    private func receiveSetup(id: String, proposedSeed: Int, from sender: String) {
-        let local = GKLocalPlayer.local.gamePlayerID
-        guard UUID(uuidString: id) != nil, (1...1_000_000).contains(proposedSeed),
-              sender == min(local, sender), sender != local else { return }
-        if let existing = session {
-            guard existing.id == id, existing.seed == proposedSeed, !existing.started else { return }
-        } else {
-            session = DuelSession(id: id, seed: proposedSeed, localID: local, opponentID: sender, hostID: sender)
-        }
-        send(.ready(id: id))
-    }
-
-    private func startRound() {
-        guard handshake.isCompatible, var state = session, !state.started else { return }
-        state.started = true
-        session = state
-        matchID = state.id
-        isMatching = false
+    private func startRound(_ id: String, asHost: Bool) {
+        guard let round = session, round.id == id, round.phase == .ready, round.isHost == asHost else { return }
+        if asHost, !send(.start(id: id)) { return }
+        session?.phase = .playing
         status = "Paint every corridor before \(opponentName)."
-        onStart?(state.seed, state.id)
+        onStart?(round.seed)
     }
 
-    private func receiveProgress(id: String, painted: Int, total: Int, moves: Int) {
-        guard var state = session, state.id == id, state.accepts(painted: painted, total: total, moves: moves),
-              painted >= state.opponentPainted, moves >= state.opponentMoves else { return }
-        state.total = total
-        state.opponentPainted = painted
-        state.opponentMoves = moves
-        session = state
-        opponentProgress = Double(painted) / Double(total)
-    }
-
-    private func resolveWinner(_ winner: String) {
-        guard let state = session, state.isHost, state.winnerID == nil else { return }
-        if send(.result(id: state.id, winner: winner)) { finish(winner: winner) }
-    }
-
-    private func finish(winner: String) {
-        guard var state = session, state.winnerID == nil else { return }
-        state.winnerID = winner
-        session = state
-        didWin = winner == state.localID
-        status = didWin == true ? "You won the duel!" : "\(opponentName) finished first."
-        // Keep the connection until the player leaves so a reliable result can arrive.
+    private func finish(_ winner: DuelSession.Player) {
+        guard let round = session, round.phase == .playing else { return }
+        let winnerID = winner == .local ? round.localID : round.opponentID
+        if round.isHost, !send(.result(id: round.id, winner: winnerID)) { return }
+        session?.phase = .finished(winner)
+        status = winner == .local ? "You won the duel!" : "\(opponentName) finished first."
     }
 
     @discardableResult
     private func send(_ message: DuelMessage) -> Bool {
-        guard let match = currentMatch, let data = try? JSONEncoder().encode(message), data.count <= 1_024 else { return false }
+        guard case .connected(let match, _) = connection,
+              let data = try? JSONEncoder().encode(message), data.count <= 1_024 else { return false }
         do {
             try match.sendData(toAllPlayers: data, with: .reliable)
             return true
         } catch {
-            endWithError("The duel connection was interrupted. Try a new match.")
+            disconnect(Self.interrupted)
             return false
         }
     }
 
-    private func endWithError(_ message: String) {
-        // A late disconnect cannot revoke a result already shown to the player.
-        disconnect(keepingResult: didWin != nil)
-        if didWin == nil { status = message }
-    }
-
-    private func disconnect(keepingResult: Bool = false) {
-        matchmakingController?.matchmakerDelegate = nil
-        matchmakingController?.dismiss(animated: true)
-        matchmakingController = nil
+    private func disconnect(_ failure: String? = nil) {
+        switch connection {
+        case .searching(let controller):
+            controller.matchmakerDelegate = nil
+            controller.dismiss(animated: true)
+        case .connected(let match, _):
+            match.delegate = nil
+            match.disconnect()
+        case .idle: break
+        }
         GKMatchmaker.shared().cancel()
-        currentMatch?.delegate = nil
-        currentMatch?.disconnect()
-        currentMatch = nil
-        session = nil
-        handshake = DuelHandshake()
-        isMatching = false
-        guard !keepingResult else { return }
+        connection = .idle
+        handshake = DuelHandshake.waiting
+        // A late disconnect cannot revoke a result already shown to the player.
+        if let failure {
+            guard didWin == nil else { return }
+            status = failure
+        }
         opponentName = "Opponent"
-        opponentProgress = 0
-        matchID = nil
-        didWin = nil
+        session = nil
     }
 }

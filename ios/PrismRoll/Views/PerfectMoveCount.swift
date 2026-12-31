@@ -6,43 +6,35 @@ struct PerfectMoveCount: View {
     let feedback: PerfectMoveFeedback?
     let hapticsEnabled: Bool
     let isActive: Bool
-    @State private var calculatedMinimum: Int?
-    @State private var completedAttempt: Int?
-    @State private var attempt = 0
+    private enum Count { case calculating, ready(Int), failed }
+    @State private var calculation = Count.calculating
     @State private var movesOnEntry = 0
     @State private var didBreakCrown = false
 
-    private var minimum: Int? {
-        MazePerfectMoveCatalog.minimumMoves(for: level) ?? knownMinimum ?? calculatedMinimum
-    }
-
     var body: some View {
-        let target = minimum
-        let extra = target.flatMap { feedback?.extraMoves(over: $0) } ?? 0
+        let known = MazePerfectMoveCatalog.minimumMoves(for: level) ?? knownMinimum
+        let count = known.map(Count.ready) ?? calculation
+        let extra = if case let .ready(target) = count { feedback?.extraMoves(over: target) ?? 0 } else { 0 }
         VStack(alignment: .leading, spacing: 0) {
-            if let target {
+            switch count {
+            case .ready(let target):
                 counter(target: target, extra: extra)
-            } else if completedAttempt == attempt {
-                Button { attempt += 1 } label: {
-                    Label("Retry perfect count", systemImage: "arrow.clockwise")
+            case .failed:
+                Button("Retry perfect count", systemImage: "arrow.clockwise") {
+                    calculation = .calculating
                 }
                 .accessibilityHint("Calculate the minimum number of moves for this level")
                 .accessibilityIdentifier("retryPerfectMoveCount")
-            } else {
-                // Keep the row visible while native optimization proves the
-                // answer. Playing the maze never waits for this calculation.
+            case .calculating:
                 Label("Calculating perfect…", systemImage: "hourglass")
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("perfectMoveCountLoading")
+                    .task {
+                        let minimum = await MazeMinimumMoveCache.shared.minimumMoves(for: level)
+                        guard !Task.isCancelled else { return }
+                        calculation = minimum.map(Count.ready) ?? .failed
+                    }
             }
-        }
-        .task(id: attempt) {
-            guard target == nil, completedAttempt != attempt else { return }
-            let requested = attempt
-            let minimum = await MazeMinimumMoveCache.shared.minimumMoves(for: level)
-            guard !Task.isCancelled, requested == attempt else { return }
-            calculatedMinimum = minimum
-            completedAttempt = requested
         }
         // Restoring a run or enabling feedback should show the current count silently.
         .onChange(of: isActive && feedback != nil, initial: true) { _, _ in

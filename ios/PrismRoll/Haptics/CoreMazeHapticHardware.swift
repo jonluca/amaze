@@ -4,14 +4,12 @@ import AVFAudio
 final class CoreMazeHapticHardware: MazeHapticHardware {
     private enum Failure: Error { case playerUnavailable }
     private let engine: CHHapticEngine
-    private var rollingPlayer: (any CHHapticAdvancedPatternPlayer)?
-    private var completionPlayer: (any CHHapticPatternPlayer)?
+    private var players: (roll: any CHHapticAdvancedPatternPlayer, completion: any CHHapticPatternPlayer)?
 
     init() throws {
         engine = try CHHapticEngine(audioSession: nil)
         engine.playsHapticsOnly = true
-        // The visible gameplay session explicitly owns the warm engine. The
-        // worker shuts it down when gameplay becomes inactive or is disabled.
+        // The worker keeps the engine warm throughout each visible session.
         engine.isAutoShutdownEnabled = false
     }
 
@@ -25,34 +23,29 @@ final class CoreMazeHapticHardware: MazeHapticHardware {
     }
 
     func preparePlayers() throws {
-        if rollingPlayer == nil {
-            let player = try engine.makeAdvancedPlayer(with: MazeHapticPatterns.rolling())
-            player.loopEnabled = true
-            player.loopEnd = MazeHapticPatterns.rollingDuration
-            rollingPlayer = player
-        }
-        if completionPlayer == nil {
-            completionPlayer = try engine.makePlayer(with: MazeHapticPatterns.completion())
-        }
+        let roll = try engine.makeAdvancedPlayer(with: MazeHapticPatterns.rolling())
+        roll.loopEnabled = true
+        roll.loopEnd = MazeHapticPatterns.rollingDuration
+        players = (roll, try engine.makePlayer(with: MazeHapticPatterns.completion()))
     }
 
     func startRolling() throws {
-        guard let rollingPlayer else { throw Failure.playerUnavailable }
-        try rollingPlayer.start(atTime: CHHapticTimeImmediate)
+        guard let players else { throw Failure.playerUnavailable }
+        try players.roll.start(atTime: CHHapticTimeImmediate)
     }
 
     func stopRolling() throws {
-        try rollingPlayer?.stop(atTime: CHHapticTimeImmediate)
+        try players?.roll.stop(atTime: CHHapticTimeImmediate)
     }
 
     func playCompletion() throws {
-        guard let completionPlayer else { throw Failure.playerUnavailable }
-        try completionPlayer.start(atTime: CHHapticTimeImmediate)
+        guard let players else { throw Failure.playerUnavailable }
+        try players.completion.start(atTime: CHHapticTimeImmediate)
     }
 
     func stopPlayers() throws {
         try stopRolling()
-        try completionPlayer?.stop(atTime: CHHapticTimeImmediate)
+        try players?.completion.stop(atTime: CHHapticTimeImmediate)
     }
 
     func shutdown() {
@@ -60,7 +53,6 @@ final class CoreMazeHapticHardware: MazeHapticHardware {
         engine.resetHandler = {}
         try? stopPlayers()
         engine.stop(completionHandler: nil)
-        rollingPlayer = nil
-        completionPlayer = nil
+        players = nil
     }
 }

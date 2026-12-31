@@ -3,23 +3,38 @@ import UIKit
 
 @MainActor
 enum MazeBoardBuilder {
-    static func build(level: MazeLevel, tint: UIColor, theme: BoardTheme) -> (root: SCNNode, paintTiles: [GridCell: SCNNode], coins: [GridCell: SCNNode]) {
+    struct Board {
+        let level: MazeLevel
+        let theme: BoardTheme
+        let root: SCNNode
+        let paint: SCNPlane
+        let walls: SCNMaterial
+        let paintTiles, coins: [GridCell: SCNNode]
+
+        func matches(_ other: MazeLevel) -> Bool {
+            level.number == other.number && level.mode == other.mode && level.coinCells == other.coinCells
+                && level.width == other.width && level.height == other.height && level.openCells == other.openCells
+        }
+    }
+
+    static func build(level: MazeLevel, tint: UIColor, theme: BoardTheme) -> Board {
         let root = SCNNode()
         root.name = "maze-board"
-        let topMaterial = matte(BallMaterialFactory.color(hex: theme.topHex))
+        let colors = theme.palette
+        let topMaterial = matte(BallMaterialFactory.color(hex: colors.top))
         topMaterial.lightingModel = .blinn
         topMaterial.specular.contents = UIColor.white
         topMaterial.specular.intensity = theme == .midnight ? 0.5 : 0.18
         topMaterial.shininess = 0.65
-        let sideMaterial = matte(BallMaterialFactory.color(hex: theme.sideHex))
-        let edgeMaterial = matte(BallMaterialFactory.color(hex: theme.edgeHex))
+        let sideMaterial = matte(BallMaterialFactory.color(hex: colors.side))
+        let edgeMaterial = matte(BallMaterialFactory.color(hex: colors.edge))
         edgeMaterial.emission.contents = edgeMaterial.diffuse.contents
         edgeMaterial.emission.intensity = 0.22
 
         // Only playable cells have a floor. There is no rectangular tray behind
         // the contour: exterior notches and interior islands show the backdrop.
         let paths = MazePathGeometry(level: level)
-        paths.floor.materials = [matte(BallMaterialFactory.color(hex: theme.pathHex))]
+        paths.floor.materials = [matte(BallMaterialFactory.color(hex: colors.path))]
         let floor = SCNNode(geometry: paths.floor)
         floor.name = "path-floor"
         floor.castsShadow = false
@@ -59,7 +74,7 @@ enum MazeBoardBuilder {
             node.castsShadow = false
             root.addChildNode(node)
         }
-        overlay(paths.grid, name: "path-grid", color: BallMaterialFactory.color(hex: theme.gridHex).withAlphaComponent(0.3))
+        overlay(paths.grid, name: "path-grid", color: BallMaterialFactory.color(hex: colors.grid).withAlphaComponent(0.3))
         overlay(paths.occlusion, name: "channel-occlusion", color: UIColor.black.withAlphaComponent(0.22))
 
         var coins: [GridCell: SCNNode] = [:]
@@ -71,7 +86,8 @@ enum MazeBoardBuilder {
             root.addChildNode(coin)
             coins[cell] = coin
         }
-        return (root, tiles, coins)
+        return Board(level: level, theme: theme, root: root, paint: paintGeometry,
+                     walls: topMaterial, paintTiles: tiles, coins: coins)
     }
 
     static func position(of cell: GridCell, in level: MazeLevel) -> SCNVector3 {

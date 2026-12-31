@@ -27,13 +27,15 @@ check their exact versions. Homebrew and global tools are left unchanged.
 - Generated level/optimal-count catalogs, snapshot PNGs, benchmark evidence,
   build/release artifacts, vendored solver packages, and duplicate engine-package
   source symlinks are excluded. Canonical engine source in `PrismRoll` is checked.
-- `.swiftlint.yml` selects 23 correctness rules, including duplicate conditions,
-  discarded observers, unhandled throwing tasks, and delegate ownership. Warnings
-  fail the check. There is no grandfathered violation baseline.
+- SwiftLint rejects forced casts, forced tries, forced unwraps, implicitly
+  unwrapped optionals, duplicate conditions and enum cases, redundant fallbacks,
+  blanket suppressions, and unused bindings. Warnings fail CI.
+- [Cyclomatic complexity](https://realm.github.io/SwiftLint/cyclomatic_complexity.html)
+  is capped at 10 per function. Switch cases are excluded so an exhaustive
+  switch on an enum can represent mutually exclusive states.
 - `.swiftformat` selects whitespace rules only. It preserves indentation,
-  wrapping, inline statements, declarations, explicit `self`, and types. This
-  avoids a broad reformat or language migration. Swift 5 language mode matches
-  the Xcode project; Swift 6.0 is the minimum compiler version for these sources.
+  wrapping, inline statements, declarations, explicit `self`, and types. Swift 6
+  language mode matches the app, its tests, and the portable engine.
 - `check` runs both tools, reports both sets of findings, and returns nonzero if
   either fails. `format` rewrites formatting only; fix remaining lint findings
   manually. Neither tool is linked into the app or run on every Xcode build.
@@ -42,6 +44,14 @@ The [Swift Quality workflow](../.github/workflows/swift-quality.yml) runs the sa
 check on iOS-related pushes and pull requests, and can be dispatched manually.
 It uses `macos-26` and Xcode 26.6 to match the production compiler environment.
 It does not archive, sign, upload symbols, or release the app.
+
+## Reviewing AI-assisted changes
+
+The [aislop checks](https://github.com/scanaislop/aislop) highlight unsafe
+casts, dead code, duplication, and swallowed errors. Use the existing Swift
+checks above and review what lint cannot prove. Trace each new abstraction to
+a caller, check for an existing implementation, and test the failure path
+before accepting an optional fallback or a discarded error.
 
 ## Updating versions or rules
 

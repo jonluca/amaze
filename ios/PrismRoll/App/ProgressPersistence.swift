@@ -15,6 +15,44 @@ final class ProgressPersistence {
         return URL.applicationSupportDirectory.appending(path: "PrismRoll/progress.json")
     }
 
+    func restore(from defaults: UserDefaults) -> (snapshot: GameSnapshot, needsMigration: Bool) {
+#if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        let isUITesting = arguments.contains("--uitesting")
+        if isUITesting {
+            for key in ["prism.snapshot.v2", "prism.progress", "prism.runs", "prism.mode"] { defaults.removeObject(forKey: key) }
+            resetForUITesting()
+        }
+#endif
+        let decoder = JSONDecoder()
+        func read<T: Decodable>(_ key: String) -> T? {
+            defaults.data(forKey: key).flatMap { try? decoder.decode(T.self, from: $0) }
+        }
+        let data = defaults.data(forKey: "prism.snapshot.v2")
+        let snapshot = data.flatMap { try? decoder.decode(GameSnapshot.self, from: $0) }
+        let progress = (try? load()) ?? snapshot?.progress ?? read("prism.progress")
+        var state = snapshot ?? GameSnapshot(
+            progress: ProgressData(), runs: read("prism.runs") ?? [:],
+            clocks: [:], mode: GameMode(rawValue: defaults.string(forKey: "prism.mode") ?? "") ?? .endless,
+            dailyRun: nil, dailyID: nil, dailyActive: false, themeID: "aurora"
+        )
+        if let progress { state.progress = progress }
+        let needsMigration = data == nil && (progress != nil || !state.runs.isEmpty)
+#if DEBUG
+        // Exercise expensive collection purchases without thousands of UI swipes.
+        // A wallet fixture is accepted only alongside the destructive test reset.
+        func fixture(_ flag: String, in range: ClosedRange<Int>) -> Int? {
+            guard isUITesting, let index = arguments.firstIndex(of: flag),
+                  arguments.indices.contains(index + 1), let value = Int(arguments[index + 1]),
+                  range.contains(value) else { return nil }
+            return value
+        }
+        if let coins = fixture("--ui-test-coins", in: 0...150_000) { state.progress.points = coins }
+        if let level = fixture("--ui-test-level", in: 1...1_000) { state.progress.endlessLevel = level }
+#endif
+        return (state, needsMigration)
+    }
+
     func load() throws -> ProgressData? {
         guard let url, FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {

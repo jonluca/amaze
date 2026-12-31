@@ -1,7 +1,7 @@
 import XCTest
 
+@MainActor
 final class CollectionRarityUITests: XCTestCase {
-    @MainActor
     func testRarityFiltersShowPricesAndKeepUnaffordableBallsLocked() {
         let app = launch()
         let mint = app.buttons["skin_mint"]
@@ -34,7 +34,6 @@ final class CollectionRarityUITests: XCTestCase {
         XCTAssertTrue(app.buttons["skin_coral"].waitForExistence(timeout: 3))
     }
 
-    @MainActor
     func testMythicPurchaseConfirmationAndOwnershipSurviveRelaunch() {
         let app = launch(extra: ["--ui-test-coins", "150000"])
         select("Mythic", in: app)
@@ -48,35 +47,29 @@ final class CollectionRarityUITests: XCTestCase {
         genesis.tap()
         app.alerts.buttons.matching(identifier: "confirmSkinUnlock").firstMatch.tap()
         XCTAssertEqual(genesis.label, "Genesis, Mythic, equipped")
-        XCTAssertEqual(wallet(app).label, "0 coins")
+        XCTAssertEqual(app.wallet.label, "0 coins")
         capture(app, "collection-genesis-owned")
 
-        app.terminate()
-        app.launchArguments = ["--no-ads"]
-        app.launch()
-        XCTAssertTrue(app.otherElements["mazeBoard"].waitForExistence(timeout: 15))
+        app.restoreGame()
         capture(app, "genesis-in-game")
         app.tabBars.buttons["Collection"].tap()
         select("Mythic", in: app)
         for _ in 0..<3 where !genesis.isHittable { app.swipeUp() }
         XCTAssertEqual(genesis.label, "Genesis, Mythic, equipped")
-        XCTAssertEqual(wallet(app).label, "0 coins")
+        XCTAssertEqual(app.wallet.label, "0 coins")
     }
 
-    @MainActor
     func testMythicPricesRemainReadableAtAccessibilityTextSize() {
-        let app = launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let app = launch(extra: largestText)
         select("Mythic", in: app)
         let genesis = app.buttons["skin_genesis"]
-        for _ in 0..<10 where !genesis.isHittable { app.swipeUp() }
-        XCTAssertTrue(genesis.isHittable)
+        app.scrollTo(genesis, maxSwipes: 10)
         XCTAssertTrue(genesis.label.contains("150,000 coins"))
         XCTAssertFalse(genesis.isEnabled)
         app.swipeUp()
         capture(app, "collection-mythic-accessibility")
     }
 
-    @MainActor
     private func launch(extra: [String] = []) -> XCUIApplication {
         let app = launchGame(extra: englishLocale + extra)
         app.tabBars.buttons["Collection"].tap()
@@ -84,16 +77,10 @@ final class CollectionRarityUITests: XCTestCase {
         return app
     }
 
-    @MainActor
     private func select(_ rarity: String, in app: XCUIApplication) {
         let picker = app.buttons["rarityPicker"]
         for _ in 0..<10 where !picker.isHittable { app.swipeDown() }
         picker.tap()
         app.buttons[rarity].tap()
-    }
-
-    @MainActor
-    private func wallet(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(identifier: "pointsBalance").firstMatch
     }
 }

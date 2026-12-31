@@ -16,18 +16,14 @@ struct JourneyView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     ModePicker()
                     progressSummary
-                    browseControls.id("journeyBrowse")
                     let levels = visibleLevels
+                    browseControls(levels.lowerBound, levels.upperBound).id("journeyBrowse")
                     let unlocked = store.currentUnlockedLevel
-                    ForEach(levels.prefix { $0 <= unlocked }, id: \.self) { number in
-                        levelRow(number)
-                    }
+                    ForEach(levels.prefix { $0 <= unlocked }, id: \.self, content: levelRow)
                     let locked = levels.drop { $0 <= unlocked }
                     if !locked.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8)], spacing: 8) {
-                            ForEach(locked, id: \.self) { number in
-                                lockedTile(number)
-                            }
+                            ForEach(locked, id: \.self, content: lockedTile)
                         }
                     }
                     Text(store.mode == .timed
@@ -44,8 +40,8 @@ struct JourneyView: View {
             .onChange(of: pageStart) { _, _ in scroll.scrollTo("journeyBrowse", anchor: .top) }
             .onChange(of: store.mode) { _, _ in pageStart = nil }
         }
-        .alert(store.mode == .timed ? "Go to round" : "Go to level", isPresented: $jumpOpen) {
-            TextField(store.mode == .timed ? "Round number" : "Level number", text: $jumpNumber)
+        .alert("Go to \(path.unit)", isPresented: $jumpOpen) {
+            TextField("\(path.unit.capitalized) number", text: $jumpNumber)
                 .keyboardType(.numberPad)
                 .accessibilityIdentifier("journeyJumpNumber")
             Button("Go") {
@@ -56,7 +52,7 @@ struct JourneyView: View {
             .accessibilityIdentifier("journeyJumpGo")
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Enter any positive number. Solve earlier \(store.mode == .timed ? "rounds" : "levels") to unlock later ones.")
+            Text("Enter any positive number. Solve earlier \(path.unit)s to unlock later ones.")
         }
     }
 
@@ -64,13 +60,13 @@ struct JourneyView: View {
         let (solved, optimal) = store.progress.completionCounts(in: store.mode)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: modeIcon).foregroundStyle(Palette.violet)
-                Text(pathTitle)
+                Image(systemName: path.icon).foregroundStyle(Palette.violet)
+                Text(path.title)
                     .accessibilityIdentifier("journeyHeading")
                     .accessibilityAddTraits(.isHeader)
             }
             .font(.system(.title2, design: .rounded, weight: .bold))
-            legendLayout {
+            AdaptiveRow(horizontal: 20, vertical: 8) {
                 Label("\(solved) solved", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Palette.cyan)
                 Label("\(optimal) optimal", systemImage: "crown.fill")
@@ -84,53 +80,47 @@ struct JourneyView: View {
         .padding(.top, 4)
     }
 
-    private var pathTitle: String {
+    private var path: (title: String, icon: String, unit: String) {
         switch store.mode {
-        case .endless: "Classic levels"
-        case .timed: "Time Rush rounds"
-        case .challenge: "Limited Move levels"
+        case .endless: ("Classic levels", "infinity", "level")
+        case .timed: ("Time Rush rounds", "timer", "round")
+        case .challenge: ("Limited Move levels", "scope", "level")
         }
     }
 
-    private var modeIcon: String {
-        switch store.mode {
-        case .endless: "infinity"
-        case .timed: "timer"
-        case .challenge: "scope"
-        }
+    private let pageSize = 20
+
+    private var visibleLevels: ClosedRange<Int> {
+        let latest = (max(1, store.currentUnlockedLevel) - 1) / pageSize * pageSize + 1
+        let first = pageStart ?? latest
+        return first...(first + min(pageSize - 1, Int.max - first))
     }
 
-    private var visibleLevels: [Int] {
-        let start = currentPageStart
-        return (0..<min(20, Int.max - start + 1)).map { start + $0 }
-    }
-
-    private var latestPageStart: Int { ((max(1, store.currentUnlockedLevel) - 1) / 20) * 20 + 1 }
-    private var currentPageStart: Int { max(1, pageStart ?? latestPageStart) }
     private var enteredLevelNumber: Int? {
         guard let number = Int(jumpNumber.trimmingCharacters(in: .whitespacesAndNewlines)), number > 0 else { return nil }
         return number
     }
 
-    private var browseControls: some View {
-        browseLayout {
-            Text("\(store.mode == .timed ? "Rounds" : "Levels") \(currentPageStart)–\(visibleLevels.last ?? currentPageStart)")
+    private func browseControls(_ first: Int, _ last: Int) -> some View {
+        let next = last < Int.max ? last + 1 : nil
+        return AdaptiveRow(horizontal: 4, vertical: 4) {
+            Text("\(path.unit.capitalized)s \(first)–\(last)")
                 .font(.system(.headline, design: .rounded, weight: .bold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("journeyRange")
             if dynamicTypeSize < .xxLarge { Spacer(minLength: 4) }
             HStack(spacing: 4) {
-                Button { pageStart = max(1, currentPageStart - 20) } label: {
+                Button { pageStart = max(1, first - pageSize) } label: {
                     Image(systemName: "chevron.left")
                         .frame(width: 44, height: 44)
                 }
-                .disabled(currentPageStart == 1)
-                .accessibilityLabel(store.mode == .timed ? "Earlier rounds" : "Earlier levels")
+                .disabled(first == 1)
+                .accessibilityLabel("Earlier \(path.unit)s")
                 .accessibilityIdentifier("journeyEarlier")
                 Menu {
-                    Button(store.mode == .timed ? "First rounds" : "First levels") { pageStart = 1 }
-                    Button(store.mode == .timed ? "Current round" : "Current level") { pageStart = nil }
-                    Button(store.mode == .timed ? "Go to round…" : "Go to level…") {
+                    Button("First \(path.unit)s") { pageStart = 1 }
+                    Button("Current \(path.unit)") { pageStart = nil }
+                    Button("Go to \(path.unit)…") {
                         jumpNumber = ""
                         jumpOpen = true
                     }
@@ -139,35 +129,20 @@ struct JourneyView: View {
                     Image(systemName: "ellipsis")
                         .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel(store.mode == .timed ? "Browse rounds" : "Browse levels")
+                .accessibilityLabel("Browse \(path.unit)s")
                 .accessibilityIdentifier("journeyJump")
-                Button {
-                    guard currentPageStart <= Int.max - 20 else { return }
-                    pageStart = currentPageStart + 20
-                } label: {
+                Button { pageStart = next } label: {
                     Image(systemName: "chevron.right")
                         .frame(width: 44, height: 44)
                 }
-                .disabled(currentPageStart > Int.max - 20)
-                .accessibilityLabel(store.mode == .timed ? "Later rounds" : "Later levels")
+                .disabled(next == nil)
+                .accessibilityLabel("Later \(path.unit)s")
                 .accessibilityIdentifier("journeyLater")
             }
             .buttonStyle(.borderless)
             .background(Palette.paper, in: Capsule())
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-    }
-
-    private var browseLayout: AnyLayout {
-        dynamicTypeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 4))
-    }
-
-    private var legendLayout: AnyLayout {
-        dynamicTypeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 20))
     }
 
     private func play(_ number: Int) {
@@ -177,7 +152,7 @@ struct JourneyView: View {
     }
 
     private func lockedTile(_ number: Int) -> some View {
-        let title = "\(store.mode == .timed ? "Round" : "Level") \(number)"
+        let title = "\(path.unit.capitalized) \(number)"
         return Button { play(number) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "lock.fill").font(.caption)
@@ -192,18 +167,21 @@ struct JourneyView: View {
         .buttonStyle(CardButtonStyle())
         .disabled(true)
         .accessibilityLabel("\(title), locked, not solved")
-        .accessibilityHint("Solve earlier \(store.mode == .timed ? "rounds" : "levels") to unlock")
+        .accessibilityHint("Solve earlier \(path.unit)s to unlock")
         .accessibilityIdentifier("journeyLevel_\(number)")
     }
 
     private func levelRow(_ number: Int) -> some View {
-        let current = number == store.currentUnlockedLevel
         let solved = store.progress.hasCompleted(number: number, mode: store.mode)
         let optimal = store.progress.hasOptimalCompletion(number: number, mode: store.mode)
-        let bestMoves = store.progress.bestMoves(number: number, mode: store.mode)
-        let title = "\(store.mode == .timed ? "Round" : "Level") \(number)"
-        let active = number == store.run.level.number && !store.isDaily && !store.isDuel
-        let resumable = active && !store.hasEnded && (store.run.moves > 0 || (store.isTimeRush && (store.timeRushMazeNumber > 1 || store.isAwaitingTimeRushMaze)))
+        let best = store.progress.bestMoves(number: number, mode: store.mode).map { "\($0) \($0 == 1 ? "move" : "moves")" }
+        let result = optimal ? "solved optimally" : solved ? "solved" : "not solved"
+        let title = "\(path.unit.capitalized) \(number)"
+        let active = store.session == .solo && number == store.run.level.number
+        let hasProgress = store.run.moves > 0 || (store.isTimeRush && store.timeRushMazeNumber > 1) || store.isAwaitingTimeRushMaze
+        let resumable = active && !store.hasEnded && hasProgress
+        let highlighted = resumable || number == store.currentUnlockedLevel
+        let action = resumable ? "Continue" : "Play"
         return VStack(alignment: .leading, spacing: 4) {
             Button { play(number) } label: {
                 HStack(spacing: 12) {
@@ -218,14 +196,13 @@ struct JourneyView: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(.system(.headline, design: .rounded, weight: .bold))
-                        if let bestMoves {
-                            Text("Best: \(bestMoves) \(bestMoves == 1 ? "move" : "moves")")
-                                .font(.caption).foregroundStyle(.secondary)
+                        if let best {
+                            Text("Best: \(best)").font(.caption).foregroundStyle(.secondary)
                         } else if solved {
                             Text("Solved").font(.caption).foregroundStyle(.secondary)
                         }
-                        if dynamicTypeSize >= .xxLarge, current || resumable {
-                            Text(resumable ? "Continue" : "Play")
+                        if dynamicTypeSize >= .xxLarge, highlighted {
+                            Text(action)
                                 .font(.subheadline.bold()).foregroundStyle(Palette.violet)
                         }
                     }
@@ -235,21 +212,21 @@ struct JourneyView: View {
                         Image(systemName: "crown.fill")
                             .foregroundStyle(Palette.gold)
                     }
-                    if dynamicTypeSize < .xxLarge, current || resumable {
-                        playLabel(resumable: resumable)
+                    if dynamicTypeSize < .xxLarge, highlighted {
+                        playLabel(action)
                     }
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CardButtonStyle())
-            .accessibilityLabel("\(title), unlocked, \(optimal ? "solved optimally" : solved ? "solved" : "not solved")\(bestMoves.map { ", best \($0) \($0 == 1 ? "move" : "moves")" } ?? "")")
-            .accessibilityHint(resumable ? "Continue your saved run" : solved ? "Replay to improve your best" : "Play this \(store.mode == .timed ? "round" : "level")")
+            .accessibilityLabel("\(title), unlocked, \(result)\(best.map { ", best \($0)" } ?? "")")
+            .accessibilityHint(resumable ? "Continue your saved run" : solved ? "Replay to improve your best" : "Play this \(path.unit)")
             .accessibilityIdentifier("journeyLevel_\(number)")
             if solved && store.mode != .timed {
                 ChallengeShareButton(onPresentationChanged: onSharePresentationChanged) {
                     let level = MazeLevel.generate(number: number, mode: store.mode)
-                    return try ChallengeLink.make(level: level, title: "\(pathTitle) · Level \(number)",
+                    return try ChallengeLink.make(level: level, title: "\(path.title) · Level \(number)",
                                                   moves: store.progress.bestMoves(for: level))
                 }
                 .font(.subheadline)
@@ -261,14 +238,14 @@ struct JourneyView: View {
         .padding(14)
         .background(Palette.paper, in: RoundedRectangle(cornerRadius: 20))
         .overlay {
-            if current || resumable {
+            if highlighted {
                 RoundedRectangle(cornerRadius: 20).strokeBorder(Palette.violet.opacity(0.6))
             }
         }
     }
 
-    private func playLabel(resumable: Bool) -> some View {
-        Label(resumable ? "Continue" : "Play", systemImage: "play.fill")
+    private func playLabel(_ action: String) -> some View {
+        Label(action, systemImage: "play.fill")
             .font(.system(.subheadline, design: .rounded, weight: .bold))
             .foregroundStyle(Palette.background)
             .padding(.horizontal, 14)

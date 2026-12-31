@@ -9,7 +9,12 @@ final class MazePaintEffects {
     private let tintMaterial: SCNMaterial
     private let geometries: [SCNGeometry]
     private let splashRoots: [SCNNode]
-    private let splashActions: [SCNAction]
+    private struct Particle {
+        let geometry: SCNGeometry
+        let position, scale: SCNVector3
+        let action: SCNAction
+    }
+    private let particles: [Particle]
     private let splashRemoval: SCNAction
     private var nextSplash = 0
 
@@ -32,33 +37,32 @@ final class MazePaintEffects {
         ring.materials = [paint]
         geometries = (spheres as [SCNGeometry]) + [ring]
 
-        splashRoots = (0..<Self.splashCapacity).map { _ in
-            let root = SCNNode()
-            root.name = "paint-effect"
-            root.castsShadow = false
-            for index in 0..<4 {
-                let droplet = SCNNode(geometry: spheres[index % spheres.count])
-                droplet.castsShadow = false
-                root.addChildNode(droplet)
-            }
-            let ripple = SCNNode(geometry: ring)
-            ripple.castsShadow = false
-            root.addChildNode(ripple)
-            return root
-        }
-        var dropletActions: [SCNAction] = []
-        for index in 0..<4 {
+        let droplets = (0..<4).map { index in
             let angle = Float(index) * 1.9
             let rise = SCNAction.moveBy(x: CGFloat(cos(angle)) * 0.08, y: 0.13,
                                        z: CGFloat(sin(angle)) * 0.08, duration: 0.14)
             rise.timingMode = .easeOut
             let settle = SCNAction.group([.moveBy(x: 0, y: -0.13, z: 0, duration: 0.19),
                                           .scale(to: 0.03, duration: 0.19)])
-            dropletActions.append(.sequence([.fadeIn(duration: 0.015), rise, settle]))
+            return Particle(geometry: spheres[index % spheres.count],
+                            position: SCNVector3(cos(angle) * 0.18, 0.065, sin(angle) * 0.18),
+                            scale: SCNVector3(1, 0.5, 1),
+                            action: .sequence([.fadeIn(duration: 0.015), rise, settle]))
         }
         let rippleAction = SCNAction.sequence([.fadeOpacity(to: 0.55, duration: 0.015),
                                                .group([.scale(to: 2.6, duration: 0.32), .fadeOut(duration: 0.32)])])
-        splashActions = dropletActions + [rippleAction]
+        let ripple = Particle(geometry: ring, position: SCNVector3(0, 0.032, 0),
+                              scale: SCNVector3(1, 1, 1), action: rippleAction)
+        particles = droplets + [ripple]
+        let template = SCNNode()
+        template.name = "paint-effect"
+        template.castsShadow = false
+        for particle in particles {
+            let node = SCNNode(geometry: particle.geometry)
+            node.castsShadow = false
+            template.addChildNode(node)
+        }
+        splashRoots = (0..<Self.splashCapacity).map { _ in template.clone() }
         splashRemoval = .sequence([.wait(duration: 0.345), .removeFromParentNode()])
     }
 
@@ -75,17 +79,11 @@ final class MazePaintEffects {
         clear(root)
         root.position = MazeBoardBuilder.position(of: cell, in: level)
         root.eulerAngles = SCNVector3(0, -Float(cell.row + cell.column), 0)
-        for (index, node) in root.childNodes.enumerated() {
-            if index < 4 {
-                let angle = Float(index) * 1.9
-                node.position = SCNVector3(cos(angle) * 0.18, 0.065, sin(angle) * 0.18)
-                node.scale = SCNVector3(1, 0.5, 1)
-            } else {
-                node.position = SCNVector3(0, 0.032, 0)
-                node.scale = SCNVector3(1, 1, 1)
-            }
+        for (node, particle) in zip(root.childNodes, particles) {
+            node.position = particle.position
+            node.scale = particle.scale
             node.opacity = 0
-            node.runAction(splashActions[index])
+            node.runAction(particle.action)
         }
         board.addChildNode(root)
         root.runAction(splashRemoval)

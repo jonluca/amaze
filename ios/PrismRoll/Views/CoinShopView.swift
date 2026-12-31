@@ -25,26 +25,21 @@ struct CoinShopView: View {
                 if ads.allowsAdvertising || ads.instantRewards {
                     Section {
                         if ads.canOfferReward {
-                            Button(action: claimCoins) {
-                                offerLayout {
-                                    Label("\(GameStore.videoCoinReward) coins", systemImage: ads.instantRewards ? "gift" : "play.rectangle")
-                                    if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 12) }
-                                    Text(ads.instantRewards ? "Claim" : "Watch ad").foregroundStyle(Palette.violet)
-                                }
-                                .frame(minHeight: 36, alignment: .leading)
-                                .contentShape(Rectangle())
+                            let amount = "\(GameStore.videoCoinReward) coins"
+                            let instant = ads.instantRewards
+                            offer(Text(instant ? "Claim" : "Watch ad"), action: claimCoins) {
+                                Label(amount, systemImage: instant ? "gift" : "play.rectangle")
                             }
-                            .buttonStyle(.plain)
-                            .disabled((purchases.isBusy && !ads.instantRewards) || store.isRewardPending || ads.isPresenting || ads.isPrivacyFormPresenting)
-                            .accessibilityLabel(ads.instantRewards ? "Claim \(GameStore.videoCoinReward) coins" : "Watch an ad for \(GameStore.videoCoinReward) coins")
-                            .accessibilityIdentifier(ads.instantRewards ? "claimTestFlightCoins" : "watchCoinAd")
+                            .disabled(purchases.isBusy && !instant)
+                            .accessibilityLabel(instant ? "Claim \(amount)" : "Watch an ad for \(amount)")
+                            .accessibilityIdentifier(instant ? "claimTestFlightCoins" : "watchCoinAd")
                         } else {
-                            Label(ads.rewardedAvailability == .loading ? "Loading a video…" : "No video available right now.",
-                                  systemImage: "play.rectangle")
+                            let loading = ads.rewardedAvailability == .loading
+                            Label(loading ? "Loading a video…" : "No video available right now.", systemImage: "play.rectangle")
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button("Check for a video") { ads.prepare() }
-                                .disabled(ads.isPresenting || ads.isPrivacyFormPresenting || ads.rewardedAvailability == .loading)
+                                .disabled(ads.isBusy || loading)
                                 .accessibilityIdentifier("retryCoinAd")
                         }
                         if let rewardStatus {
@@ -54,28 +49,19 @@ struct CoinShopView: View {
                     } header: {
                         Text("Free coins")
                     } footer: {
-                        if !ads.instantRewards { Text("Earn 50 coins per completed video.") }
+                        if !ads.instantRewards { Text("Earn \(GameStore.videoCoinReward) coins per completed video.") }
                     }
                 }
 
                 Section {
                     ForEach(purchases.coinProducts, id: \.id) { product in
                         if let pack = CoinPack.byID[product.id] {
-                            Button {
+                            offer(Text(product.displayPrice).fontWeight(.semibold)) {
                                 Task { await purchases.purchaseCoins(productID: product.id) }
                             } label: {
-                                offerLayout {
-                                    CoinBadge(amount: pack.coins)
-                                    if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 12) }
-                                    Text(product.displayPrice)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(Palette.violet)
-                                }
-                                .frame(minHeight: 36, alignment: .leading)
-                                .contentShape(Rectangle())
+                                CoinBadge(amount: pack.coins)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(purchases.isBusy || store.isRewardPending || ads.isPresenting || ads.isPrivacyFormPresenting)
+                            .disabled(purchases.isBusy)
                             .accessibilityLabel("Buy \(pack.coins.formatted()) coins for \(product.displayPrice)")
                             .accessibilityIdentifier("buyCoins_\(pack.coins)")
                         }
@@ -84,8 +70,8 @@ struct CoinShopView: View {
                         ProgressView("Contacting the App Store…")
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if purchases.coinStatus != "Choose a coin pack." {
-                        Text(purchases.coinStatus)
+                    if let message = purchases.coinStatus {
+                        Text(message)
                             .font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("coinPurchaseStatus")
@@ -115,10 +101,18 @@ struct CoinShopView: View {
         .tint(Palette.violet)
     }
 
-    private var offerLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
+    private func offer(_ price: Text, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
+        Button(action: action) {
+            AdaptiveRow(threshold: .accessibility1, vertical: 8) {
+                label()
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 12) }
+                price.foregroundStyle(Palette.violet)
+            }
+            .frame(minHeight: 36, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isRewardPending || ads.isBusy)
     }
 
     private func claimCoins() {

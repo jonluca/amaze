@@ -1,13 +1,20 @@
 import GoogleMobileAds
 
-enum AdPresentation {
-    case rewarded(RewardedAd, reward: (() -> Void)?, dismiss: () -> Void)
-    case interstitial(InterstitialAd, dismiss: () -> Void)
+struct AdPresentation {
+    enum Request {
+        case rewarded(AdService.RewardedPlacement, reward: (() -> Void)?)
+        case interstitial
+    }
 
-    var ad: any FullScreenPresentingAd {
-        switch self {
-        case .rewarded(let ad, _, _): ad
-        case .interstitial(let ad, _): ad
-        }
+    let ad: any FullScreenPresentingAd
+    var request: Request
+    let dismiss: () -> Void
+    var shown = false
+
+    mutating func takeReward(for sender: RewardedAd) -> (() -> Void)? {
+        guard ad === sender, case .rewarded(let placement, let reward) = request else { return nil }
+        // Consume before calling client code, including on reentrant SDK callbacks.
+        request = .rewarded(placement, reward: nil)
+        return reward
     }
 }

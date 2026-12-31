@@ -37,12 +37,13 @@ final class MazeRenderingTests: XCTestCase {
         XCTAssertEqual(completed, start)
     }
 
-    func testReplayDiscardsOldMovementAndPaintEvenWhenResetPaintIsUnchanged() {
+    func testReplayDiscardsOldMovementAndPaintEvenWhenResetPaintIsUnchanged() throws {
         let start = GridCell(row: 0, column: 0)
         let path = (1...5).map { GridCell(row: 0, column: $0) }
         var timeline = MazeMotionTimeline()
         timeline.reset(position: start, painted: [start])
-        timeline.enqueue(MazeSceneMove(origin: start, path: path, position: path.last!, painted: Set(path + [start]), isComplete: true))
+        timeline.enqueue(MazeSceneMove(origin: start, path: path, position: try XCTUnwrap(path.last),
+                                      painted: Set(path + [start]), isComplete: true))
         _ = timeline.advance(by: 1.0 / 60)
         timeline.reset(position: start, painted: [start])
         let frame = timeline.advance(by: 1)
@@ -61,7 +62,7 @@ final class MazeRenderingTests: XCTestCase {
         let ready = expectation(description: "Asynchronous texture preparation")
         coordinator.renderer.onResourcesReady = { ready.fulfill() }
         let start = Date()
-        coordinator.renderer.update(level: level, position: level.start, painted: [level.start], skin: BallSkin.catalog[0], isComplete: false, theme: .timber)
+        coordinator.renderer.update(MazeRun(level: level), skin: BallSkin.catalog[0], theme: .timber, resetID: UUID())
         print("PRISM_CPU_AFTER synchronousUpdate=\(Date().timeIntervalSince(start))")
         XCTAssertNil(view.sceneView.scene)
         XCTAssertTrue(view.isPreparing)
@@ -74,7 +75,6 @@ final class MazeRenderingTests: XCTestCase {
 
     func testStaleSwiftUISnapshotCannotRewindOrderedMoveStream() async throws {
         let renderer = MazeSceneRenderer()
-        renderer.consumesMoveEvents = true
         let runID = UUID()
         var run = MazeRun(level: MazeLevel.generate(number: 18, mode: .endless))
         await prepareRenderer(renderer, run: run, runID: runID)
@@ -84,7 +84,7 @@ final class MazeRenderingTests: XCTestCase {
             snapshots.append(run)
         }
         let old = try XCTUnwrap(snapshots.first)
-        renderer.update(level: old.level, position: old.position, painted: old.painted, skin: BallSkin.catalog[0], isComplete: old.isComplete, resetID: runID)
+        renderer.update(old, skin: BallSkin.catalog[0], resetID: runID)
         XCTAssertEqual(renderer.acceptedMoveCount, 3)
         XCTAssertEqual(renderer.pendingMoveCount, 3)
         for _ in 0..<60 { renderer.advance(by: 1.0 / 60) }
@@ -122,8 +122,7 @@ final class MazeRenderingTests: XCTestCase {
 
         run = previous
         let restoredID = UUID()
-        renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
-                        isComplete: false, moveCount: run.moves, resetID: restoredID)
+        renderer.update(run, skin: BallSkin.catalog[0], resetID: restoredID)
         XCTAssertTrue(renderer.resourcesReady)
         XCTAssertEqual(renderer.pendingMoveCount, 0)
         XCTAssertEqual(renderer.renderedPainted, previous.painted)
@@ -201,8 +200,7 @@ final class MazeRenderingTests: XCTestCase {
         XCTAssertTrue(renderer.resultReady)
         XCTAssertEqual(renderer.renderedCellPosition, SIMD2(Float(run.position.column), Float(run.position.row)))
         XCTAssertEqual(renderer.renderedPainted, run.level.openCells)
-        renderer.update(level: run.level, position: run.level.start, painted: [run.level.start],
-                        skin: BallSkin.catalog[0], isComplete: false, resetID: UUID())
+        renderer.update(MazeRun(level: run.level), skin: BallSkin.catalog[0], resetID: UUID())
         XCTAssertFalse(renderer.resultReady, "A new run cannot inherit the previous completion")
     }
 
@@ -238,15 +236,13 @@ final class MazeRenderingTests: XCTestCase {
             if run.moves == 2 { old = run }
         }
         XCTAssertTrue(run.isFailed)
-        renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
-                        isComplete: false, isFailed: true, moveCount: run.moves, resetID: runID)
+        renderer.update(run, skin: BallSkin.catalog[0], resetID: runID)
         XCTAssertTrue(renderer.hasResult)
         XCTAssertFalse(renderer.resultReady, "The failure overlay must wait for the last allowed slide")
         let stale = try XCTUnwrap(old)
         XCTAssertEqual(stale.position, run.position)
         XCTAssertEqual(stale.painted, run.painted)
-        renderer.update(level: level, position: stale.position, painted: stale.painted, skin: BallSkin.catalog[0],
-                        isComplete: false, isFailed: false, moveCount: stale.moves, resetID: runID)
+        renderer.update(stale, skin: BallSkin.catalog[0], resetID: runID)
         XCTAssertTrue(renderer.hasResult, "Position/paint equality cannot make an older move snapshot authoritative")
         for _ in 0..<120 {
             if renderer.pendingMoveCount == 0 { break }
@@ -258,41 +254,40 @@ final class MazeRenderingTests: XCTestCase {
         XCTAssertEqual(renderer.renderedCellPosition, SIMD2(Float(run.position.column), Float(run.position.row)))
 
         XCTAssertTrue(run.grantExtraMoves(count: 1))
-        renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
-                        isComplete: false, isFailed: false, moveCount: run.moves, resetID: runID)
+        renderer.update(run, skin: BallSkin.catalog[0], resetID: runID)
         XCTAssertFalse(renderer.hasResult, "A rewarded extension must clear the earlier result in the same run")
         let start = run.position
         let path = run.move(.right)
         renderer.receive(GameMoveEvent(runID: runID, start: start, path: path, run: run))
         XCTAssertTrue(run.isFailed)
-        renderer.update(level: level, position: run.position, painted: run.painted, skin: BallSkin.catalog[0],
-                        isComplete: false, isFailed: true, moveCount: run.moves, resetID: runID)
+        renderer.update(run, skin: BallSkin.catalog[0], resetID: runID)
         XCTAssertFalse(renderer.resultReady)
         renderer.setReduceMotion(true)
         XCTAssertTrue(renderer.resultReady, "Reduce Motion can present the new failure after immediately settling its move")
-        renderer.update(level: level, position: level.start, painted: [level.start], skin: BallSkin.catalog[0],
-                        isComplete: false, isFailed: false, moveCount: 0, resetID: UUID())
+        renderer.update(MazeRun(level: level), skin: BallSkin.catalog[0], resetID: UUID())
         XCTAssertFalse(renderer.resultReady)
     }
 
-    func testCameraFitsActualBoardBoundsOnPhoneCompactAndTablet() {
+    func testCameraFitsActualBoardBoundsOnPhoneCompactAndTablet() throws {
         for viewport in [CGSize(width: 393, height: 460), CGSize(width: 375, height: 220), CGSize(width: 720, height: 750)] {
             let renderer = MazeSceneRenderer()
             let view = SCNView(frame: CGRect(origin: .zero, size: viewport))
             let level = renderingMaze(width: 8, height: 8)
-            renderer.update(level: level, position: level.start, painted: [level.start], skin: BallSkin.catalog[0], isComplete: false)
+            renderer.update(MazeRun(level: level), skin: BallSkin.catalog[0], resetID: UUID())
             renderer.resize(to: viewport)
             view.scene = renderer.scene
             view.pointOfView = renderer.cameraNode
-            let bounds = renderer.scene.rootNode.childNode(withName: "maze-board", recursively: false)!.boundingBox
+            let bounds = try XCTUnwrap(renderer.scene.rootNode.childNode(withName: "maze-board", recursively: false)).boundingBox
             var projected: [SCNVector3] = []
             for x in [bounds.min.x, bounds.max.x] {
                 for y in [bounds.min.y, bounds.max.y] {
                     for z in [bounds.min.z, bounds.max.z] { projected.append(view.projectPoint(SCNVector3(x, y, z))) }
                 }
             }
-            let width = projected.map(\.x).max()! - projected.map(\.x).min()!
-            let height = projected.map(\.y).max()! - projected.map(\.y).min()!
+            let xs = projected.map(\.x)
+            let ys = projected.map(\.y)
+            let width = try XCTUnwrap(xs.max()) - XCTUnwrap(xs.min())
+            let height = try XCTUnwrap(ys.max()) - XCTUnwrap(ys.min())
             XCTAssertGreaterThan(width, 0)
             XCTAssertLessThanOrEqual(width / Float(viewport.width), 0.85)
             XCTAssertLessThanOrEqual(height / Float(viewport.height), 0.85)
@@ -352,8 +347,7 @@ final class MazeRenderingTests: XCTestCase {
         var firstScale: Double?
         for size in [10, 16, 5, 13, 10] {
             let level = renderingMaze(width: size, height: size)
-            renderer.update(level: level, position: level.start, painted: [level.start],
-                            skin: BallSkin.catalog[0], isComplete: false, resetID: UUID())
+            renderer.update(MazeRun(level: level), skin: BallSkin.catalog[0], resetID: UUID())
             let scale = try XCTUnwrap(renderer.cameraNode.camera?.orthographicScale)
             if size == 10 {
                 if let firstScale { XCTAssertEqual(scale, firstScale, accuracy: 0.000001) }
@@ -477,12 +471,13 @@ final class MazeRenderingTests: XCTestCase {
         defer { renderer.stop() }
         renderer.setDifferentiateWithoutColor(true)
         let level = MazeLevel.generate(number: 18, mode: .endless)
+        var completed = MazeRun(level: level)
+        for direction in level.solution { completed.move(direction) }
+        XCTAssertTrue(completed.isComplete)
         for theme in BoardTheme.allCases {
-            renderer.update(level: level, position: level.start, painted: level.openCells,
-                            skin: BallSkin.catalog[0], isComplete: true, theme: theme, resetID: UUID())
+            renderer.update(completed, skin: BallSkin.catalog[0], theme: theme, resetID: UUID())
             XCTAssertTrue(renderer.markedUnpaintedCells.isEmpty)
-            renderer.update(level: level, position: level.start, painted: [level.start],
-                            skin: BallSkin.catalog[0], isComplete: false, theme: theme, resetID: UUID())
+            renderer.update(MazeRun(level: level), skin: BallSkin.catalog[0], theme: theme, resetID: UUID())
             XCTAssertEqual(renderer.markedUnpaintedCells, level.openCells.subtracting([level.start]))
             let board = renderer.scene.rootNode.childNode(withName: "maze-board", recursively: false)
             XCTAssertEqual(board?.childNodes.filter { $0.name == "unpainted-marker" }.count, level.openCells.count,

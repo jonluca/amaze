@@ -43,7 +43,9 @@ Running without `--check` replaces only `Sources/CHighs`, the manifest, and the
 
 ## Configuration
 
-- C++17, static linking, normal 32-bit `HighsInt`.
+- C++20 lets Clang initialize short strings in the HiGHS headers at compile time.
+  iOS Release builds use `-Oz` for the HiGHS fallback. The maze search keeps
+  its default optimization level. Linking is static with 32-bit `HighsInt`.
 - `HIGHS_NO_DEFAULT_THREADS` defaults the scheduler to one thread. The bridge
   additionally sets `threads = 1` and `parallel = off` for deterministic,
   serial solve/callback ownership.

@@ -24,7 +24,8 @@ let package = Package(
             cSettings: includePaths.map { .headerSearchPath($0) },
             cxxSettings: includePaths.map { .headerSearchPath($0) } + [
                 .define("HIGHS_EXTRAS_VERSION", to: "\"1.15.1\""),
-                .define("LIBHIGHS_STATIC_DEFINE")
+                .define("LIBHIGHS_STATIC_DEFINE"),
+                .unsafeFlags(["-Oz"], .when(platforms: [.iOS], configuration: .release))
             ]
         ),
         .target(
@@ -33,5 +34,5 @@ let package = Package(
             publicHeadersPath: "include"
         )
     ],
-    cxxLanguageStandard: .cxx17
+    cxxLanguageStandard: .cxx20
 )

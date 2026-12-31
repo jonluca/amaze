@@ -8,11 +8,15 @@ Use case: stylized-concept. Asset type: production iOS game app icon for Prism R
 
 ## Export
 
+Keep the 1024-pixel original in the App Store slot. The iPhone and iPad slots share files by pixel size so device builds only ship the sizes they use. Refresh all sizes when replacing the artwork.
+
 ```sh
-sips -z 1024 1024 ios/Design/AppIcon-original.png \
-  --out ios/PrismRoll/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-sips -g hasAlpha -g pixelWidth -g pixelHeight \
-  ios/PrismRoll/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+icons=ios/PrismRoll/Assets.xcassets/AppIcon.appiconset
+sips -z 1024 1024 ios/Design/AppIcon-original.png --out "$icons/AppIcon.png"
+for size in 40 58 60 80 87 120 152 167 180; do
+  sips -z "$size" "$size" "$icons/AppIcon.png" --out "$icons/Icon-$size.png"
+done
+sips -g hasAlpha -g pixelWidth -g pixelHeight "$icons"/*.png
 ```
 
 Visually inspect the full-resolution result and its small-size appearance before publishing. The previous procedural icon generator has been removed so it cannot overwrite this asset.
